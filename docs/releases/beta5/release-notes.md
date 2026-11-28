@@ -22,11 +22,11 @@ source archive and installation guide.
 
 Beta 5 remains a source-distributed prerelease for controlled evaluation. It does
 not change the artifact schema or certify an in-place upgrade. Follow the
-[quickstart](prototype-quickstart.md) and
-[compatibility and preservation guidance](operations/beta3-compatibility.md).
+[quickstart](../../prototype-quickstart.md) and
+[compatibility and preservation guidance](../beta3/compatibility.md).
 The archive is a runtime-code exchange format, not a full editor backup.
 
-See [implementation verification](operations/beta5-verification.md) for test
+See [implementation verification](verification.md) for test
 results and limits. The next scoped backlog item is graph preview and confirmation
 behavior in [issue #63](https://github.com/DATAPACT/inLUMEN/issues/63).
 
@@ -42,8 +42,8 @@ capacity, or model-quality claim.
 
 The repository tag is the product version; component package versions remain
 internal metadata. Artifact schema versions are unchanged. Source is licensed
-under [Apache-2.0](../LICENSE); dependencies retain their own licenses. Report
+under [Apache-2.0](../../../LICENSE); dependencies retain their own licenses. Report
 ordinary bugs in [GitHub issues](https://github.com/DATAPACT/inLUMEN/issues), with
 the source SHA and redacted reproduction details. Report vulnerabilities through
 [private reporting](https://github.com/DATAPACT/inLUMEN/security/advisories/new);
-see the [security policy](../SECURITY.md).
+see the [security policy](../../../SECURITY.md).

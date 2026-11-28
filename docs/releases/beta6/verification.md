@@ -23,7 +23,7 @@ the candidate checks at the end are repeated on that commit before the tag.
   summary; see [the evidence record](evidence/beta6-2026-11-26/argo-order-summary.json).
 - **Beta 5 data:** the database schema, a saved pipeline and a saved version
   from Beta 5 were opened with the checked commit; see the
-  [compatibility statement](beta6-compatibility.md).
+  [compatibility statement](compatibility.md).
 
 ## Generated pipelines (2026-11-27)
 
@@ -45,7 +45,7 @@ Two defects were found and fixed with this record:
   the bundle never builds; the workflow stayed in `ImagePullBackOff`.
 
 One limit was found and not fixed: run containers are not on the Compose
-network, so the offline plugin example in [Plugins](../plugins.md)
+network, so the offline plugin example in [Plugins](../../plugins.md)
 (`http://mock-tool:8099`) passes **Check endpoint** but is unreachable from a
 run.
 
@@ -84,7 +84,7 @@ created first. The full record is `release-verification.json` in the release.
   after PR #211 was merged. It was done on a local stack with the two fixes
   applied (see above).
 - The Argo bundle with reviewed models, and the run with models included in the
-  image ([Argo bundle release check](argo-bundle-verification.md), sections 2
+  image ([Argo bundle release check](../../operations/argo-bundle-verification.md), sections 2
   and 5).
 - `inlumen-agents` 1.0.0b6 on PyPI: built and checked, not published on the
   release date.

@@ -3,8 +3,8 @@
 Reviewed 2026-11-28. This page is the **proposed** plan for the release after
 Beta 6. Nothing in it is agreed yet: the open decisions are listed in
 [Decisions to take](#decisions-to-take). Earlier plans are kept for history:
-[Beta 6](beta6-release-plan.md), [Beta 5](beta5-release-plan.md),
-[Beta 3](beta3-release-plan.md).
+[Beta 6](releases/beta6/plan.md), [Beta 5](releases/beta5/plan.md),
+[Beta 3](releases/beta3/plan.md).
 
 ## Where we are
 

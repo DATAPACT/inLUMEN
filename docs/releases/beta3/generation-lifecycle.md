@@ -3,7 +3,7 @@
 September 14, 2026. Baseline `87e03b14283d39ff8bbb00ac5abea0e6ff1e9b67`;
 verified application change `a16431ffde792818ee1337ace815d16b2daeab77`.
 The existing isolated local installation from the
-[previous walkthrough](beta3-local-walkthrough.md) was restarted with its test
+[previous walkthrough](local-walkthrough.md) was restarted with its test
 storage retained. These are gateway API checks against real PostgreSQL, Neo4j,
 MinIO, codegen, Docker, and runner services; no responses or provider calls were
 mocked. They do not establish browser button behavior or Keycloak isolation.
