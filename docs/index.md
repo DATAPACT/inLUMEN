@@ -6,16 +6,20 @@ is the long text on the editor, its architecture and its API.
 
 ## Install and use
 
-- [Project description, installation and use](./README.md)
+- [Requirements](./requirements.md): Docker, platforms that were checked, browsers, host size
 - [Deterministic prototype walkthrough](./prototype-quickstart.md): a first run without an LLM key
+- [User guide](./user-guide.md): the main tasks in the order you meet them
+- [Project description, installation and use](./README.md)
 - [Plugins](./plugins.md)
 - [Portable Task packages](./task-packages.md)
 - [Design from a deployment artifact or from code](./design-from-artifact.md): import an inLUMEN bundle, an Argo workflow or a ZIP of code as a design
 - [Pipeline run outputs and lineage](./operations/run-artifacts.md)
+- [Troubleshooting](./troubleshooting.md)
 
 ## Operate
 
 - [Production multi-user deployment](./production-multi-user.md)
+- [Upgrade from Beta 6](./upgrade.md)
 - [Hardening and operations](./hardening-and-operations.md)
 - [Authenticated uploads and codegen inputs](./operations/authenticated-file-inputs.md)
 - [Argo bundle release check](./operations/argo-bundle-verification.md)
@@ -23,10 +27,12 @@ is the long text on the editor, its architecture and its API.
 
 ## Formats and reference
 
+- [File formats and API versions](./reference/formats.md): where each schema is, its version field, and what happens with an unknown version
 - Published JSON schemas: [`contracts/v4`](../contracts/v4/README.md) (current artifact contract), [`contracts/v3`](../contracts/v3/README.md), [`contracts/v2`](../contracts/v2/README.md) (also holds the Project JSON schema), [`contracts/task-package-v1`](../contracts/task-package-v1/README.md)
 - [Artifact contract v2 to v3](./migrations/artifact-contract-v2-to-v3.md)
 - [Artifact contract v3 to v4](./migrations/artifact-contract-v3-to-v4.md)
 - [Repository structure](./repository-structure.md): what each folder holds and where a new file goes
+- [Contribution guide](../CONTRIBUTING.md): development setup, tests, pull requests
 
 ## Architecture decisions
 
@@ -40,3 +46,5 @@ is the long text on the editor, its architecture and its API.
 
 - [Release plan and roadmap](./release-plan.md): what the next release contains and what comes after
 - [Release records](./releases/README.md): plans, release notes, verification records and evidence of each beta, one folder per release
+- [Changelog](../CHANGELOG.md): the main changes of each release
+- [Support and versioning policy](./support-policy.md): **draft, not agreed**

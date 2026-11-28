@@ -158,7 +158,7 @@ these copies or generated files by hand.
 
 ## Files at the root
 
-- `README.md`: the short entry page; `SECURITY.md`: the security policy; `LICENSE`: Apache License 2.0.
+- `README.md`: the short entry page; `CHANGELOG.md`: the main changes of each release; `CONTRIBUTING.md`: how to set up, test and propose a change; `SECURITY.md`: the security policy; `LICENSE`: Apache License 2.0.
 - `docker-compose.yml` and `docker-compose-prod.yml`: the development and production stacks. The settings that both share are in `docker-compose.base.yml`, which each service takes with `extends`; that file is not started alone.
 - `.env.example` and `.env.production.example`: templates for the two environment files.
 - `requirements-test.txt`: installs the backend, the agents library and the code generation service for local test runs.

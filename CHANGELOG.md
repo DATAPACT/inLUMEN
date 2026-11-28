@@ -1,0 +1,103 @@
+# Changelog
+
+The main changes of each tagged release, condensed from the release notes in
+[`docs/releases/`](docs/releases/README.md). The full notes, the checks and
+their limits are there. Numbers such as #170 are pull requests or issues on
+GitHub.
+
+## Unreleased
+
+Merged to `main` since Beta 6 and deployed to the reference instance; not in
+a release yet. Taken from the [release plan](docs/release-plan.md).
+
+- **Design from a deployment artifact.** **Import** accepts an inLUMEN bundle
+  ZIP (or its manifest) and an Argo workflow of any origin. Conditions,
+  loops and nested templates of Argo are read. Task code, Source data and
+  step parameters of a bundle are attached. No model is used (#220, #225, #228, #229).
+- **Design from code.** A ZIP of code is read by the design agent after the
+  user agrees to the list of files that are sent; one model call (#221, #226).
+- **Undo after an import.** The message after an import has an **Undo**
+  button (#226).
+- **Design agent.** An edit that is not valid alone is undone and explained
+  without a repair round (#217, #231). Plain delete, clear and connect
+  requests use one small model call; `INLUMEN_DESIGN_FAST_EDITS=0` turns this
+  off (#218, #232).
+- **First-use tour** of the workspace, started again from **Help** (#234).
+- **Plugins.** A pipeline run joins the Docker network named by
+  `INLUMEN_RUN_TOOL_NETWORK` (default `inlumen_tools`) when it exists (#215).
+- **Maintenance.** The file hand-off shipped in bundles exists once (#219,
+  #235); one CORS hook for the Flask applications (#233); settings shared by
+  the two Compose files are in `docker-compose.base.yml` (#235).
+
+No change to the database schema or the artifact contract was found.
+
+## 1.0.0 Beta 6 — 2026-11-27
+
+Typed data flow, run outputs and plugins.
+[Notes](docs/releases/beta6/release-notes.md).
+
+- Typed ports: a connection between different kinds of data is a validation
+  error (#170).
+- Parallel branches; Parallel Map closed by a Collect step (#170).
+- A Source can carry several files as one directory artifact (#169).
+- One artifact per output port: artifact contract v4 (#153). Packages from
+  Beta 5 must be regenerated.
+- Run outputs stored with the lineage of each step and shown in the
+  application (#152, #154, #159); unchanged steps are reused and a failed run
+  resumes from the failed step (#155).
+- Argo Workflows bundle with image build, setup and submit scripts (#162, #164, #167).
+- Portable Task packages: `main.py` and `inlumen.task.json` (#144).
+- Plugins: third-party REST tools as Sources, Tasks or Destinations (#148,
+  #156, #157, #160).
+- The design agent and the code generator as the `inlumen-agents` library (#171).
+- Images published to GHCR and the reference instance deployed on each merge
+  (#176, #177); weekly restic backups (#180).
+- An in-place upgrade from Beta 5 is not certified;
+  see the [compatibility statement](docs/releases/beta6/compatibility.md).
+
+## 1.0.0 Beta 5 — 2026-09-16
+
+Runtime code exchange. [Notes](docs/releases/beta5/release-notes.md).
+
+- **Download code ZIP** (**Library → Run → Runtime code**) gives the attached
+  Task code as `pipeline-code.zip`, one folder per Task; the existing uploader
+  reads it back.
+- No change to the artifact schema.
+
+## 1.0.0 Beta 4 — 2026-09-14
+
+Guided configuration and generation metrics.
+[Notes](docs/releases/beta4/release-notes.md).
+
+- A detected environment variable can be added to a step's runtime parameters
+  with one click in the Inspector.
+- Background generation jobs keep their duration; job details show duration,
+  queue time, cost and tokens.
+- No change to the artifact contract.
+
+## 1.0.0 Beta 3 — 2026-09-14
+
+Reproducible prototype. [Notes](docs/releases/beta3/release-notes.md).
+
+- A walkthrough with supplied code that runs without an LLM key.
+- Separate workspaces for signed-in users, backed by PostgreSQL, Neo4j and MinIO.
+- Reusable pipelines, one level deep, with a read-only viewer.
+- Run results survive the checked restarts of the gateway and the runner.
+- Fresh installation only; no upgrade from Beta 2 is certified.
+
+## 1.0.0 Beta 2 — 2026-08-27
+
+Native pipeline runs. [Notes](docs/releases/beta2/release-notes.md).
+
+- Run the saved pipeline from the Run workspace with Dagster, in the
+  background, and download the exact tested snapshot.
+- Task code runs in constrained one-off containers with resource profiles
+  (`lightweight`, `standard`, `ml_cpu`).
+- At most four runs waiting or running; further requests get HTTP 429.
+- Formats: `inlumen.deployment-bundle@2`, `inlumen.run-spec@3`,
+  `inlumen.artifact-contract@3`, `inlumen.run-result@1`.
+
+## 1.0.0 Beta 1 — 2026-08-27
+
+First beta. Its notes are on the
+[GitHub release page](https://github.com/DATAPACT/inLUMEN/releases/tag/v1.0.0-beta.1).
