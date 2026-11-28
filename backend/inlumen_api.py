@@ -152,7 +152,7 @@ CHATBOT_CONFIGS_PATH = Path(
 )
 
 app = Flask(__name__)
-from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response, log_exception
+from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response, log_exception, UpstreamRejected, upstream_detail
 install_request_observability(app)
 validate_production_auth_configuration()
 validate_auth_mode_configuration()
@@ -909,6 +909,10 @@ def _cancel_codegen_pipeline_run_request(run_id: str) -> dict[str, Any]:
             response_payload = response.read().decode("utf-8")
     except HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
+        if UpstreamRejected.passes_on(exc.code):
+            raise UpstreamRejected(
+                exc.code, f"Codegen service rejected cancellation: {upstream_detail(detail)}"
+            ) from exc
         raise RuntimeError(
             f"Codegen service rejected cancellation: {exc.code} {detail}"
         ) from exc
@@ -3056,16 +3060,27 @@ def download_task_packages():
                     response = _proxy(dispatch_object_request, "minio_read_file", method="GET", data=b"", params={
                         "bucket_name": file.get("snapshot_bucket") or file["bucket"],
                         "filename": file.get("snapshot_object") or file["filename"]})
+                    if response.status_code == 404:
+                        raise ArtifactContractError(
+                            f"Task {node.get('data', {}).get('label') or node['id']}: "
+                            f"the stored file {file['filename']} was not found"
+                        )
                     response.raise_for_status()
                     contents[file["filename"]] = response.content
                 if not contents:
                     continue
+                try:
+                    platform_manifest = json.loads(contents.get("node-manifest.json", b"{}"))
+                except ValueError as exc:
+                    raise ArtifactContractError(
+                        f"Task {node.get('data', {}).get('label') or node['id']}: "
+                        f"node-manifest.json is not valid JSON ({exc})"
+                    ) from exc
                 if TASK_METADATA_FILENAME not in contents:
-                    manifest = json.loads(contents.get("node-manifest.json", b"{}"))
+                    manifest = platform_manifest
                     contract = manifest.get("data_contract") or node.get("data", {}).get("generated_artifact", {}).get("data_contract") or {}
                     contents[TASK_METADATA_FILENAME] = json.dumps(public_manifest(contract), indent=2).encode()
                 # Model dependencies are portable declarations, not graph identities.
-                platform_manifest = json.loads(contents.get("node-manifest.json", b"{}"))
                 public = json.loads(contents[TASK_METADATA_FILENAME])
                 if public.get("version") == 1 and not public.get("models") and platform_manifest.get("model_requirements"):
                     public["models"] = platform_manifest["model_requirements"]
@@ -3080,7 +3095,9 @@ def download_task_packages():
         if len(buffer.getvalue()) > MAX_ARCHIVE:
             return _json_error(413, "Code ZIP exceeds 50 MB")
         return Response(buffer.getvalue(), mimetype="application/zip", headers={"Content-Disposition": 'attachment; filename="pipeline-code.zip"'})
-    except ArtifactContractError as exc:
+    except ValueError as exc:
+        # ArtifactContractError and JSONDecodeError are ValueErrors; the text
+        # names the Task and the file.
         return _json_error(422, "Could not export portable Task packages", str(exc))
     except Exception as exc:
         return internal_error_response(

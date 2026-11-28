@@ -111,7 +111,8 @@ def test_an_uncaught_exception_becomes_a_json_500_without_its_text(monkeypatch, 
     assert response.headers["Access-Control-Allow-Origin"] == "*"
     logged = json.loads(log.call_args.args[0])
     assert logged["request_id"] == "req-500"
-    assert logged["error"] == SECRET_TEXT
+    # The log keeps the text, with the credentials in the URL masked.
+    assert logged["error"] == "bolt://***:***@internal-host:7687"
     assert logged["status"] == 500
 
 

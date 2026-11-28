@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import time
+import traceback
 import uuid
 from flask import g, has_request_context, jsonify, request
 from werkzeug.exceptions import HTTPException
@@ -21,6 +22,51 @@ if not LOGGER.handlers:
 LOGGER.propagate = False
 
 INTERNAL_ERROR_MESSAGE = 'Internal server error'
+
+# scheme://user:password@ in a URL; the user name and password are masked.
+_URL_CREDENTIALS = re.compile(r'([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@:]+:[^\s/@]+@')
+
+# Upstream 4xx answers that describe a problem with the user's request. An
+# upstream 401 or 403 means the services are configured wrongly; it stays a
+# server error, so that the browser does not take it for its own login.
+_PASSED_ON_STATUSES = {400, 404, 409, 413, 422, 429}
+
+
+class UpstreamRejected(Exception):
+    """An internal service (codegen, runner, graph, storage) refused the
+    request with a 4xx answer whose message is meant for the user.
+
+    internal_error_response() answers it with that status and message instead
+    of a fixed 5xx.
+    """
+
+    def __init__(self, status_code: int, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
+
+    @staticmethod
+    def passes_on(status_code: int) -> bool:
+        return status_code in _PASSED_ON_STATUSES
+
+
+def upstream_detail(body: str, limit: int = 2000) -> str:
+    """The readable part of an upstream error body: a string "detail" or
+    "error" field of a JSON object, else the text itself, shortened."""
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        for key in ('detail', 'error', 'message'):
+            if isinstance(payload.get(key), str) and payload[key].strip():
+                return payload[key].strip()[:limit]
+    return body.strip()[:limit]
+
+
+def mask_credentials(text: str) -> str:
+    """Replace the user name and password of scheme://user:password@ URLs."""
+    return _URL_CREDENTIALS.sub(r'\1***:***@', text)
 
 
 def current_request_id() -> str:
@@ -40,14 +86,20 @@ def current_request_id() -> str:
 
 
 def log_exception(exc: BaseException, status_code: int = 500) -> str:
-    """Log an exception with its text and traceback; return the request id."""
+    """Log an exception with its text and traceback; return the request id.
+
+    Credentials in URLs (scheme://user:password@) are masked in both.
+    """
     request_id = current_request_id()
+    trace = ''.join(traceback.format_exception(type(exc), exc, exc.__traceback__))
     LOGGER.error(json.dumps({
         'event': 'http_error', 'request_id': request_id,
         'method': request.method if has_request_context() else None,
         'route': str(request.url_rule) if has_request_context() and request.url_rule else 'unmatched',
-        'status': status_code, 'error_type': type(exc).__name__, 'error': str(exc)[:2000],
-    }), exc_info=(type(exc), exc, exc.__traceback__))
+        'status': status_code, 'error_type': type(exc).__name__,
+        'error': mask_credentials(str(exc))[:2000],
+        'traceback': mask_credentials(trace)[-8000:],
+    }))
     return request_id
 
 
@@ -58,7 +110,16 @@ def internal_error_response(exc: BaseException, message: str = INTERNAL_ERROR_ME
     The exception text stays in the server log. `status_code` and `code` let a
     route keep the status it answered before; `fields` adds keys that a client
     already reads (for example the storage app's "status").
+
+    An UpstreamRejected exception is answered with its own 4xx status and
+    message, because that message is meant for the user.
     """
+    if isinstance(exc, UpstreamRejected):
+        request_id = current_request_id()
+        response = jsonify({**fields, 'error': exc.message, 'code': 'upstream_rejected', 'request_id': request_id})
+        response.status_code = exc.status_code
+        response.headers['X-Request-ID'] = request_id
+        return response
     request_id = log_exception(exc, status_code)
     response = jsonify({**fields, 'error': message, 'code': code, 'request_id': request_id})
     response.status_code = status_code

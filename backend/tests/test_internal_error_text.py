@@ -121,6 +121,71 @@ def test_codegen_upstream_failure_hides_the_exception_text():
     assert body["code"] == "upstream_error"
 
 
+def _http_error(status, body):
+    import io
+    from urllib.error import HTTPError
+
+    return HTTPError("http://codegen:8010/v1/x", status, "error", {}, io.BytesIO(body.encode()))
+
+
+def test_codegen_deployment_rejection_keeps_its_status_and_detail():
+    import analytics_api
+
+    rejection = _http_error(422, '{"detail": "Argo lint failed: step main has no image"}')
+    with patch.object(analytics_api, "urlopen", side_effect=rejection), \
+            analytics_api.app.test_request_context("/agentic_generate_deployment_bundle", headers=HEADERS):
+        analytics_api.app.preprocess_request()
+        with pytest.raises(Exception) as caught:
+            analytics_api._post_deployment_validation_request(files=[], targets={}, options={})
+        response = analytics_api.internal_error_response(caught.value)
+
+    assert response.status_code == 422
+    assert response.get_json() == {
+        "error": "Codegen deployment validation rejected the request: Argo lint failed: step main has no image",
+        "code": "upstream_rejected", "request_id": "req-text-1",
+    }
+
+
+def test_codegen_auth_failure_stays_a_hidden_server_error():
+    import analytics_api
+
+    with patch.object(analytics_api, "urlopen", side_effect=_http_error(401, SECRET_TEXT)), \
+            analytics_api.app.test_request_context("/agentic_generate_deployment_bundle", headers=HEADERS):
+        analytics_api.app.preprocess_request()
+        with pytest.raises(RuntimeError) as caught:
+            analytics_api._post_deployment_validation_request(files=[], targets={}, options={})
+        response = analytics_api.internal_error_response(caught.value)
+
+    _assert_hidden(response, 500, "Internal server error")
+
+
+def test_codegen_cancellation_rejection_reaches_the_user():
+    import inlumen_api
+
+    rejection = _http_error(409, '{"detail": "Run already finished"}')
+    with patch.object(inlumen_api, "urlopen", side_effect=rejection):
+        response = inlumen_api.app.test_client().delete("/api/pipeline/generation-runs/run-1", headers=HEADERS)
+
+    assert response.status_code == 409
+    assert response.get_json()["error"] == "Codegen service rejected cancellation: Run already finished"
+
+
+def test_logged_exception_text_and_traceback_mask_url_credentials(local_mode):
+    import json
+
+    from flask_setup import log_exception, mask_credentials
+
+    assert mask_credentials("bolt://neo4j:s3cret@db:7687 and https://host/x") == "bolt://***:***@db:7687 and https://host/x"
+    try:
+        raise RuntimeError("connect to postgresql://inlumen:pg-pass@postgres:5432/db failed")
+    except RuntimeError as exc:
+        log_exception(exc)
+    logged = json.loads(local_mode.call_args.args[0])
+    assert "pg-pass" not in logged["error"] and "pg-pass" not in logged["traceback"]
+    assert "postgresql://***:***@postgres:5432/db" in logged["error"]
+    assert "RuntimeError" in logged["traceback"]
+
+
 def test_codegen_cleanup_warning_hides_the_service_address(local_mode):
     import inlumen_api
 

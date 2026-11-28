@@ -44,7 +44,7 @@ from workspaces.workspace_store import WORKSPACE_HEADER
 
 app = Flask(__name__)
 app.register_blueprint(create_chat_blueprint())
-from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response
+from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response, UpstreamRejected, upstream_detail
 install_request_observability(app)
 
 CODEGEN_SERVICE_URL = os.getenv(
@@ -106,6 +106,10 @@ def _post_deployment_validation_request(
             response_payload = response.read().decode("utf-8")
     except HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
+        if UpstreamRejected.passes_on(exc.code):
+            raise UpstreamRejected(
+                exc.code, f"Codegen deployment validation rejected the request: {upstream_detail(detail)}"
+            ) from exc
         raise RuntimeError(
             f"Codegen deployment validation rejected request: {exc.code} {detail}"
         ) from exc

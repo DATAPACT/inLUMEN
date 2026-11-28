@@ -253,6 +253,31 @@ def test_download_preserves_helpers_includes_binary_assets_and_public_manifest()
     assert report['valid'],report['errors']
 
 
+def _download_with_stored_files(stored, status=200):
+    import inlumen_api as api
+    from local_api_client import LocalApiResponse
+    g=graph();g['nodes']=g['nodes'][:1];g['edges']=[]
+    g['nodes'][0]['data']['file_buckets']=[{'filename':name,'bucket':'files-2','role':'code'} for name in stored]
+    graph_response=LocalApiResponse(content=json.dumps(g).encode(),status_code=200,headers={})
+    def read(path,**kwargs):
+        return LocalApiResponse(content=stored[kwargs['params']['filename']],status_code=status,headers={})
+    with patch.dict(os.environ,{'AUTH_ENABLED':'false'}),patch.object(api,'dispatch_graph_request',return_value=graph_response),patch.object(api,'dispatch_object_request',side_effect=read):
+        return api.app.test_client().get('/api/pipeline/task-packages/download')
+
+
+def test_download_names_a_malformed_node_manifest():
+    result=_download_with_stored_files({'main.py':b'print(1)','node-manifest.json':b'{not json'})
+    assert result.status_code==422
+    assert result.json['error']=='Could not export portable Task packages'
+    assert 'Speech-to-Text' in result.json['details'] and 'node-manifest.json' in result.json['details']
+
+
+def test_download_names_a_missing_stored_file():
+    result=_download_with_stored_files({'main.py':b''},status=404)
+    assert result.status_code==422
+    assert 'main.py' in result.json['details'] and 'not found' in result.json['details']
+
+
 def test_public_scripts_are_not_rewritten_as_legacy_function_or_cli_adapters():
     from export.deployment_agents import _task_io_contract
     contract,_=_task_io_contract('def run(inputs, output_dir, context):\n    return []',[],declared=EXAMPLE)
