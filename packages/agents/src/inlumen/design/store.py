@@ -22,6 +22,18 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "FlowConfiguration",
+    "GraphStore",
+    "NewStep",
+    "Predecessor",
+    "Rows",
+    "SubpipelineBinding",
+    "SubpipelineConfiguration",
+    "returned_no_rows",
+]
+
 # Rows as JSON text, see the module docstring.
 Rows = str
 

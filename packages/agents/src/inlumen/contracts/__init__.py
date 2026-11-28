@@ -6,10 +6,15 @@
   also embedded as a standalone script in run bundles, so it must only import
   the standard library. Use :func:`artifact_runtime_source` to read it.
 - ``task_package_contract``: Task package v1 (spec in ``task_package_spec.json``).
+
+The submodules are not imported here, so this package needs only the standard
+library; import the names from their submodules.
 """
 
 from importlib.metadata import PackageNotFoundError, version
 from importlib.resources import files
+
+__all__ = ["artifact_runtime_source", "package_version"]
 
 
 def artifact_runtime_source() -> str:

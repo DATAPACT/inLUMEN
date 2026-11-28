@@ -20,6 +20,12 @@ from .prompt import PIPELINE_EDITOR_DESCRIPTION, PIPELINE_EDITOR_SYSTEM_MESSAGE
 from .store import GraphStore
 from .tools import build_pipeline_editor_tools, pipeline_palette
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "ProviderAwareGroupChat",
+    "build_design_team",
+]
+
 PREVIEW_MODE_MESSAGE = (
     "\n\nPREVIEW MODE: Graph edits are isolated until the user accepts the proposal. "
     "You may inspect and use existing reusable pipelines, but creating a new reusable "

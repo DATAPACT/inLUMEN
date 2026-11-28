@@ -14,6 +14,27 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "DEFAULT_OUTPUT_MODE",
+    "OUTPUT_MODES",
+    "OUTPUT_MODE_ENRICH",
+    "PLUGIN_TEMPLATE_PREFIX",
+    "PluginManifestError",
+    "default_parameters",
+    "is_plugin_template",
+    "parameters_for_operation",
+    "plugin_id_from_template",
+    "plugin_ports",
+    "plugin_summary",
+    "plugin_template",
+    "required_parameter_names",
+    "resolve_operation",
+    "secret_parameter_names",
+    "supports_enrich",
+    "validate_plugin_manifest",
+]
+
 SCHEMA_VERSION = "inlumen.plugin@1"
 PLUGIN_TEMPLATE_PREFIX = "plugin:"
 SCHEMA_PATH = Path(__file__).with_name("plugin-manifest.schema.json")

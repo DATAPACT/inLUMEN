@@ -31,7 +31,8 @@ design = [
 codegen = [
   "docker>=7.1.0",
   "httpx>=0.27.0",
-  "pydantic>=2.7.0",
+  # The schemas use the pydantic 2 API; pydantic 3 may remove parts of it.
+  "pydantic>=2.7.0,<3",
 ]
 dev = [
   "pytest>=8.0.0",
@@ -45,6 +46,8 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
+# py.typed marks the package as typed (PEP 561).
+"inlumen" = ["py.typed"]
 "inlumen.contracts" = ["*.json"]
 "inlumen.contracts.node_definitions" = ["*.json", "manifests/*.json"]
 

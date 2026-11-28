@@ -29,6 +29,13 @@ from .memory_store import InMemoryGraphStore
 from .team import build_design_team
 from .turn import run_design_turn
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "DesignResult",
+    "design",
+    "openai_model_client",
+]
+
 
 
 class RecordingModelClient(ChatCompletionClient):
