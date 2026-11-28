@@ -1,17 +1,24 @@
-"""The public OpenAPI document must stay compatible with contracts/openapi-v1.json.
+"""The public part of the OpenAPI document must stay compatible with contracts/openapi-v1.json.
 
-The test fails when a path, a method, a required parameter or a response code
-of the committed snapshot disappears or changes type, or when an existing
-operation gains a required parameter or a required body. Additions pass.
+Only the public surface is compared: /api/v1/*, /health, /ready and
+/openapi.json (the paths that docs/README.md documents). The committed file
+holds the whole document; the internal UI paths in it are not checked.
 
-To refresh the snapshot after an intended change (and to record additions):
+For those paths the test fails when a path, a method, a required parameter or
+a response code disappears or changes type; when a field of a request body or
+of a response (one level deep) disappears or changes type; when a response
+field stops being required; or when a request gains a required parameter,
+body or body field. Additions pass.
+
+Refreshing the snapshot accepts every change in it, compatible or not:
 
     cd backend
     INLUMEN_UPDATE_OPENAPI_SNAPSHOT=1 python -m pytest tests/test_openapi_compatibility.py
 
-A removal or a type change breaks clients of /api/v1: within 1.x, add a new
-path or parameter instead, and keep the old one.
+An incompatible change of /api/v1 breaks clients and needs a decision (a new
+path or a new major API version), not a refresh.
 """
+import copy
 import json
 import os
 from pathlib import Path
@@ -20,11 +27,19 @@ from public_api import build_openapi_schema
 
 SNAPSHOT = Path(__file__).resolve().parents[2] / "contracts" / "openapi-v1.json"
 METHODS = ("get", "put", "post", "delete", "patch", "head", "options")
+PUBLIC_PATHS = ("/health", "/ready", "/openapi.json")
 REFRESH = (
-    "If the change is intended, refresh the snapshot with "
-    "`cd backend && INLUMEN_UPDATE_OPENAPI_SNAPSHOT=1 python -m pytest tests/test_openapi_compatibility.py` "
-    "and explain the break in the release notes."
+    "Within 1.x, clients of /api/v1 must keep working: add a new path, parameter or field "
+    "and keep the old one. An incompatible change of /api/v1 needs a decision by the "
+    "maintainers (a new path or a new major API version), not a snapshot refresh. "
+    "Refreshing the snapshot (`cd backend && INLUMEN_UPDATE_OPENAPI_SNAPSHOT=1 python -m pytest "
+    "tests/test_openapi_compatibility.py`) accepts every change listed above; do it only "
+    "after that decision, and record the break in the release notes."
 )
+
+
+def is_public(path: str) -> bool:
+    return path in PUBLIC_PATHS or path == "/api/v1" or path.startswith("/api/v1/")
 
 
 def _resolve(document, item):
@@ -51,6 +66,22 @@ def _schema_type(document, schema):
     return None
 
 
+def _shape(document, schema):
+    """Type, field types and required fields of a schema, one level deep."""
+    schema = _resolve(document, schema)
+    properties, required = {}, set(schema.get("required") or [])
+    for part in [schema] + [_resolve(document, item) for item in schema.get("allOf") or []]:
+        for name, field in (part.get("properties") or {}).items():
+            properties[name] = _schema_type(document, field)
+        required |= set(part.get("required") or [])
+    return _schema_type(document, schema), properties, required
+
+
+def _content(document, raw):
+    content = _resolve(document, raw).get("content") or {}
+    return {media: _shape(document, (body or {}).get("schema")) for media, body in content.items()}
+
+
 def _parameters(document, path_item, operation):
     """Parameters by (name, in); operation entries override path entries."""
     parameters = {}
@@ -61,17 +92,13 @@ def _parameters(document, path_item, operation):
     return parameters
 
 
-def _response(document, raw):
-    response = _resolve(document, raw)
-    content = response.get("content") or {}
-    return {media: _schema_type(document, (body or {}).get("schema")) for media, body in content.items()}
-
-
 def compatibility_problems(old, new):
     """Plain-language list of what clients of ``old`` would lose in ``new``."""
     problems = []
     new_paths = new.get("paths") or {}
     for path, old_item in (old.get("paths") or {}).items():
+        if not is_public(path):
+            continue
         new_item = new_paths.get(path)
         if new_item is None:
             problems.append(f"path {path} was removed")
@@ -105,17 +132,43 @@ def compatibility_problems(old, new):
             new_body = _resolve(new, new_operation.get("requestBody"))
             if new_body.get("required") and not old_body.get("required"):
                 problems.append(f"{where}: the request body is now required")
+            new_request = _content(new, new_body)
+            for media, (kind, fields, required) in _content(old, old_body).items():
+                label = f"{where}: request body ({media})"
+                if media not in new_request:
+                    problems.append(f"{label} is no longer accepted")
+                    continue
+                new_kind, new_fields, new_required = new_request[media]
+                if new_kind != kind:
+                    problems.append(f"{label} changed type from {kind} to {new_kind}")
+                for name, field_type in fields.items():
+                    if name not in new_fields:
+                        problems.append(f"{label}: field {name} was removed")
+                    elif new_fields[name] != field_type:
+                        problems.append(f"{label}: field {name} changed type from {field_type} to {new_fields[name]}")
+                for name in sorted(new_required - required):
+                    problems.append(f"{label}: field {name} is now required")
             new_responses = new_operation.get("responses") or {}
             for code, raw in (old_operation.get("responses") or {}).items():
                 if code not in new_responses:
                     problems.append(f"{where}: response {code} was removed")
                     continue
-                before, after = _response(old, raw), _response(new, new_responses[code])
-                for media, kind in before.items():
+                after = _content(new, new_responses[code])
+                for media, (kind, fields, required) in _content(old, raw).items():
+                    label = f"{where}: response {code} ({media})"
                     if media not in after:
                         problems.append(f"{where}: response {code} no longer returns {media}")
-                    elif after[media] != kind:
-                        problems.append(f"{where}: response {code} ({media}) changed type from {kind} to {after[media]}")
+                        continue
+                    new_kind, new_fields, new_required = after[media]
+                    if new_kind != kind:
+                        problems.append(f"{label} changed type from {kind} to {new_kind}")
+                    for name, field_type in fields.items():
+                        if name not in new_fields:
+                            problems.append(f"{label}: field {name} was removed")
+                        elif new_fields[name] != field_type:
+                            problems.append(f"{label}: field {name} changed type from {field_type} to {new_fields[name]}")
+                    for name in sorted(required - new_required):
+                        problems.append(f"{label}: field {name} is no longer required")
     return problems
 
 
@@ -126,7 +179,7 @@ def test_the_public_api_keeps_every_published_path_parameter_and_response():
     snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     problems = compatibility_problems(snapshot, current)
     assert not problems, (
-        "The OpenAPI document is no longer compatible with contracts/openapi-v1.json:\n- "
+        "The public API is no longer compatible with contracts/openapi-v1.json:\n- "
         + "\n- ".join(problems) + "\n" + REFRESH
     )
 
@@ -199,3 +252,68 @@ def test_removals_and_type_changes_are_reported():
         "GET /api/v1/items/{id}: query parameter limit is now required",
         "GET /api/v1/items/{id}: the request body is now required",
     ]
+
+
+# The comparison on modified copies of the committed document.
+
+def _snapshot_copy():
+    return copy.deepcopy(json.loads(SNAPSHOT.read_text(encoding="utf-8")))
+
+
+def _body_schema(document, path, method, code=None):
+    """The resolved JSON schema object inside ``document`` (edits change the document)."""
+    operation = document["paths"][path][method]
+    holder = operation["requestBody"] if code is None else operation["responses"][code]
+    media = _resolve(document, holder)["content"]["application/json"]
+    return _resolve(document, media["schema"])
+
+
+def test_the_snapshot_is_compatible_with_itself():
+    assert compatibility_problems(_snapshot_copy(), _snapshot_copy()) == []
+
+
+def test_internal_paths_are_not_compared_but_public_ones_are():
+    old, new = _snapshot_copy(), _snapshot_copy()
+    internal = [path for path in old["paths"] if not is_public(path)]
+    assert internal and {"/health", "/ready", "/openapi.json"} <= set(old["paths"])
+    for path in internal:
+        del new["paths"][path]
+    assert compatibility_problems(old, new) == []
+    del new["paths"]["/ready"]
+    assert compatibility_problems(old, new) == ["path /ready was removed"]
+
+
+def test_a_removed_or_renamed_response_field_fails():
+    old, new = _snapshot_copy(), _snapshot_copy()
+    schema = _body_schema(new, "/api/v1/pipelines", "get", "200")
+    schema["properties"]["items"] = schema["properties"].pop("pipelines")
+    schema["required"] = ["items"]
+    problems = compatibility_problems(old, new)
+    assert "GET /api/v1/pipelines: response 200 (application/json): field pipelines was removed" in problems
+    assert "GET /api/v1/pipelines: response 200 (application/json): field pipelines is no longer required" in problems
+
+
+def test_a_changed_response_field_type_fails():
+    old, new = _snapshot_copy(), _snapshot_copy()
+    _body_schema(new, "/health", "get", "200")["properties"]["status"] = {"type": "integer"}
+    assert compatibility_problems(old, new) == [
+        "GET /health: response 200 (application/json): field status changed type from string to integer",
+    ]
+
+
+def test_a_newly_required_or_removed_request_field_fails():
+    old, new = _snapshot_copy(), _snapshot_copy()
+    schema = _body_schema(new, "/api/v1/pipelines", "post")
+    schema["required"] = list(schema.get("required") or []) + ["description"]
+    del schema["properties"]["label"]
+    assert compatibility_problems(old, new) == [
+        "POST /api/v1/pipelines: request body (application/json): field label was removed",
+        "POST /api/v1/pipelines: request body (application/json): field description is now required",
+    ]
+
+
+def test_added_optional_fields_pass():
+    old, new = _snapshot_copy(), _snapshot_copy()
+    _body_schema(new, "/api/v1/pipelines", "post")["properties"]["tags"] = {"type": "array"}
+    _body_schema(new, "/api/v1/pipelines", "get", "200")["properties"]["next_page"] = {"type": "string"}
+    assert compatibility_problems(old, new) == []
