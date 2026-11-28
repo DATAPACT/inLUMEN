@@ -87,26 +87,63 @@ jobs:
           uv pip install --system --require-hashes -r backend/requirements.lock
           uv pip install --system --no-deps -e packages/agents
           uv pip install --system pytest==9.1.1
+          # Coverage tools for the report below; not part of the runtime lock.
+          uv pip install --system pytest-cov==7.1.0 coverage==7.17.5
+      # --coverage adds a coverage table to the job summary. No threshold.
       - name: Run backend tests
-        run: python scripts/run_tests.py --component backend
+        run: python scripts/run_tests.py --component backend --coverage
 
+  # packages/agents/pyproject.toml declares Python 3.11 and 3.12; both are
+  # tested.
   agents:
-    name: Agents library
+    name: Agents library (Python ${{ matrix.python }})
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
       - name: Install the agents library
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
         run: |
           python -m pip install uv==0.11.32
-          uv venv packages/agents/.venv --python 3.11
+          uv venv packages/agents/.venv --python "$PYTHON_VERSION"
           uv pip install --python packages/agents/.venv -e "packages/agents[design,codegen,dev]"
+          uv pip install --python packages/agents/.venv pytest-cov==7.1.0 coverage==7.17.5
+      # Coverage is reported once, from the 3.11 leg.
       - name: Run agents library tests
-        run: python scripts/run_tests.py --component agents
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: |
+          if [ "$PYTHON_VERSION" = "3.11" ]; then
+            python scripts/run_tests.py --component agents --coverage
+          else
+            python scripts/run_tests.py --component agents
+          fi
+      # The library has no lock file, so this audits the versions resolved
+      # for this run. Reported only: a new advisory without a fixed release
+      # would otherwise block every pull request.
+      - name: Audit the resolved agents library environment
+        if: matrix.python == '3.11'
+        continue-on-error: true
+        # shell: bash adds pipefail, so the step keeps the pip-audit exit
+        # code instead of the exit code of tee.
+        shell: bash
+        run: |
+          python -m pip install pip-audit==2.10.1
+          uv pip freeze --python packages/agents/.venv --exclude-editable \
+            > "$RUNNER_TEMP/agents-requirements.txt"
+          echo "### Agents library (resolved environment)" >> "$GITHUB_STEP_SUMMARY"
+          pip-audit --requirement "$RUNNER_TEMP/agents-requirements.txt" --no-deps \
+            --disable-pip --progress-spinner off --format markdown \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
   codegen:
     name: Code generation service
@@ -124,8 +161,9 @@ jobs:
         run: |
           python -m pip install uv==0.11.32
           uv sync --project codegen --frozen --extra dev --python 3.11
+          uv pip install --python codegen/.venv pytest-cov==7.1.0 coverage==7.17.5
       - name: Run codegen tests
-        run: python scripts/run_tests.py --component codegen
+        run: python scripts/run_tests.py --component codegen --coverage
 
   runner:
     name: Pipeline runner
@@ -143,8 +181,9 @@ jobs:
         run: |
           python -m pip install uv==0.11.32
           uv sync --project runner --frozen --extra dev --python 3.11
+          uv pip install --python runner/.venv pytest-cov==7.1.0 coverage==7.17.5
       - name: Run runner tests
-        run: python scripts/run_tests.py --component runner
+        run: python scripts/run_tests.py --component runner --coverage
 
   frontend:
     name: Frontend
@@ -190,6 +229,127 @@ jobs:
       - name: Report advisories in frontend development dependencies
         continue-on-error: true
         run: npm audit --prefix frontend --audit-level=moderate
+
+  # Checks the locked Python dependencies of the three services against the
+  # PyPI advisory database. Needs only the lock files, so it runs beside the
+  # tests. The agents library has no lock file; its resolved environment is
+  # audited in the "Agents library" job.
+  python-audit:
+    name: Python dependency audit
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install the audit tools
+        run: python -m pip install uv==0.11.32 pip-audit==2.10.1
+      # The images install codegen and runner with `uv sync --frozen --no-dev`,
+      # so the export leaves out the dev extra. The agents library is a local
+      # path dependency and is left out here.
+      - name: Export the codegen and runner lock files
+        run: |
+          for project in codegen runner; do
+            uv export --project "$project" --frozen --no-dev --no-emit-project \
+              --no-emit-local --format requirements-txt --quiet \
+              -o "$RUNNER_TEMP/$project-requirements.txt"
+          done
+      # Reported only until the lock files are upgraded in their own pull
+      # request (a lock upgrade changes what is deployed). Findings on
+      # 28 Nov 2026 (all but one pyjwt advisory have a fixed release):
+      # - backend/requirements.lock: certifi (PYSEC-2026-4320), flask
+      #   (PYSEC-2026-2151), opentelemetry-api (CVE-2026-114603,
+      #   CVE-2026-126360), pillow (42 advisories, fixed in 13.0.0), pip
+      #   (6 advisories, fixed in 26.2), pyjwt (17 advisories, fixed in
+      #   2.15.0; PYSEC-2025-183 lists no fix), setuptools
+      #   (GHSA-xmj3-9gf7-h52w), urllib3 (PYSEC-2026-4175/4176/4177),
+      #   werkzeug (PYSEC-2026-4312).
+      # - codegen/uv.lock: certifi (PYSEC-2026-4320), urllib3
+      #   (PYSEC-2026-4175/4176/4177).
+      # - runner/uv.lock: certifi (PYSEC-2026-4320).
+      # Remove continue-on-error from these steps once the locks are clean.
+      - name: Audit backend/requirements.lock
+        continue-on-error: true
+        # shell: bash adds pipefail, so the step keeps the pip-audit exit
+        # code instead of the exit code of tee.
+        shell: bash
+        run: |
+          echo "### backend/requirements.lock" >> "$GITHUB_STEP_SUMMARY"
+          pip-audit --requirement backend/requirements.lock --require-hashes \
+            --disable-pip --progress-spinner off --format markdown \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Audit codegen/uv.lock
+        continue-on-error: true
+        # shell: bash adds pipefail, so the step keeps the pip-audit exit
+        # code instead of the exit code of tee.
+        shell: bash
+        run: |
+          echo "### codegen/uv.lock" >> "$GITHUB_STEP_SUMMARY"
+          pip-audit --requirement "$RUNNER_TEMP/codegen-requirements.txt" --require-hashes \
+            --disable-pip --progress-spinner off --format markdown \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Audit runner/uv.lock
+        continue-on-error: true
+        # shell: bash adds pipefail, so the step keeps the pip-audit exit
+        # code instead of the exit code of tee.
+        shell: bash
+        run: |
+          echo "### runner/uv.lock" >> "$GITHUB_STEP_SUMMARY"
+          pip-audit --requirement "$RUNNER_TEMP/runner-requirements.txt" --require-hashes \
+            --disable-pip --progress-spinner off --format markdown \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # actionlint checks every workflow against .github/actionlint.yaml, and the
+  # shell in their `run:` steps with shellcheck. shellcheck also checks the
+  # scripts in scripts/. Both tools come from PyPI wheels with pinned versions.
+  workflow-lint:
+    name: Workflow and shell lint
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install actionlint and shellcheck
+        run: python -m pip install actionlint-py==1.7.12.25 shellcheck-py==0.11.0.1
+      - name: Lint the workflows
+        run: actionlint -color
+      - name: Lint the shell scripts
+        run: shellcheck --severity=style scripts/*.sh
+
+  # ruff with a small rule set that finds real defects: pyflakes (F: unused
+  # or undefined names, f-strings without placeholders) and syntax errors
+  # (E9). The version matches the dev pin in codegen/uv.lock.
+  python-lint:
+    name: Python lint
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install ruff
+        run: python -m pip install ruff==0.16.2
+      # Reported only: on 28 Nov 2026 it finds 15 problems (10 F401,
+      # 4 F541, 1 F841), mostly in backend/tests. Remove continue-on-error
+      # once they are fixed.
+      - name: Check the Python sources
+        continue-on-error: true
+        run: |
+          paths=(backend codegen runner packages/agents/src scripts shared)
+          {
+            echo "### ruff (F, E9)"
+            echo '```'
+            ruff check --isolated --select F,E9 --target-version py311 --statistics "${paths[@]}" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          ruff check --isolated --select F,E9 --target-version py311 --output-format github "${paths[@]}"
 
   # The development image only changes with its Dockerfile and dependencies.
   frontend-image:
@@ -336,6 +496,21 @@ jobs:
       - run: cd backend && python -m unittest discover -s tests -p test_agent_workspace_queries.py
       - run: python scripts/check_postgres_workers.py runner
       - run: python scripts/check_postgres_workers.py codegen
+      # Opt-in tests that need only the services above. The backend test
+      # uploads, edits and stages a file through the authenticated API and
+      # writes the staged file descriptor; the two codegen tests then stage
+      # that descriptor. A missing descriptor fails the codegen step.
+      - name: Run the authenticated file workflow test
+        env:
+          RUN_AUTH_FILE_INTEGRATION: "1"
+          AUTH_FILE_STAGED_OUTPUT: ${{ runner.temp }}/auth-file-descriptor.json
+        run: cd backend && python -m unittest discover -v -s tests -p test_authenticated_file_workflow.py
+      - name: Install codegen dependencies
+        run: uv sync --project codegen --frozen --extra dev --python 3.11
+      - name: Stage the authenticated file in codegen
+        env:
+          AUTH_FILE_STAGED_INPUT: ${{ runner.temp }}/auth-file-descriptor.json
+        run: cd codegen && .venv/bin/python -m pytest tests/test_authenticated_input_staging.py -q -rs
       - name: Stop disposable attachment storage
         if: always()
         run: |
