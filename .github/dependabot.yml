@@ -1,0 +1,73 @@
+# Dependabot version updates. Once this file is on main, Dependabot opens
+# pull requests by itself: at most one grouped pull request per ecosystem and
+# directory each week, and at most two open at a time per entry. Every merge
+# to main deploys, so each of these pull requests needs the same review as
+# any other change to a lock file.
+#
+# Security updates (pull requests for advisories outside the weekly run) are
+# a repository setting and are not enabled by this file.
+version: 2
+
+updates:
+  # backend/requirements.lock is compiled from requirements.txt with
+  # `uv pip compile --generate-hashes`.
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      backend-python:
+        patterns: ["*"]
+
+  - package-ecosystem: uv
+    directories:
+      - /codegen
+      - /runner
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      service-python:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      frontend-production:
+        dependency-type: production
+        patterns: ["*"]
+      frontend-development:
+        dependency-type: development
+        patterns: ["*"]
+
+  # Base images in the Dockerfiles of the four application images.
+  - package-ecosystem: docker
+    directories:
+      - /backend
+      - /codegen
+      - /runner
+      - /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      base-images:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ["*"]
