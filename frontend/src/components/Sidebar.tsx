@@ -1,7 +1,5 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getGraphRevision, subscribePersistence, persistenceEpoch, getPersistenceState } from '@/features/flow/persistenceState';
-import { normalizeGraph } from '@/features/flow/flowGraph';
-import { readNodeFile } from '@/features/nodes/nodePersistence';
 
 import { apiFetch } from '@/lib/apiFetch';
 import { libraryItemKeyboardProps } from '@/components/libraryItemKeyboard';
@@ -10,7 +8,6 @@ import {
   safeZipPath,
 } from '@/features/deployment/deploymentBundleZip';
 import { INLUMEN_API_URL } from '@/config/api';
-import type { ChatbotConfig } from '@/features/chat/chatbotService';
 import { cn } from "@/lib/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
@@ -19,7 +16,6 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
   MAIN_PIPELINE_VERSION_UID,
-  fetchPipelineGraph,
   updatePipelineOverviewMetadata,
 } from '@/features/flow/flowPersistence';
 import {
@@ -78,12 +74,9 @@ interface SidebarProps {
   onAddNode?: (nodeType: DragNodeType) => void;
   activeTab: string;
   onTabChange: (value: string) => void;
-  onBlankPipeline?: () => void;
-  onSavePipeline?: () => void;
   pipelineOverview?: PipelineOverview;
   activeVersionUid?: string;
   onOverviewUpdated?: (overview: PipelineOverviewUpdate) => void;
-  activeChatbotConfig?: ChatbotConfig;
   workspaceResetKey?: number;
   getCurrentPipelineGraph?: () => unknown;
   currentPipelineName?: string;
@@ -114,12 +107,9 @@ export function Sidebar({
   onAddNode,
   activeTab,
   onTabChange,
-  onBlankPipeline,
-  onSavePipeline,
   pipelineOverview,
   activeVersionUid,
   onOverviewUpdated,
-  activeChatbotConfig,
   workspaceResetKey = 0,
   getCurrentPipelineGraph,
   currentPipelineName,

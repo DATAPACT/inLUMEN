@@ -89,7 +89,6 @@ import {
   type ValidationIssue,
 } from '@/features/flow/flowValidation';
 import { normalizeNodePorts, normalizeType } from '@/features/nodes/nodeSchema';
-import { uploadNodeFile } from '@/features/nodes/nodePersistence';
 import { remapSubpipelineParentEdges } from '@/features/flow/subpipeline';
 import { checkConnection, effectivePortType, inferOutputTypes } from '@/features/flow/portTypes';
 import {
@@ -133,7 +132,6 @@ const PORT_DETAILS_STORAGE_KEY = 'inlumen-show-port-details-v2';
 interface FlowCanvasProps {
   onNodeSelect: (node: Node | null, options?: { openInspector?: boolean }) => void;
   onNodesChange?: (nodes: Node[]) => void;
-  onRemoveNode?: (nodeId: string) => void;
   onRemoveEdge?: (edgeId: string) => void;
   isLightMode?: boolean;
   activeChatbotConfig?: ChatbotConfig;
@@ -206,7 +204,6 @@ const ACTIVE_GENERATION_RUN_STORAGE_KEY = "inlumen-active-codegen-run-id";
 export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
   onNodeSelect,
   onNodesChange,
-  onRemoveNode,
   onRemoveEdge,
   isLightMode,
   activeChatbotConfig,
@@ -965,7 +962,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
         delete data.connected_ports;
         if (Array.isArray(data.files)) {
           data.files = data.files
-            .map((file: unknown) => getSnapshotFileRef(file, node.id))
+            .map((file: unknown) => getSnapshotFileRef(file))
             .filter(Boolean);
         }
         return {
@@ -2782,7 +2779,6 @@ interface WrappedFlowCanvasProps extends FlowCanvasProps {
 export const WrappedFlowCanvas = ({
   onNodeSelect,
   onNodesChange,
-  onRemoveNode,
   onRemoveEdge,
   isLightMode,
   activeChatbotConfig,
@@ -2804,7 +2800,6 @@ export const WrappedFlowCanvas = ({
       ref={flowCanvasRef}
       onNodeSelect={onNodeSelect}
       onNodesChange={onNodesChange}
-      onRemoveNode={onRemoveNode}
       onRemoveEdge={onRemoveEdge}
       isLightMode={isLightMode}
       activeChatbotConfig={activeChatbotConfig}

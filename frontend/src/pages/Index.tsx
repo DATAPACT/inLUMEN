@@ -32,7 +32,7 @@ import {
   type PipelineVersionGraph,
 } from '@/features/flow/flowPersistence';
 import { getGraphRevision } from '@/features/flow/persistenceState';
-import { hasGraphContentChanges, normalizeGraph } from '@/features/flow/flowGraph';
+import { hasGraphContentChanges } from '@/features/flow/flowGraph';
 import { notifyReusablePipelineCatalogChanged } from '@/features/flow/subpipelinePersistence';
 import { toast } from 'sonner';
 import {
@@ -930,13 +930,6 @@ const Index = () => {
     });
   };
 
-  const handleSaveWorkflow = () => {
-    workspaceStorage.setItem('ai-workflow-nodes', JSON.stringify(flowNodes));
-    toast.success("Workflow saved", {
-      description: "Your AI workflow has been saved",
-    });
-  };
-
   const handleCreateConfig = () => {
     setIsConfigMenuOpen(false);
     setConfigToEdit(undefined);
@@ -986,33 +979,6 @@ const Index = () => {
 
   const handleSuggestionClick = (prompt: string) => {
     setUserInput(prompt);
-  };
-
-  const handleBlankPipeline = () => {
-    updateActiveVersion(MAIN_PIPELINE_VERSION_UID, 'Main');
-    setPipelineHighLevelPrompt("");
-    setFlowNodes([]);
-    setSelectedNode(null);
-    workspaceStorage.removeItem('ai-flow-nodes');
-    workspaceStorage.removeItem('ai-flow-edges');
-    toast.success("Blank pipeline created");
-  };
-
-  const handleSavePipeline = () => {
-    const timestamp = new Date().toISOString();
-    const existingCreatedAt = workspaceStorage.getItem('saved-pipeline-createdAt');
-    if (!existingCreatedAt) {
-      workspaceStorage.setItem('saved-pipeline-createdAt', timestamp);
-      setPipelineCreatedAt(new Date(timestamp).toLocaleString());
-    } else {
-      setPipelineCreatedAt(new Date(existingCreatedAt).toLocaleString());
-    }
-    workspaceStorage.setItem('saved-pipeline-nodes', JSON.stringify(flowNodes));
-    workspaceStorage.setItem('saved-pipeline-timestamp', timestamp);
-    setPipelineLastUpdate(new Date(timestamp).toLocaleString());
-    toast.success("Pipeline saved", {
-      description: "Your pipeline will persist on next visit"
-    });
   };
 
   const handleVersionSaved = (version: PipelineVersionSummary) => {
@@ -1271,15 +1237,7 @@ const Index = () => {
     }
   };
 
-  const handleRemoveNode = (nodeId: string) => {
-    setFlowNodes(prev => prev.filter(node => node.id !== nodeId));
-    if (selectedNode?.id === nodeId) {
-      setSelectedNode(null);
-    }
-    toast.success("Node removed");
-  };
-
-  const handleRemoveEdge = (edgeId: string) => {
+  const handleRemoveEdge = () => {
     toast.success("Connection removed");
   };
 
@@ -1333,12 +1291,9 @@ const Index = () => {
                   onAddNode={(nodeType) => flowCanvasRef.current?.addLibraryNode(nodeType)}
                   activeTab={activeTab}
                   onTabChange={handleTabChange}
-                  onBlankPipeline={handleBlankPipeline}
-                  onSavePipeline={handleSavePipeline}
                   pipelineOverview={pipelineOverview}
                   activeVersionUid={activeVersionUid}
                   onOverviewUpdated={handleOverviewUpdated}
-                  activeChatbotConfig={activeConfig}
                   workspaceResetKey={workspaceResetKey}
                   getCurrentPipelineGraph={() => flowCanvasRef.current?.getCurrentVersionGraph() || { nodes: [], edges: [] }}
                   currentPipelineName={activeVersionName}
@@ -1364,7 +1319,6 @@ const Index = () => {
                 <WrappedFlowCanvas
                   onNodeSelect={onNodeSelect}
                   onNodesChange={onNodesChange}
-                  onRemoveNode={handleRemoveNode}
                   onRemoveEdge={handleRemoveEdge}
                   isLightMode={isLightMode}
                   activeChatbotConfig={activeConfig}
@@ -1404,7 +1358,6 @@ const Index = () => {
                       className="bg-card/95"
                       selectedNode={selectedNode}
                       onNodeUpdate={onNodeUpdate}
-                      onRemoveNode={handleRemoveNode}
                       onGenerateCode={(nodeId) => {
                         flowCanvasRef.current?.openCodeGeneration([nodeId]);
                       }}
@@ -1424,7 +1377,6 @@ const Index = () => {
                   onLoadOlder={() => { void serverChat.loadOlder(); }}
                   userInput={userInput}
                       promptSuggestions={CHAT_PROMPT_SUGGESTIONS}
-                      formatConfigDescription={formatConfigDescription}
                       onUserInputChange={setUserInput}
                       onSendMessage={handleSendMessage}
                       onStopProcessing={handleStopProcessing}
