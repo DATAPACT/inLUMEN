@@ -4,6 +4,7 @@ import type { Node } from "reactflow";
 import { describe, expect, it, vi } from "vitest";
 
 import { apiFetch } from "@/lib/apiFetch";
+import { toast } from "sonner";
 
 vi.mock("@/lib/apiFetch", () => ({ apiFetch: vi.fn() }));
 
@@ -296,5 +297,38 @@ describe("PropertiesPanel", () => {
     expect((container.querySelector('input[aria-label="Output 1 name"]') as HTMLInputElement).disabled).toBe(true);
     expect([...container.querySelectorAll("input")].some((input) => input.value === "output_artifacts")).toBe(false);
     await act(async () => root.unmount());
+  });
+
+  it("tells the user when a property save fails and keeps the edited value for a retry", async () => {
+    vi.useFakeTimers();
+    const toastError = vi.spyOn(toast, "error").mockImplementation(() => "id");
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const onNodeUpdate = vi.fn();
+    vi.mocked(apiFetch).mockImplementation(async (url) => String(url).includes("/api/graph/nodes/properties")
+      ? new Response(JSON.stringify({ error: "Changes could not be saved (500)." }), { status: 500 })
+      : Response.json({ configured: [] }));
+    try {
+      await act(async () => root.render(<PropertiesPanel selectedNode={{
+        id: "1", type: "custom", position: { x: 0, y: 0 },
+        data: { type: "task", label: "Clean records" },
+      }} onNodeUpdate={onNodeUpdate} />));
+      const input = container.querySelector("#node-label") as HTMLInputElement;
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      await act(async () => {
+        setValue.call(input, "Clean and sort records");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(vi.mocked(apiFetch).mock.calls.some(([url]) => String(url).includes("/api/graph/nodes/properties"))).toBe(true);
+      expect(toastError).toHaveBeenCalledWith("Could not save the step properties", expect.objectContaining({
+        description: expect.stringContaining("Changes could not be saved (500)."),
+      }));
+      expect((container.querySelector("#node-label") as HTMLInputElement).value).toBe("Clean and sort records");
+      expect(onNodeUpdate.mock.lastCall?.[1]).toMatchObject({ label: "Clean and sort records" });
+    } finally {
+      await act(async () => root.unmount());
+      vi.useRealTimers();
+    }
   });
 });

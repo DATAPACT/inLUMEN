@@ -372,6 +372,10 @@ const Index = () => {
       });
     } catch (error) {
       console.error("Error loading configurations:", error);
+      toast.error("Could not load model configurations", {
+        id: "chatbot-configs-load",
+        description: error instanceof Error ? error.message : String(error),
+      });
       setConfigs([]);
       setSelectedConfig((currentSelection) => currentSelection || defaultConfig);
     } finally {
@@ -1437,6 +1441,7 @@ const Index = () => {
                 <Suspense fallback={<p role="status" className="p-4">Loading panel…</p>}><Sidebar
                   className="h-full w-full bg-card/95"
                   onDragStart={onDragStart}
+                  onAddNode={(nodeType) => flowCanvasRef.current?.addLibraryNode(nodeType)}
                   activeTab={activeTab}
                   onTabChange={handleTabChange}
                   onBlankPipeline={handleBlankPipeline}

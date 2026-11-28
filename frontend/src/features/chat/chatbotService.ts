@@ -643,6 +643,11 @@ export const buildCodegenLLMRequestConfig = (config: ChatbotConfig): LLMRequestC
 
 export const formatProviderLabel = (provider: LLMProvider) => LLM_PROVIDER_DETAILS[provider].label;
 
+const errorMessage = (error: unknown) => {
+  const text = (error instanceof Error ? error.message : String(error)).trim();
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+};
+
 export const fetchChatbotConfigs = async (): Promise<ChatbotConfig[]> => {
   const generation = captureWorkspaceGeneration();
   const cachedRemoteConfigs = readCachedRemoteConfigs();
@@ -658,6 +663,10 @@ export const fetchChatbotConfigs = async (): Promise<ChatbotConfig[]> => {
   } catch (error) {
     if (!isWorkspaceGenerationCurrent(generation)) return [];
     console.warn("Falling back to locally cached chatbot configurations:", error);
+    toast.error("Could not load model configurations", {
+      id: "chatbot-configs-load",
+      description: `${errorMessage(error)} Showing the copy saved in this browser.`,
+    });
     return getAvailableConfigs(cachedRemoteConfigs);
   }
 };
@@ -681,6 +690,10 @@ export const fetchChatbotConfig = async (id: string): Promise<ChatbotConfig | nu
   } catch (error) {
     if (!isWorkspaceGenerationCurrent(generation)) return null;
     console.error("Error fetching chatbot configuration:", error);
+    toast.error("Could not load the model configuration", {
+      id: `chatbot-config-load-${id}`,
+      description: `${errorMessage(error)}${cachedRemoteConfig ? " Showing the copy saved in this browser." : ""}`,
+    });
     return cachedRemoteConfig;
   }
 };

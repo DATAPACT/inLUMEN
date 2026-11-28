@@ -445,3 +445,66 @@ test('a stale proposal cannot overwrite a graph changed while it was being revie
   await expect(page.locator('#canvas-panel .react-flow__node').first()).toContainText('Saved source');
   await expect(page.getByText('Assistant proposal', { exact: true }).first()).toBeVisible();
 });
+
+test('a step can be added from the component library with the keyboard only', async ({ page }) => {
+  let revision = 1;
+  const added: { label?: string; x: number; y: number }[] = [];
+  await page.route('**/api/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    const method = route.request().method();
+    if (path === '/api/node-definitions') {
+      // The library falls back to the built-in core definitions.
+      await route.fulfill({ status: 404, json: { error: 'not found' } });
+    } else if (path === '/api/pipeline/graph' && method === 'GET') {
+      await route.fulfill({ json: { nodes: [{ id: '1', type: 'custom', position: { x: 120, y: 120 }, data: { type: 'source', label: 'Existing source' } }], edges: [] }, headers: { ETag: `"${revision}"` } });
+    } else if (path === '/api/graph/nodes' && method === 'POST') {
+      const properties = route.request().postDataJSON().properties;
+      added.push({ label: properties.label, x: properties.x, y: properties.y });
+      revision++;
+      await route.fulfill({ json: { ok: true }, headers: { ETag: `"${revision}"` } });
+    } else if (method !== 'GET') {
+      revision++;
+      await route.fulfill({ json: { ok: true, version: { uid: 'main', name: 'Main' } }, headers: { ETag: `"${revision}"` } });
+    } else if (path === '/api/pipeline/updated-at') {
+      await route.fulfill({ json: { updated_at: '2026-01-01' } });
+    } else {
+      await route.fulfill({ json: { configs: [], runs: [], versions: [], plugins: [], pipelines: [] } });
+    }
+  });
+  await installConversationFixture(page);
+  await page.goto('/');
+  const canvasNodes = page.locator('#canvas-panel .react-flow__node');
+  await expect(canvasNodes).toHaveCount(1);
+  await page.getByRole('button', { name: 'Library', exact: true }).press('Enter');
+  const task = page.getByRole('button', { name: 'Add Task to the canvas', exact: true });
+  await expect(task).toBeVisible();
+  // Reach the item with Tab from the library tabs, as a keyboard user would.
+  await page.getByRole('tab', { name: 'Lab' }).focus();
+  for (let step = 0; step < 40; step++) {
+    if (await task.evaluate((element) => element === document.activeElement)) break;
+    await page.keyboard.press('Tab');
+  }
+  await expect(task).toBeFocused();
+  // Holding Enter (repeated key events) adds the step once.
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await expect(canvasNodes).toHaveCount(2);
+  await expect.poll(() => added.length).toBe(1);
+  // Assistive technology hears which step was added.
+  const announcement = page.getByTestId('library-announcement');
+  await expect(announcement).toHaveAttribute('aria-live', 'polite');
+  await expect(announcement).toHaveText('Task added to the canvas.');
+  await page.keyboard.press(' ');
+  await expect(canvasNodes).toHaveCount(3);
+  await expect.poll(() => added.length).toBe(2);
+  await expect(announcement).toHaveText('Task added to the canvas.');
+  await page.waitForTimeout(300);
+  expect(added).toHaveLength(2);
+  // Each new step gets its own place, away from the existing step.
+  const places = new Set(added.map(({ x, y }) => `${Math.round(x)},${Math.round(y)}`));
+  expect(places.size).toBe(2);
+  for (const { x, y } of added) expect(Math.abs(x - 120) >= 200 || Math.abs(y - 120) >= 100).toBe(true);
+  await expect(page.getByLabel('Pipeline save status')).toHaveAttribute('data-save-state', 'saved');
+});
