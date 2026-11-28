@@ -1,3 +1,13 @@
+"""Validation, repair and execution of generated deployment bundles.
+
+main.py calls ``validate_deployment_bundle_files`` for
+``/v1/validate/deployment-bundle``: the bundle files are written to a temporary
+directory, checked (structure, Argo workflow, Dagster project), optionally
+repaired, and, for a Dagster run, built and materialized in a locked-down
+Docker container. Run outputs are then published by run_artifact_store and
+step results are reused through step_cache. Progress and cancellation state of
+executions is kept in memory in this process. ``main`` is a command-line tool.
+"""
 from __future__ import annotations
 
 import argparse
@@ -102,6 +112,11 @@ def _set_deployment_progress(
     terminal: bool = False,
     **details: Any,
 ) -> None:
+    """Merge a progress update into the in-memory table read by ``deployment_execution_progress``.
+
+    Extra keyword arguments become fields of the entry. When the table holds
+    more than 256 executions, the 128 least recently updated ones are dropped.
+    """
     if not execution_id:
         return
     now = _utc_now_iso()
@@ -136,6 +151,7 @@ def finish_deployment_execution(
     *,
     succeeded: bool,
 ) -> None:
+    """Record the final progress state of an execution, so that observers see that it ended."""
     _set_deployment_progress(
         execution_id,
         "completed" if succeeded else "failed",
@@ -264,7 +280,14 @@ def prepare_deployment_execution(execution_id: str) -> None:
 
 
 def cancel_deployment_execution(execution_id: str) -> None:
-    """Cancel the active Dagster/install subprocess for an execution."""
+    """Cancel the active Dagster/install subprocess for an execution.
+
+    The execution is marked cancelled, which the execution checks between its
+    phases and while it waits for capacity. A subprocess started by ``_run`` is
+    terminated, and killed after 5 seconds. Containers are not stopped here;
+    main.py also calls ``cancel_sandbox_run``, which removes the containers
+    labeled with the execution id.
+    """
     if not execution_id:
         return
     with _DEPLOYMENT_PROCESS_LOCK:
@@ -339,6 +362,14 @@ def _run(
     env: dict[str, str] | None = None,
     execution_id: str | None = None,
 ) -> dict[str, Any]:
+    """Run a command on the host and return a step report (command, return code, output, ok).
+
+    Output and errors are combined. A timeout kills the process. With an
+    execution id, the process is registered so that
+    ``cancel_deployment_execution`` can stop it, and a cancelled execution
+    reports ``ok`` False with ``cancelled``. Launch errors are reported, not
+    raised.
+    """
     if _deployment_execution_cancelled(execution_id):
         return {
             "command": command,
@@ -402,6 +433,12 @@ def _ensure_venv(
     timeout_seconds: int,
     execution_id: str | None = None,
 ) -> tuple[Path, list[dict[str, Any]]]:
+    """Create a virtualenv in the project and install the project into it in editable mode.
+
+    Uses uv when it is on the PATH. ``reinstall`` deletes an existing
+    virtualenv first. Returns the virtualenv path and the command steps; stops
+    after a failed creation step. Nothing in the repository calls it at present.
+    """
     venv_dir = project_root / ".inlumen_dagster_validation_venv"
     steps: list[dict[str, Any]] = []
     uv = shutil.which("uv")
@@ -517,7 +554,19 @@ def _isolated_dagster_execution(
     runtime_secrets: dict[str, str] | None,
     materialize: bool = True,
 ) -> dict[str, Any]:
-    """Build and materialize the generated project outside the control plane."""
+    """Build and materialize the generated project outside the control plane.
+
+    Steps: choose a resource profile, wait for capacity (RESOURCE_ADMISSION),
+    build or reuse an image tagged with a hash of the bundle, prefetch
+    reviewed models when the project declares them, then run the Dagster job
+    in a container as a non-root user with a read-only root filesystem, no
+    capabilities and memory and CPU limits. With ``materialize`` False only the
+    asset graph is loaded. ``timeout_seconds`` is one deadline for the wait for
+    capacity, the model prefetch and the pipeline container; the image build
+    has no time limit. Returns a report with ``ok``, ``steps`` and ``errors``;
+    Docker errors are reported, not raised. The container and the reserved
+    capacity are released in every case.
+    """
     bundle_root = _bundle_root(project_root)
     dockerfile = project_root / "Dockerfile"
     execution_dockerfile = project_root / "Dockerfile.inlumen-run"
@@ -905,6 +954,11 @@ def validate_dagster_project(
     runtime_secrets: dict[str, str] | None = None,
     execution_id: str | None = None,
 ) -> dict[str, Any]:
+    """Check the generated Dagster project and run it in the isolated container.
+
+    ``reinstall`` and ``skip_install`` are accepted and ignored. Raises
+    FileNotFoundError when no Dagster project is found under ``path``.
+    """
     project_root = _dagster_project_root(path)
     pyproject = (project_root / "pyproject.toml").read_text(encoding="utf-8")
     dockerfile = project_root / "Dockerfile"
@@ -980,6 +1034,12 @@ def _canonical_artifact(
     kind: Any = "",
     file_format: Any = "",
 ) -> dict[str, str]:
+    """Return the canonical ``kind`` and ``format`` of an artifact.
+
+    The format comes from ``file_format`` or else the file extension; the kind
+    is the declared kind when it is canonical, otherwise it is inferred from
+    the format.
+    """
     normalized_format = str(file_format or "").strip().lower().lstrip(".")
     if not normalized_format:
         normalized_format = Path(filename).suffix.lower().lstrip(".") or "binary"
@@ -1014,6 +1074,7 @@ def _root_contract_descriptors(
     bundle_root: Path,
     bundle_manifest: dict[str, Any],
 ) -> dict[str, dict[str, Any]]:
+    """Return the input descriptors declared by root nodes (nodes without parents), by file name."""
     descriptors: dict[str, dict[str, Any]] = {}
     nodes = (
         bundle_manifest.get("nodes")
@@ -1052,6 +1113,11 @@ def _input_contract_errors(
     bundle_root: Path,
     bundle_manifest: dict[str, Any],
 ) -> list[str]:
+    """Check the bundle's input files against the root nodes' data contracts; return error messages.
+
+    With ``inputs/input_manifest.json`` (older bundles), each entry's path,
+    size, checksum, kind and format are checked as well.
+    """
     manifest_path = bundle_root / "inputs" / "input_manifest.json"
     if not manifest_path.is_file():
         # Filesystem-first bundles do not expose an input manifest.  The only
@@ -1167,6 +1233,10 @@ def _input_contract_errors(
 def _validate_bundle_structure(
     bundle_root: Path, targets: dict[str, Any]
 ) -> dict[str, Any]:
+    """Check the files, manifest and run spec of a bundle for the selected targets.
+
+    Returns a report with ``ok`` and ``errors``; nothing is executed.
+    """
     required_paths = [
         "bundle-manifest.json",
         "inputs",
@@ -1334,6 +1404,12 @@ def _write_text_if_missing(path: Path, content: str, actions: list[str]) -> None
 def _safe_node_entries(
     manifest: dict[str, Any], bundle_root: Path
 ) -> list[dict[str, Any]]:
+    """Return the node entries of the bundle manifest, or infer them from ``nodes/``.
+
+    An inferred entry is made for each directory under ``nodes/``, in sorted
+    order; its flow id is the second dash-separated part of the directory
+    name, or its position when there is none.
+    """
     raw_nodes = manifest.get("nodes") if isinstance(manifest.get("nodes"), list) else []
     nodes = [node for node in raw_nodes if isinstance(node, dict)]
     if nodes:
@@ -1364,6 +1440,10 @@ def _safe_node_entries(
 
 
 def _normalize_input_manifest(bundle_root: Path, actions: list[str]) -> None:
+    """Rewrite an existing input manifest so that it lists every input file with size, checksum, kind and format.
+
+    Appends a description of each change to ``actions``.
+    """
     input_dir = bundle_root / "inputs"
     input_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = input_dir / "input_manifest.json"
@@ -1474,6 +1554,11 @@ def _compose_dagster_content() -> str:
 def _repair_dagster_defs(
     bundle_root: Path, nodes: list[dict[str, Any]], actions: list[str]
 ) -> None:
+    """Point each Dagster component definition at its node's script and directories.
+
+    ``defs.yaml`` files are matched to nodes by their sorted position. Older
+    manifest-path attributes are removed. Does nothing without PyYAML.
+    """
     defs_root = bundle_root / "dagster" / "src" / "inlumen_dagster_project" / "defs"
     if yaml is None or not defs_root.is_dir() or not nodes:
         return
@@ -1529,6 +1614,12 @@ def repair_deployment_bundle(
     *,
     targets: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Add missing directories, files and manifest fields to a bundle, in place.
+
+    Existing files are kept, except the bundle manifest, the input manifest
+    and the Dagster component definitions, which are normalized. Returns a
+    report whose ``actions`` list says what was changed.
+    """
     bundle_root = _bundle_root(path)
     actions: list[str] = []
     bundle_root.mkdir(parents=True, exist_ok=True)
@@ -1657,6 +1748,7 @@ def validate_and_repair_deployment_bundle(
     runtime_secrets: dict[str, str] | None = None,
     execution_id: str | None = None,
 ) -> dict[str, Any]:
+    """Repair a bundle in place, then validate it; ``ok`` requires both to succeed."""
     repair_report = repair_deployment_bundle(path, targets=targets)
     validation_report = validate_deployment_bundle(
         path,
@@ -1697,6 +1789,7 @@ def _find_argo_workflow(bundle_root: Path) -> Path | None:
 
 
 def _validate_argo_static(workflow_path: Path) -> dict[str, Any]:
+    """Check an Argo workflow file without the Argo CLI: kind, entrypoint, templates and DAG references."""
     errors: list[str] = []
     if yaml is None:
         return {
@@ -1803,6 +1896,7 @@ def _validate_argo_static(workflow_path: Path) -> dict[str, Any]:
 
 
 def _find_working_argo() -> str | None:
+    """Return the first ``argo`` executable on the PATH that answers ``argo version --short`` within 5 seconds, or None."""
     candidates: list[str] = []
     for directory in os.environ.get("PATH", "").split(os.pathsep):
         if not directory:
@@ -1852,6 +1946,11 @@ def validate_argo_workflow(
     argo_dry_run: bool = False,
     timeout_seconds: int = 120,
 ) -> dict[str, Any]:
+    """Check the bundle's Argo workflow statically, then optionally with ``argo lint`` and ``argo submit --dry-run``.
+
+    The CLI checks are skipped, and count as passed, when no working ``argo``
+    executable is found on the PATH.
+    """
     bundle_root = _bundle_root(path)
     workflow_path = _find_argo_workflow(bundle_root)
     if workflow_path is None:
@@ -1931,6 +2030,13 @@ def validate_deployment_bundle(
     runtime_secrets: dict[str, str] | None = None,
     execution_id: str | None = None,
 ) -> dict[str, Any]:
+    """Validate a bundle directory: structure, then Argo and Dagster as selected.
+
+    Targets not given are taken from the bundle manifest, or else from the
+    directories present. ``validate_argo`` and ``validate_dagster`` default to
+    the selected targets. The Argo checks are limited to 300 seconds. Returns a
+    report whose ``errors`` collects the errors of every part.
+    """
     bundle_root = _bundle_root(path)
     manifest = _load_json(bundle_root / "bundle-manifest.json")
     manifest_targets = (
@@ -2119,6 +2225,11 @@ def _encode_artifact_bytes(
     filename: str,
     content_type: str = "",
 ) -> dict[str, Any]:
+    """Encode file bytes for a JSON response, with content type, size and checksum.
+
+    The bytes are sent as UTF-8 text unless the extension is a known binary
+    type or the bytes are not valid UTF-8; then they are sent as base64.
+    """
     resolved_content_type = _content_type_for_filename(filename, content_type)
     digest = f"sha256:{hashlib.sha256(content).hexdigest()}"
     if Path(filename).suffix.lower() not in _BINARY_EXTENSIONS:
@@ -2433,6 +2544,16 @@ def validate_deployment_bundle_files(
 ) -> dict[str, Any]:
     """Materialize, validate, and optionally repair an uploaded bundle.
 
+    ``mode`` is "fast", "validate", "repair" or "validate-and-repair";
+    another value raises ValueError. Unsafe paths, duplicate paths or content
+    that does not match its size or checksum raise ValueError, and file
+    entries that are not objects raise TypeError. In "fast" mode the step
+    cache and the output collection are skipped; the Dagster project is still
+    checked, and materialized when ``validate_dagster`` and ``materialize``
+    are set. In the other modes, the step cache and the output collection run
+    when ``targets["dagster"]`` and ``materialize`` are set. The temporary
+    bundle directory is deleted before returning.
+
     The codegen API accepts bundle contents instead of a host filesystem path,
     so the backend and codegen service can be deployed independently without a
     shared volume or container-specific path translation.
@@ -2514,6 +2635,13 @@ def _validate_and_collect(
     runtime_secrets: dict[str, str] | None,
     execution_id: str | None,
 ) -> dict[str, Any]:
+    """Validate (and repair, by mode) a materialized bundle and build the service response.
+
+    Repaired files are returned only when a repair ran and validation passed.
+    Run outputs are collected when ``execution_requested`` is set (see
+    ``validate_deployment_bundle_files``), even if ``validate_dagster`` turned
+    the Dagster run off; otherwise the output lists are empty.
+    """
     repair_report = None
     if normalized_mode in {"repair", "validate-and-repair"}:
         service_report = validate_and_repair_deployment_bundle(
@@ -2576,6 +2704,7 @@ def _validate_and_collect(
 
 
 def main() -> int:
+    """Validate a bundle directory from the command line; print the report and return 0 when it is valid."""
     parser = argparse.ArgumentParser(
         description="Validate an InLumen generated deployment bundle."
     )

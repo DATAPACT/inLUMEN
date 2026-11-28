@@ -1,4 +1,9 @@
-"""Durable execution receipts: duplicate submissions never replay side effects."""
+"""Durable execution receipts: duplicate submissions never replay side effects.
+
+main.py registers each ``/v1/validate/deployment-bundle`` submission here before
+it starts and stores the redacted result when it ends; the runner polls the
+receipt to learn the outcome. The table lives in the job database.
+"""
 import base64
 import hashlib
 import json
@@ -7,6 +12,8 @@ from sqlalchemy import text
 
 
 class ExecutionStore:
+    """Receipts in ``deployment_executions``, keyed by the workspace-scoped execution id."""
+
     def __init__(self, engine):
         self.engine = engine
         with engine.begin() as connection:
@@ -17,6 +24,13 @@ class ExecutionStore:
             )'''))
 
     def start(self, execution_id: str, payload: dict, timeout: int) -> bool:
+        """Register a submission; return True when it is new, False when it is a repeat.
+
+        Submissions are compared by a hash of the payload without runtime
+        secrets. Raises ValueError when the id is already registered for a
+        different payload. The receipt's deadline is ``timeout`` plus 120
+        seconds (see ``get``).
+        """
         safe = {key: value for key, value in payload.items() if key != 'runtime_secrets'}
         fingerprint = hashlib.sha256(json.dumps(safe, sort_keys=True).encode()).hexdigest()
         with self.engine.begin() as connection:
@@ -30,6 +44,13 @@ class ExecutionStore:
             return inserted.rowcount == 1
 
     def finish(self, execution_id: str, result: dict, secrets: dict) -> dict:
+        """Store the result as completed and return the stored copy.
+
+        Secret values are replaced by "[REDACTED]" in every string value
+        (keys are not changed) and in inline file entries, the objects with
+        ``content`` and ``sha256``, whose base64 content is decoded first; the
+        size and checksum of those entries are then recomputed.
+        """
         # Receipts are durable. Provider/connector credentials must not enter them.
         def redact(value):
             if isinstance(value, str):
@@ -59,6 +80,11 @@ class ExecutionStore:
         return cleaned
 
     def get(self, execution_id: str) -> dict | None:
+        """Return ``{"status", "result"}`` or None.
+
+        A receipt still "running" after its deadline is reported as
+        "interrupted", for example when the worker stopped before it finished.
+        """
         with self.engine.connect() as connection:
             row = connection.execute(text('SELECT status,deadline,result_json FROM deployment_executions WHERE execution_id=:id'), {'id': execution_id}).first()
         if row is None: return None

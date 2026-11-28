@@ -1,3 +1,8 @@
+"""Request and response models of the runner HTTP API (main.py).
+
+The classes have no docstrings on purpose: FastAPI copies a model's docstring
+into the served OpenAPI document, so notes on them are kept as comments.
+"""
 from __future__ import annotations
 
 from typing import Any, Literal
@@ -16,6 +21,9 @@ RunStatus = Literal[
 ]
 
 
+# The backend sends the canvas graph together with the Dagster bundle it
+# generated from that graph. ``bundle_manifest["nodes"]`` maps each Dagster
+# asset key to the canvas node (``flow_id``) that produced it.
 class PipelineSnapshotRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -36,6 +44,8 @@ class PipelineExecutionOptions(BaseModel):
     rerun_from: str | None = Field(default=None, min_length=1, max_length=200)
 
 
+# ``runtime_secrets`` are passed to the execution service; the runner does not
+# store them, and keeps only their names in the run record.
 class CreatePipelineRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -75,6 +85,8 @@ class PipelineRunError(BaseModel):
 
 
 class PipelineRunRecord(BaseModel):
+    # Extra fields are allowed so that undeclared record fields such as
+    # ``progress`` reach the client.
     model_config = ConfigDict(extra="allow")
 
     schema_version: Literal["inlumen.pipeline-run@1"]

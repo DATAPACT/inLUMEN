@@ -3,6 +3,8 @@
 Outputs then travel to the runner and backend as small references instead of
 base64 content, and previews read byte ranges straight from object storage.
 When storage is not configured, callers keep the inline behaviour.
+deployment_validation calls it after each execution, and step_cache uses its
+MinIO client.
 """
 
 from __future__ import annotations
@@ -20,6 +22,8 @@ LOGGER = logging.getLogger(__name__)
 
 
 class ObjectClient(Protocol):
+    """The part of the MinIO client used here; tests pass a fake client."""
+
     def bucket_exists(self, bucket_name: str) -> bool: ...
     def make_bucket(self, bucket_name: str) -> None: ...
     def fput_object(self, bucket_name: str, object_name: str, file_path: str, content_type: str = ...) -> Any: ...
@@ -35,6 +39,12 @@ def _setting(*names: str) -> str:
 
 
 class RunArtifactStore:
+    """Write run outputs and step receipts to the workspace's run-artifacts bucket.
+
+    With ``retention_days``, a bucket lifecycle rule expires the objects under
+    ``runs/`` and ``cache/`` after that many days.
+    """
+
     def __init__(self, client: ObjectClient, *, retention_days: int | None = None) -> None:
         self.client = client
         self.retention_days = retention_days
@@ -42,6 +52,11 @@ class RunArtifactStore:
 
     @classmethod
     def from_environment(cls) -> "RunArtifactStore | None":
+        """Return a store when ``INLUMEN_RUN_ARTIFACT_STORAGE=minio`` and MinIO is configured, else None.
+
+        A warning is logged when MinIO is selected but its endpoint or keys
+        are missing. ``INLUMEN_RUN_ARTIFACT_RETENTION_DAYS`` sets the retention.
+        """
         if _setting("INLUMEN_RUN_ARTIFACT_STORAGE").lower() != "minio":
             return None
         endpoint = _setting("MINIO_ENDPOINT")
@@ -93,7 +108,10 @@ class RunArtifactStore:
         outputs: list[tuple[dict[str, Any], Path]],
         receipts: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        """Upload outputs and step receipts; return reference entries in order."""
+        """Upload outputs and step receipts; return reference entries in order.
+
+        Storage errors are raised; the caller then keeps the outputs inline.
+        """
         bucket = run_artifacts_bucket(workspace_id)
         self._ensure_bucket(bucket)
         references = []

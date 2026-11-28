@@ -1,4 +1,13 @@
-"""Request timing and correlation without bodies, credentials or query strings."""
+"""Request timing and correlation without bodies, credentials or query strings.
+
+The runner and the code generation service add this ASGI middleware to their
+FastAPI apps. Each request gets one JSON line on the ``inlumen.requests`` logger
+with its request id, method, route template, status and duration.
+
+Source file. The copies in runner/app/request_diagnostics.py and
+codegen/app/request_diagnostics.py are written by scripts/sync_shared.py; edit
+this file and run the script.
+"""
 import json
 import logging
 import re
@@ -13,6 +22,16 @@ LOGGER.propagate = False
 
 
 class RequestDiagnosticsMiddleware:
+    """Give each HTTP request an id, set response headers and log one line.
+
+    A caller-supplied ``X-Request-Id`` is kept when it is 1 to 64 letters,
+    digits or hyphens; otherwise a new id is made. The id is stored in
+    ``scope["state"]["request_id"]`` and returned in the response. Responses
+    also get ``Cache-Control: no-store`` and ``X-Content-Type-Options: nosniff``,
+    replacing any values the app set. The logged route is the route template,
+    not the URL, so path values and query strings are not logged.
+    """
+
     def __init__(self, app):
         self.app = app
 

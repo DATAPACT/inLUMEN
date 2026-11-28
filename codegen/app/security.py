@@ -1,3 +1,10 @@
+"""Service authentication, workspace scoping and response headers for the codegen API.
+
+main.py adds ``require_service_api_key`` to the protected routes, reads the
+workspace of a request with ``workspace_context`` and installs
+``SecurityHeadersMiddleware``. The callers, the backend and the runner, hold the
+codegen service key.
+"""
 from __future__ import annotations
 
 import hmac
@@ -24,6 +31,7 @@ bearer_scheme = HTTPBearer(
 
 
 def env_flag(name: str, default: bool = False) -> bool:
+    """Read a boolean environment variable; "1", "true", "yes" and "on" count as true."""
     value = os.getenv(name)
     if value is None:
         return default
@@ -31,7 +39,11 @@ def env_flag(name: str, default: bool = False) -> bool:
 
 
 def read_secret(env_name: str, file_env_name: str) -> str:
-    """Read a secret directly or from a Docker/Kubernetes mounted secret file."""
+    """Read a secret directly or from a Docker/Kubernetes mounted secret file.
+
+    The file named by ``file_env_name`` wins over ``env_name``. Raises
+    RuntimeError when that file cannot be read.
+    """
     secret_file = os.getenv(file_env_name, "").strip()
     if secret_file:
         try:
@@ -59,7 +71,12 @@ def service_auth_configuration_error() -> str | None:
 async def require_service_api_key(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
 ) -> None:
-    """Authenticate internal callers using only the codegen service credential."""
+    """Authenticate internal callers using only the codegen service credential.
+
+    With ``CODEGEN_AUTH_DISABLED`` outside production every request passes.
+    Raises HTTP 503 when authentication is not configured and HTTP 401 when
+    the bearer token is missing or wrong; the comparison takes constant time.
+    """
     if env_flag(AUTH_DISABLED_ENV) and os.getenv("APP_ENV") != "production":
         return
 
@@ -87,6 +104,13 @@ async def require_service_api_key(
 async def workspace_context(
     workspace_id: Annotated[str | None, Header(alias="X-InLumen-Workspace-Id")] = None,
 ) -> str:
+    """Return the workspace id from the ``X-InLumen-Workspace-Id`` header.
+
+    Without the header, production (``APP_ENV=production``) rejects the
+    request with HTTP 400 and other environments use the local workspace. The
+    result is also set in the ``EXECUTION_WORKSPACE`` context variable, which
+    the sandbox and deployment_validation read.
+    """
     resolved = str(workspace_id or "").strip()
     if resolved:
         EXECUTION_WORKSPACE.set(resolved)
@@ -101,6 +125,8 @@ async def workspace_context(
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Add no-store, nosniff, frame-deny and no-referrer headers to every response."""
+
     async def dispatch(
         self,
         request: Request,
