@@ -96,11 +96,56 @@ const fetchWithTimeout = (url: string | URL, init: RequestInit | undefined, time
     .finally(() => clearTimeout(timer));
 };
 
+/** Characters of the request id that an error message shows. */
+export const ERROR_REFERENCE_LENGTH = 8;
+
+/**
+ * Add a short reference to the request id to a failed JSON answer.
+ *
+ * The backend answers an error with `{"error", "code", "request_id"}` and
+ * the header `X-Request-ID` (see `backend/flask_setup.py`). It logs the full
+ * request id with the error. The callers build the message they show from the
+ * `error` field, so this function appends " (Reference: <first 8 characters>)"
+ * to that field once, here, for every caller. A user can copy the reference,
+ * and an administrator finds the log entry by searching for it as a prefix.
+ *
+ * Answers that succeed, are not JSON, have no string `error` or carry no
+ * request id are returned unchanged.
+ */
+export const withErrorReference = async (response: Response): Promise<Response> => {
+  if (response.ok) return response;
+  if (!(response.headers.get('Content-Type') || '').toLowerCase().includes('application/json')) return response;
+  let payload: unknown;
+  try {
+    payload = await response.clone().json();
+  } catch {
+    return response;
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return response;
+  const body = payload as Record<string, unknown>;
+  const requestId = typeof body.request_id === 'string' && body.request_id
+    ? body.request_id
+    : response.headers.get('X-Request-ID');
+  if (!requestId || typeof body.error !== 'string') return response;
+  const reference = `Reference: ${requestId.slice(0, ERROR_REFERENCE_LENGTH)}`;
+  if (body.error.includes(reference)) return response;
+  const headers = new Headers(response.headers);
+  // The new body has another length; the old values would be wrong.
+  headers.delete('Content-Length');
+  headers.delete('Content-Encoding');
+  return new Response(JSON.stringify({ ...body, error: `${body.error} (${reference})` }), {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+};
+
 /**
  * Drop-in replacement for `fetch` that injects `Authorization: Bearer <token>`
  * when AUTH_ENABLED is true and a token is available, and applies a time
  * limit to reads (see REQUEST_TIMEOUT_MS and LONG_READ_RULES). `timeoutMs` in the
- * options overrides the limit for one call; `null` removes it.
+ * options overrides the limit for one call; `null` removes it. A failed JSON
+ * answer gets a reference to its request id (see withErrorReference).
  */
 export const apiFetch = (
   url: string,
@@ -115,7 +160,8 @@ export const apiFetch = (
   const graph = /^\/api\/(graph\/|pipeline\/(task-packages\/import|graph|history\/restore|versions|overview)(\/|$)|reusable-pipelines(\/|$)|nodes\/[^/]+\/files(\/text)?$)/.test(path);
   const method = (init?.method || 'GET').toUpperCase();
   const timeoutMs = options.timeoutMs !== undefined ? options.timeoutMs : requestTimeoutFor(path, method);
-  const send = () => fetchWithTimeout(url, (AUTH_ENABLED && _token) || _workspaceId || headers.has("If-Match") ? { ...init, headers } : init, timeoutMs);
+  const send = () => fetchWithTimeout(url, (AUTH_ENABLED && _token) || _workspaceId || headers.has("If-Match") ? { ...init, headers } : init, timeoutMs)
+    .then(withErrorReference);
   if (mutation && graph) return graphWrite((revision) => {
     const expectedRevision = options.expectedGraphRevision === undefined
       ? revision
