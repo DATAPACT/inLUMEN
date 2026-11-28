@@ -751,22 +751,23 @@ export function Sidebar({
     <div data-tour="library" className={cn("flex w-64 min-w-0 flex-col overflow-hidden border-r border-border bg-card", className)}>
       <Tabs value={activeTab} onValueChange={onTabChange} className="w-full">
         <TabsList className="grid h-12 w-full grid-cols-3 rounded-none border-b border-border p-1">
-          <TabsTrigger value="lab" className="min-w-0 gap-1 px-1.5 text-xs">
+          <TabsTrigger value="lab" aria-controls="library-tab-panel" className="min-w-0 gap-1 px-1.5 text-xs">
             <Beaker className="h-3.5 w-3.5 shrink-0" />
             Lab
           </TabsTrigger>
-          <TabsTrigger value="overview" className="min-w-0 gap-1 px-1.5 text-xs">
+          <TabsTrigger value="overview" aria-controls="library-tab-panel" className="min-w-0 gap-1 px-1.5 text-xs">
             <BarChart3 className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">Overview</span>
           </TabsTrigger>
-          <TabsTrigger value="simulate" data-tour="run-tab" className="min-w-0 gap-1 px-1.5 text-xs">
+          <TabsTrigger value="simulate" data-tour="run-tab" aria-controls="library-tab-panel" className="min-w-0 gap-1 px-1.5 text-xs">
             <PlayCircle className="h-3.5 w-3.5 shrink-0" />
             Run
           </TabsTrigger>
         </TabsList>
       </Tabs>
 
-      <ScrollArea className="min-w-0 flex-1 px-3">
+      {/* The tab content is outside <Tabs>, so the triggers point to this one panel. */}
+      <ScrollArea id="library-tab-panel" role="tabpanel" aria-label={activeTab === "simulate" ? "Run" : activeTab === "overview" ? "Overview" : "Lab"} className="min-w-0 flex-1 px-3">
         {activeTab === "lab" && (
           <div className="py-4 space-y-6">
             <div>

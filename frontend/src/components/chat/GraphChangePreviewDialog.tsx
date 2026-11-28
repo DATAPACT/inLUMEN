@@ -200,7 +200,7 @@ export const GraphChangePreviewDialog = ({
         <DialogHeader className="shrink-0 border-b border-border px-6 py-4 pr-12">
           <div className="flex flex-wrap items-center gap-2">
             <DialogTitle>Review proposed graph</DialogTitle>
-            <Badge variant="outline" className="border-emerald-500/40 text-emerald-600">Preview</Badge>
+            <Badge variant="outline" className="border-emerald-500/40 text-[hsl(var(--success-foreground))]">Preview</Badge>
           </div>
           <DialogDescription>
             Your saved pipeline is unchanged. Review the proposal, then apply it or discard it.
@@ -266,13 +266,13 @@ export const GraphChangePreviewDialog = ({
                     <ChangeSection title="Updated steps" items={changes.updatedNodes} tone="amber" icon={<RefreshCw className="h-3.5 w-3.5" />} />
                     <ChangeSection title="Removed steps" items={changes.removedNodes} tone="rose" icon={<Minus className="h-3.5 w-3.5" />} />
                     <section className="space-y-1.5">
-                      <h3 className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600"><Plus className="h-3.5 w-3.5" />Connections added <span className="text-muted-foreground">({changes.addedEdges.length})</span></h3>
+                      <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[hsl(var(--success-foreground))]"><Plus className="h-3.5 w-3.5" />Connections added <span className="text-muted-foreground">({changes.addedEdges.length})</span></h3>
                       {changes.addedEdges.length === 0 ? <p className="pl-5 text-xs text-muted-foreground">None</p> : (
                         <ul className="space-y-1 pl-5 text-xs text-foreground">{changes.addedEdges.map((edge) => <li key={edgeKey(edge)}>{edge.source} → {edge.target}</li>)}</ul>
                       )}
                     </section>
                     <section className="space-y-1.5">
-                      <h3 className="flex items-center gap-1.5 text-xs font-semibold text-rose-600"><Minus className="h-3.5 w-3.5" />Connections removed <span className="text-muted-foreground">({changes.removedEdges.length})</span></h3>
+                      <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[hsl(var(--danger-text))]"><Minus className="h-3.5 w-3.5" />Connections removed <span className="text-muted-foreground">({changes.removedEdges.length})</span></h3>
                       {changes.removedEdges.length === 0 ? <p className="pl-5 text-xs text-muted-foreground">None</p> : (
                         <ul className="space-y-1 pl-5 text-xs text-foreground">{changes.removedEdges.map((edge) => <li key={edgeKey(edge)}>{edge.source} → {edge.target}</li>)}</ul>
                       )}
