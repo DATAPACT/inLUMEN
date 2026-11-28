@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { getGraphRevision, subscribePersistence, persistenceEpoch, getPersistenceState } from '@/features/flow/persistenceState';
 
 import { apiFetch } from '@/lib/apiFetch';
+import { useRevokeObjectUrlsOnUnmount } from '@/lib/useRevokeObjectUrlsOnUnmount';
 import { libraryItemKeyboardProps } from '@/components/libraryItemKeyboard';
 import {
   buildDeploymentZip,
@@ -241,15 +242,12 @@ export function Sidebar({
     };
   }, [workspaceResetKey]);
 
-  // Cleanup blob URLs on unmount
-  useEffect(() => {
-    return () => {
-      runtimeArtifactDownloads.forEach((d) => URL.revokeObjectURL(d.url));
-      if (yamlDownload?.url) URL.revokeObjectURL(yamlDownload.url);
-      if (deploymentBundleDownload?.url) URL.revokeObjectURL(deploymentBundleDownload.url);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Revoke the download URLs that exist when the Sidebar unmounts.
+  useRevokeObjectUrlsOnUnmount([
+    ...runtimeArtifactDownloads.map((download) => download.url),
+    ...(yamlDownload?.url ? [yamlDownload.url] : []),
+    ...(deploymentBundleDownload?.url ? [deploymentBundleDownload.url] : []),
+  ]);
 
   const clearRuntimeArtifactDownloads = () => {
     setRuntimeArtifactDownloads((prev) => {
