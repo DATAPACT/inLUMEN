@@ -440,6 +440,21 @@ jobs:
       - run: cd backend && python -m unittest discover -s tests -p test_agent_workspace_queries.py
       - run: python scripts/check_postgres_workers.py runner
       - run: python scripts/check_postgres_workers.py codegen
+      # Opt-in tests that need only the services above. The backend test
+      # uploads, edits and stages a file through the authenticated API and
+      # writes the staged file descriptor; the two codegen tests then stage
+      # that descriptor. A missing descriptor fails the codegen step.
+      - name: Run the authenticated file workflow test
+        env:
+          RUN_AUTH_FILE_INTEGRATION: "1"
+          AUTH_FILE_STAGED_OUTPUT: ${{ runner.temp }}/auth-file-descriptor.json
+        run: cd backend && python -m unittest discover -v -s tests -p test_authenticated_file_workflow.py
+      - name: Install codegen dependencies
+        run: uv sync --project codegen --frozen --extra dev --python 3.11
+      - name: Stage the authenticated file in codegen
+        env:
+          AUTH_FILE_STAGED_INPUT: ${{ runner.temp }}/auth-file-descriptor.json
+        run: cd codegen && .venv/bin/python -m pytest tests/test_authenticated_input_staging.py -q -rs
       - name: Stop disposable attachment storage
         if: always()
         run: |
