@@ -186,6 +186,9 @@ def coverage_report(check: Check) -> str:
             f"--data-file={data_file}",
             f"--omit={COVERAGE_OMIT}",
             "--format=markdown",
+            # Some tests run files they generate and delete again; their
+            # source is gone when the report is made.
+            "--ignore-errors",
             "--skip-covered",
             "--sort=cover",
         ),
