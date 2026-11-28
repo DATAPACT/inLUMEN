@@ -330,17 +330,17 @@ describe("withErrorReference", () => {
   it("uses the X-Request-ID header when the body has no request id", async () => {
     const { withErrorReference } = await import("@/lib/apiFetch");
     const response = await withErrorReference(jsonError(
-      { error: "Not found." },
-      404,
+      { error: "Service unavailable" },
+      503,
       { "X-Request-ID": "fedcba9876543210", "Content-Length": "22" },
     ));
 
-    expect(await response.json()).toEqual({ error: "Not found. (Reference: fedcba98)" });
+    expect(await response.json()).toEqual({ error: "Service unavailable. (Reference: fedcba98)" });
     expect(response.headers.get("X-Request-ID")).toBe("fedcba9876543210");
     expect(response.headers.get("Content-Length")).toBeNull();
   });
 
-  it("returns other answers unchanged", async () => {
+  it("returns validation answers (status below 500) and other answers unchanged", async () => {
     const { withErrorReference } = await import("@/lib/apiFetch");
     const ok = new Response(JSON.stringify({ error: "x", request_id: "abc" }), {
       status: 200, headers: { "Content-Type": "application/json" },
@@ -349,8 +349,11 @@ describe("withErrorReference", () => {
     const noId = jsonError({ error: "Failed." });
     const objectError = jsonError({ error: { message: "Failed." }, request_id: "abc123" });
     const brokenJson = new Response("{", { status: 500, headers: { "Content-Type": "application/json" } });
+    const validation = [400, 404, 409, 422].map((status) => jsonError(
+      { error: "The name is already used.", code: "conflict", request_id: "0123456789" }, status,
+    ));
 
-    for (const response of [ok, text, noId, objectError, brokenJson]) {
+    for (const response of [ok, text, noId, objectError, brokenJson, ...validation]) {
       expect(await withErrorReference(response)).toBe(response);
     }
   });
