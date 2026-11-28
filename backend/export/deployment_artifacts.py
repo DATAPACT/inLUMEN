@@ -360,8 +360,13 @@ def _json_array(items: Sequence[str]) -> str:
 
 
 def step_id_from_bucket(bucket: Any) -> str:
-    match = STEP_ID_RE.search(_clean_string(bucket))
-    return match.group(1) if match else ""
+    # Same result as STEP_ID_RE.search(...).group(1), in linear time: the id
+    # is the text after the first "files-step-id-" in the last path segment.
+    # The regular expression took quadratic time on names that repeat the
+    # marker (CodeQL py/polynomial-redos).
+    last_segment = _clean_string(bucket).rsplit("/", 1)[-1]
+    _, marker, step_id = last_segment.partition("files-step-id-")
+    return step_id if marker else ""
 
 
 def normalize_file_refs(files: Any) -> List[dict]:
