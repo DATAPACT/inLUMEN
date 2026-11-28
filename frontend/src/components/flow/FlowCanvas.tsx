@@ -2455,7 +2455,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
 
                 {generationPreflight && generationPreflight.protected_count > 0 && (
                   <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-                    <p className="font-medium text-amber-600 dark:text-amber-300">
+                    <p className="font-medium text-amber-600">
                       {generationPreflight.protected_count} package{generationPreflight.protected_count === 1 ? " contains" : "s contain"} user-owned code
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">

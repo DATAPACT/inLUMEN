@@ -628,7 +628,7 @@ export function Sidebar({
                   matchCount={visiblePlugins.length}
                 >
                   {pluginRegistry.error && (
-                    <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-xs text-amber-700 dark:text-amber-300">
+                    <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-xs text-amber-700">
                       {pluginRegistry.error}
                     </p>
                   )}
@@ -660,7 +660,7 @@ export function Sidebar({
                         }
                         className="flex items-center gap-2 rounded-md border border-violet-400/25 px-2 py-1.5 cursor-move transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <Puzzle className="h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-violet-300" />
+                        <Puzzle className="h-3.5 w-3.5 shrink-0 text-violet-600" />
                         <h4 className="min-w-0 flex-1 truncate text-sm font-normal">{plugin.name}</h4>
                         <span className="shrink-0 rounded border border-border px-1 text-[10px] text-muted-foreground">
                           {plugin.step_type.charAt(0).toUpperCase() + plugin.step_type.slice(1)}
@@ -681,7 +681,7 @@ export function Sidebar({
                   matchCount={visibleReusablePipelines.length}
                 >
                   {reusablePipelineError && (
-                    <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-xs text-amber-700 dark:text-amber-300">
+                    <p className="rounded-md border border-amber-500/30 bg-amber-500/5 p-2 text-xs text-amber-700">
                       {reusablePipelineError}
                     </p>
                   )}
@@ -729,7 +729,7 @@ export function Sidebar({
                         className={cn("rounded-md border border-cyan-400/20 px-2 py-1 transition-colors", pipeline.unavailable_reason ? "opacity-60" : "cursor-move hover:bg-muted/50")}
                       >
                         <div className="flex items-center gap-2">
-                          <LayoutGrid className="h-3.5 w-3.5 shrink-0 text-cyan-600 dark:text-cyan-300" />
+                          <LayoutGrid className="h-3.5 w-3.5 shrink-0 text-cyan-600" />
                           <h4 className="min-w-0 flex-1 truncate text-sm font-normal">{pipeline.name}</h4>
                           <span className="shrink-0 text-[10px] text-muted-foreground">
                             {pipeline.interface.inputs.length} in / {pipeline.interface.outputs.length} out

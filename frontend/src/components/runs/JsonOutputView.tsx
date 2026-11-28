@@ -123,10 +123,10 @@ const JsonViewContext = createContext<JsonViewContextValue>({
 });
 
 const scalarTone = (value: unknown) => (typeof value === 'string'
-  ? 'text-emerald-700 dark:text-emerald-400'
+  ? 'text-emerald-700'
   : typeof value === 'number'
-    ? 'text-sky-600 dark:text-sky-400'
-    : 'text-violet-600 dark:text-violet-400');
+    ? 'text-sky-600'
+    : 'text-violet-600');
 
 const JsonScalar = ({ value }: { value: unknown }) => {
   const { query, compact } = useContext(JsonViewContext);
