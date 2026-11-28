@@ -215,36 +215,82 @@ describe('request time limits', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('gives long calls a longer limit or none', async () => {
+  it('limits reads only, with a longer limit for slow downloads', async () => {
     vi.resetModules();
     const { requestTimeoutFor, REQUEST_TIMEOUT_MS, LONG_REQUEST_TIMEOUT_MS } = await import('@/lib/apiFetch');
-    expect(requestTimeoutFor('/simple_chat', 'POST')).toBeNull();
-    expect(requestTimeoutFor('/simple_chat/cancel', 'POST')).toBe(REQUEST_TIMEOUT_MS);
-    expect(requestTimeoutFor('/agentic_generate_deployment_bundle', 'POST')).toBeNull();
-    expect(requestTimeoutFor('/api/pipeline/generate-scripts', 'POST')).toBeNull();
-    expect(requestTimeoutFor('/api/nodes/7/generate-script', 'POST')).toBeNull();
-    expect(requestTimeoutFor('/api/pipeline/design-from-artifact', 'POST')).toBeNull();
-    expect(requestTimeoutFor('/api/nodes/7/files', 'POST')).toBe(LONG_REQUEST_TIMEOUT_MS);
-    expect(requestTimeoutFor('/api/nodes/7/files', 'DELETE')).toBe(REQUEST_TIMEOUT_MS);
-    expect(requestTimeoutFor('/api/pipeline/task-packages/import', 'POST')).toBe(LONG_REQUEST_TIMEOUT_MS);
-    expect(requestTimeoutFor('/api/pipeline-runs/run-1/outputs/a/b.csv')).toBe(LONG_REQUEST_TIMEOUT_MS);
+    // Writes: no limit, whatever the path.
+    for (const [path, method] of [
+      ['/simple_chat', 'POST'], ['/simple_chat/cancel', 'POST'], ['/agentic_generate_deployment_bundle', 'POST'],
+      ['/api/pipeline/generation-runs', 'POST'], ['/api/pipeline/generation-runs/job-1/resume', 'POST'],
+      ['/api/pipeline-runs', 'POST'], ['/api/graph/nodes/properties', 'POST'], ['/api/pipeline/graph', 'POST'],
+      ['/api/pipeline/source', 'POST'], ['/api/nodes/7/files', 'POST'], ['/api/nodes/7/files', 'DELETE'],
+      ['/api/nodes/7/secrets/KEY', 'PUT'],
+    ]) expect(requestTimeoutFor(path, method), `${method} ${path}`).toBeNull();
+    // Reads: the default, or the long limit for slow downloads.
     expect(requestTimeoutFor('/api/pipeline-runs/run-1/events')).toBe(REQUEST_TIMEOUT_MS);
-    expect(requestTimeoutFor('/api/chat/conversation')).toBe(REQUEST_TIMEOUT_MS);
+    expect(requestTimeoutFor('/api/pipeline/generation-runs/job-1')).toBe(REQUEST_TIMEOUT_MS);
+    expect(requestTimeoutFor('/api/chat/conversation', 'HEAD')).toBe(REQUEST_TIMEOUT_MS);
+    for (const path of [
+      '/api/pipeline/task-packages/download', '/api/task-package-template',
+      '/api/pipeline-runs/run-1/outputs/a/b.csv', '/api/pipeline-runs/run-1/preview/a/b.csv',
+      '/api/pipeline-runs/run-1/bundle', '/api/files/content', '/api/provenance/report',
+    ]) expect(requestTimeoutFor(path), path).toBe(LONG_REQUEST_TIMEOUT_MS);
   });
 
-  it('does not limit a call without a time limit, and honours a per-call override', async () => {
+  it('never aborts a POST without a limit asked for, and honours a per-call limit', async () => {
     vi.resetModules();
     vi.useFakeTimers();
-    const { apiFetch, REQUEST_TIMEOUT_MS } = await import('@/lib/apiFetch');
+    const { apiFetch, LONG_REQUEST_TIMEOUT_MS } = await import('@/lib/apiFetch');
     const fetchMock = hangingFetch();
     let settled = false;
-    void apiFetch('/simple_chat', { method: 'POST' }).catch(() => undefined).finally(() => { settled = true; });
-    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS * 20);
+    void apiFetch('/api/pipeline/generation-runs', { method: 'POST', body: '{}' })
+      .catch(() => undefined).finally(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(LONG_REQUEST_TIMEOUT_MS * 4);
     expect(settled).toBe(false);
     expect(fetchMock.mock.calls[0][1]?.signal).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
     const short = apiFetch('/simple_chat', { method: 'POST' }, { timeoutMs: 2000 });
     const outcome = expect(short).rejects.toThrow('within 2 seconds');
     await vi.advanceTimersByTimeAsync(2000);
     await outcome;
+  });
+
+  it('keeps the caller able to stop the body read after the headers arrived', async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    const { apiFetch } = await import('@/lib/apiFetch');
+    let sent: AbortSignal | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      sent = init?.signal ?? undefined;
+      return new Response('{}');
+    });
+    const controller = new AbortController();
+    await apiFetch('/api/pipeline-runs/run-1/outputs/big.csv', { signal: controller.signal });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(sent?.aborted).toBe(false);
+    controller.abort();
+    expect(sent?.aborted).toBe(true);
+  });
+
+  it('combines signals without a lasting listener when AbortSignal.any is missing', async () => {
+    vi.resetModules();
+    const { combineSignals } = await import('@/lib/apiFetch');
+    const any = AbortSignal.any;
+    // @ts-expect-error: simulate an older browser
+    AbortSignal.any = undefined;
+    try {
+      const caller = new AbortController();
+      const own = new AbortController();
+      const add = vi.spyOn(caller.signal, 'addEventListener');
+      const combined = combineSignals(caller.signal, own.signal);
+      expect(add).toHaveBeenCalledWith('abort', expect.any(Function), { once: true });
+      own.abort();
+      expect(combined.aborted).toBe(true);
+      const second = combineSignals(caller.signal, new AbortController().signal);
+      caller.abort('stopped');
+      expect(second.reason).toBe('stopped');
+    } finally {
+      AbortSignal.any = any;
+    }
   });
 });

@@ -21,35 +21,36 @@ export const setActiveWorkspaceId = (workspaceId: string | null): void => {
  * Request time limits, in milliseconds. A limit covers the time until the
  * server starts to answer; reading a long answer body is not limited.
  * `null` means no limit.
+ *
+ * Only reads (GET and HEAD) get a limit by default. Other methods get none,
+ * unless the caller passes `timeoutMs`: stopping a write in the browser does
+ * not stop it on the server, and a retry after a timeout could start a second
+ * code generation job or a second run, or save over a revision that the first
+ * write already changed.
  */
 export const REQUEST_TIMEOUT_MS = 30_000;
 export const LONG_REQUEST_TIMEOUT_MS = 5 * 60_000;
 
+const LIMITED_METHODS = new Set(['GET', 'HEAD']);
+
 /**
- * Calls that are long by design. The first match sets the limit. The design
- * agent and chat, code generation and other model calls have no limit: the
- * user can stop them, and the server applies its own limits. Uploads,
- * downloads and reports get the long limit. Everything else, including the
- * polling of runs, generation jobs and the conversation (short requests
- * repeated), uses REQUEST_TIMEOUT_MS.
+ * Reads that are slow by design: downloads of files, bundles and reports,
+ * and previews of run outputs that may be large. The first match sets the
+ * limit. Every other read, including the polling of runs, generation jobs
+ * and the conversation (short requests repeated), uses REQUEST_TIMEOUT_MS.
  */
-export const LONG_REQUEST_RULES: ReadonlyArray<{ pattern: RegExp; method?: string; timeoutMs: number | null }> = [
-  { pattern: /^\/simple_chat$/, timeoutMs: null },
-  { pattern: /^\/agentic_generate_/, timeoutMs: null },
-  { pattern: /^\/api\/pipeline\/generate-scripts$/, timeoutMs: null },
-  { pattern: /^\/api\/nodes\/[^/]+\/generate-script$/, timeoutMs: null },
-  { pattern: /^\/api\/pipeline\/design-from-artifact$/, timeoutMs: null },
-  { pattern: /^\/api\/nodes\/[^/]+\/files$/, method: 'POST', timeoutMs: LONG_REQUEST_TIMEOUT_MS },
-  { pattern: /^\/api\/pipeline\/task-packages\/(validate|import|download)$/, timeoutMs: LONG_REQUEST_TIMEOUT_MS },
+export const LONG_READ_RULES: ReadonlyArray<{ pattern: RegExp; timeoutMs: number | null }> = [
+  { pattern: /^\/api\/pipeline\/task-packages\/download$/, timeoutMs: LONG_REQUEST_TIMEOUT_MS },
+  { pattern: /^\/api\/task-package-template$/, timeoutMs: LONG_REQUEST_TIMEOUT_MS },
   { pattern: /^\/api\/pipeline-runs\/[^/]+\/(outputs|preview)\//, timeoutMs: LONG_REQUEST_TIMEOUT_MS },
+  { pattern: /^\/api\/pipeline-runs\/[^/]+\/bundle$/, timeoutMs: LONG_REQUEST_TIMEOUT_MS },
   { pattern: /^\/api\/files\/content$/, timeoutMs: LONG_REQUEST_TIMEOUT_MS },
   { pattern: /^\/api\/provenance\//, timeoutMs: LONG_REQUEST_TIMEOUT_MS },
-  { pattern: /^\/api\/workspace\/clear-all$/, timeoutMs: LONG_REQUEST_TIMEOUT_MS },
 ];
 
 export const requestTimeoutFor = (path: string, method = 'GET'): number | null => {
-  const rule = LONG_REQUEST_RULES.find((item) =>
-    item.pattern.test(path) && (!item.method || item.method === method.toUpperCase()));
+  if (!LIMITED_METHODS.has(method.toUpperCase())) return null;
+  const rule = LONG_READ_RULES.find((item) => item.pattern.test(path));
   return rule ? rule.timeoutMs : REQUEST_TIMEOUT_MS;
 };
 
@@ -61,34 +62,44 @@ export class RequestTimeoutError extends Error {
   }
 }
 
+/**
+ * One signal that aborts when either input aborts. The caller's signal must
+ * keep working while the body is read, after the headers have arrived.
+ * AbortSignal.any holds its inputs weakly, so nothing stays attached to a
+ * long-lived caller signal; the fallback uses one-time listeners.
+ */
+export const combineSignals = (caller: AbortSignal, own: AbortSignal): AbortSignal => {
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any([caller, own]);
+  const combined = new AbortController();
+  if (caller.aborted) combined.abort(caller.reason);
+  else caller.addEventListener('abort', () => combined.abort(caller.reason), { once: true });
+  own.addEventListener('abort', () => combined.abort(own.reason), { once: true });
+  return combined.signal;
+};
+
 const fetchWithTimeout = (url: string | URL, init: RequestInit | undefined, timeoutMs: number | null): Promise<Response> => {
   if (timeoutMs === null) return fetch(url, init);
-  const controller = new AbortController();
+  const timeout = new AbortController();
   const callerSignal = init?.signal ?? null;
-  const forwardAbort = () => controller.abort(callerSignal?.reason);
-  if (callerSignal?.aborted) forwardAbort();
-  else callerSignal?.addEventListener('abort', forwardAbort, { once: true });
+  const signal = callerSignal ? combineSignals(callerSignal, timeout.signal) : timeout.signal;
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
-    controller.abort();
+    timeout.abort();
   }, timeoutMs);
-  return fetch(url, { ...init, signal: controller.signal })
+  return fetch(url, { ...init, signal })
     .catch((error: unknown) => {
       // A stop asked for by the caller keeps its own error (an AbortError).
       if (timedOut && !callerSignal?.aborted) throw new RequestTimeoutError(timeoutMs);
       throw error;
     })
-    .finally(() => {
-      clearTimeout(timer);
-      callerSignal?.removeEventListener('abort', forwardAbort);
-    });
+    .finally(() => clearTimeout(timer));
 };
 
 /**
  * Drop-in replacement for `fetch` that injects `Authorization: Bearer <token>`
  * when AUTH_ENABLED is true and a token is available, and applies a time
- * limit (see REQUEST_TIMEOUT_MS and LONG_REQUEST_RULES). `timeoutMs` in the
+ * limit to reads (see REQUEST_TIMEOUT_MS and LONG_READ_RULES). `timeoutMs` in the
  * options overrides the limit for one call; `null` removes it.
  */
 export const apiFetch = (
@@ -120,7 +131,8 @@ export const apiFetch = (
       readGraph: () => {
         const readHeaders = new Headers(headers);
         readHeaders.delete('If-Match');
-        return fetchWithTimeout(new URL('/api/pipeline/graph', new URL(url, window.location.origin)), { headers: readHeaders }, REQUEST_TIMEOUT_MS);
+        // Part of a graph write: no limit, as for the write itself.
+        return fetch(new URL('/api/pipeline/graph', new URL(url, window.location.origin)), { headers: readHeaders });
       },
     } : {}),
     preservesGraph: path === '/api/reusable-pipelines',

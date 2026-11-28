@@ -73,6 +73,16 @@ describe("libraryItemKeyboardProps", () => {
     await act(async () => root.unmount());
   });
 
+  it("adds once when a key is held down", async () => {
+    const add = vi.fn();
+    const { item, root } = await renderItem(add);
+    for (const repeat of [false, true, true]) {
+      await act(async () => item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", repeat, bubbles: true })));
+    }
+    expect(add).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+  });
+
   it("ignores keys pressed on a nested control", async () => {
     const add = vi.fn();
     const { item, root } = await renderItem(add);

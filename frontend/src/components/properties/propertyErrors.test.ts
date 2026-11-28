@@ -22,6 +22,7 @@ describe("property panel error messages", () => {
   it("tells the user that a stored secret may remain", () => {
     reportSecretRemovalError(new Error("Could not remove secret API_KEY (500)"));
     expect(toast.error).toHaveBeenCalledWith("Could not remove a stored secret", {
+      id: "node-secret-removal",
       description: "Could not remove secret API_KEY (500). The value may still be stored for this step.",
     });
   });

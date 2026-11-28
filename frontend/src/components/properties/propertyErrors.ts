@@ -18,7 +18,9 @@ export const reportNodePropertySaveError = (error: unknown) => {
 };
 
 export const reportSecretRemovalError = (error: unknown) => {
+  // One toast id: removing several secrets while offline gives one message, not one per secret.
   toast.error("Could not remove a stored secret", {
+    id: "node-secret-removal",
     description: `${asSentence(error instanceof Error ? error.message : String(error))} The value may still be stored for this step.`,
   });
 };
