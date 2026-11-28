@@ -37,7 +37,6 @@ def create_bucket(bucket_name):
         print(f"[minio_access.py] Bucket {bucket_name} has been created: {creation_date}.")
     else:
         print(f"[minio_access.py] Bucket {bucket_name} already exists.")
-    # Tested
 
 def list_buckets():
     '''
@@ -52,7 +51,6 @@ def list_buckets():
     print(f"[minio_access.py] MinIO Database consists of following {len(buckets)} buckets:")
     for bucket in buckets:
         print(bucket.name)
-    # Tested
 
 def remove_bucket(bucket_name):
     '''
@@ -76,7 +74,6 @@ def remove_bucket(bucket_name):
         print(f"[minio_access.py] Bucket '{bucket_name}' has been deleted, along with its content.")
     except Exception as e:
         print(f"[minio_access.py] An error occurred: {str(e)}")
-    # Tested
 
 def list_objects(bucket_name, prefix = None, recursive = False):
     '''
@@ -111,8 +108,8 @@ def get_object(bucket_name, object_name, prefix = None, version_id=None):
         object_name = prefix + object_name
     # TODO: Provide the correct SSE-C key if encrypted object
     response = client.get_object(bucket_name, object_name, version_id = version_id)
-    # TODO: handle the HTTPResponse (fetch data, response status)
-    # Tested
+    # The caller reads the response and must close it and release the
+    # connection (read_object_bytes does both).
     return response
 
 def read_object_bytes(bucket_name, object_name, prefix = None, version_id=None, max_bytes=None):
@@ -128,8 +125,6 @@ def read_object_bytes(bucket_name, object_name, prefix = None, version_id=None, 
     finally:
         response.close()
         response.release_conn()
-
-    # Tested
 
 def download_last_object(bucket_name, file_path, prefix = None, version_id=None):
     '''
@@ -195,11 +190,10 @@ def upload_object(bucket_name, object_name, file_path, prefix = None, metadata =
     # TODO: Upload with customer key/KMS/S3 type of server-side encryption.
     result = client.fput_object(bucket_name, object_name, file_path, metadata = metadata)
     print("[minio_access.py] Uploaded {0} object with version-id: {1} to {2} bucket. ".format(result.object_name, result.version_id, bucket_name),)
-    # Tested
 
 def remove_object(bucket_name, object_name, prefix = None, version_id=None):
     '''
-        Upload object (and eventual metadata) to given bucket (and using eventual prefix) from given path.
+        Remove one object (or one version of it) from given bucket (and using eventual prefix).
     '''
     global client
     try:
@@ -210,5 +204,4 @@ def remove_object(bucket_name, object_name, prefix = None, version_id=None):
         object_name = prefix + object_name
     client.remove_object(bucket_name, object_name, version_id = version_id)
     print("[minio_access.py] Removed {0} object with version-id: {1} from {2} bucket. ".format(object_name, version_id, bucket_name),)
-    # Tested
 

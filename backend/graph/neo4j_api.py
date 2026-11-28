@@ -1517,7 +1517,7 @@ def neo4j_add_file():
     print("[neo4j_api.py] Received query to add/update FILE node in Neo4j.")
     data = request.json or {}
     properties = data.get("properties", {}) or {}
-    # TODO: Use uid instead of flow_id
+    # TODO: Match the STEP node by uid instead of flow_id (the canvas sends flow_id).
     flow_id = str(properties.get("flow_id") or "")
     filename = str(properties.get("filename") or "")
     role = str(properties.get("role") or "").strip().lower()
@@ -1564,7 +1564,7 @@ def neo4j_delete_file():
     print("[neo4j_api.py] Received query to remove FILE node in Neo4j.")
     data = request.json
     properties = data.get("properties", {})
-    # TODO: Use uid instead of flow_id
+    # TODO: Match the STEP node by uid instead of flow_id (the canvas sends flow_id).
     flow_id = str(properties.get("flow_id"))
     filename = str(properties.get("filename"))
     bucket = node_bucket_name(flow_id)
@@ -1642,7 +1642,7 @@ def neo4j_update_node():
     SET p.updated_at = datetime()
     RETURN n
     """
-    # TODO: Update to UID instead of flow_id once neo4j --> frontend connection is established
+    # TODO: Match the STEP node by uid instead of flow_id (the canvas sends flow_id).
     try:
         with driver.session() as session:
             result = session.run(query, {"flow_id": flow_id, "props": properties})
@@ -1860,7 +1860,7 @@ def neo4j_delete_node(flow_id):
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     print(f"[neo4j_api.py] Delete STEP node.")
-    # TODO: Update to UID instead of flow_id once neo4j --> frontend connection is established
+    # TODO: Match the STEP node by uid instead of flow_id (the canvas sends flow_id).
     try:
         with driver.session() as session:
             session.run("""
