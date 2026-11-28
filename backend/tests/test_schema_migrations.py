@@ -61,8 +61,9 @@ def test_pending_steps_follow_the_recorded_version():
     assert [step.version for step in pending_steps(steps, 0)] == [1, 2, 3]
     assert [step.version for step in pending_steps(steps, 2)] == [3]
     assert pending_steps(steps, 3) == []
-    with pytest.raises(SchemaVersionError, match="newer inLUMEN release"):
-        pending_steps(steps, 4)
+    assert pending_steps(steps, 4) == []
+    with pytest.raises(SchemaVersionError):
+        pending_steps(steps, -1)
 
 
 def test_apply_pending_locks_first_and_records_each_step_once():
@@ -72,8 +73,9 @@ def test_apply_pending_locks_first_and_records_each_step_once():
     assert apply_pending(connection, steps) == [1, 2, 3]
     assert log == [1, 2, 3]
     assert connection.versions == [1, 2, 3]
-    assert connection.statements[0].startswith("SELECT pg_advisory_xact_lock")
-    assert connection.statements[1].startswith("CREATE TABLE IF NOT EXISTS schema_version")
+    assert connection.statements[0] == "SET LOCAL lock_timeout = '60s'"
+    assert connection.statements[1].startswith("SELECT pg_advisory_xact_lock")
+    assert connection.statements[2].startswith("CREATE TABLE IF NOT EXISTS schema_version")
 
     assert apply_pending(connection, steps) == []
     assert log == [1, 2, 3]
@@ -85,6 +87,33 @@ def test_apply_pending_runs_only_new_steps():
     connection = FakeConnection(versions=[1])
     assert apply_pending(connection, _steps(2, log)) == [2]
     assert log == [2]
+
+
+def test_a_newer_database_is_left_alone_with_a_warning():
+    """After a rollback the older release must start, not fail (1.x steps only add)."""
+    log, warnings = [], []
+    connection = FakeConnection(versions=[1, 2, 3])
+    assert apply_pending(connection, _steps(2, log), warn=warnings.append) == []
+    assert log == [] and connection.versions == [1, 2, 3]
+    assert len(warnings) == 1 and "schema version 3" in warnings[0] and "up to 2" in warnings[0]
+
+
+def test_the_lock_timeout_can_be_chosen():
+    connection = FakeConnection()
+    apply_pending(connection, _steps(1, []), lock_timeout_seconds=5)
+    assert connection.statements[0] == "SET LOCAL lock_timeout = '5s'"
+
+
+def test_migrate_script_exits_with_an_error_when_the_migration_cannot_run(monkeypatch, capsys):
+    def fail(engine):
+        raise schema_migrations.MigrationLockTimeout("waited too long")
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:password@localhost:1/db")
+    monkeypatch.setattr(migrate_script, "migrate", fail)
+    with pytest.raises(SystemExit) as raised:
+        migrate_script.main()
+    assert raised.value.code == 1
+    assert "waited too long" in capsys.readouterr().err
 
 
 def test_first_step_changes_nothing_that_exists():

@@ -173,14 +173,52 @@ class SchemaUpgradeTests(unittest.TestCase):
         self.assertEqual(from_stores["tables"], EXPECTED_TABLES)
         self.assertEqual(from_stores, schema_snapshot(migrated, migrated_schema))
 
-    def test_database_newer_than_code_is_refused(self):
-        _, engine, _ = self.new_schema()
-        migrate(engine)
-        with engine.begin() as connection:
-            connection.execute(text("INSERT INTO schema_version (version, description) VALUES (:v, 'future')"), {"v": latest_version() + 1})
-        with self.assertRaises(schema_migrations.SchemaVersionError):
-            migrate(engine)
+    def test_rollback_to_older_code_leaves_a_newer_database_alone(self):
+        """deploy_vm.sh rolls back by running the old migrate; it must succeed."""
+        schema, engine, _ = self.new_schema()
+        future = schema_migrations.STEPS + (schema_migrations.Step(
+            len(schema_migrations.STEPS) + 1, "future additive step",
+            lambda connection: connection.execute(text("ALTER TABLE codegen_runs ADD COLUMN IF NOT EXISTS note TEXT")),
+        ),)
+        self.assertEqual(migrate(engine, future), list(range(1, len(future) + 1)))
+        before = schema_snapshot(engine, schema, exclude=())
+        warnings = []
+        self.assertEqual(migrate(engine, warn=warnings.append), [])
+        self.assertEqual(len(warnings), 1)
+        self.assertIn(f"schema version {len(future)}", warnings[0])
+        self.assertEqual(schema_snapshot(engine, schema, exclude=()), before)
 
+    def test_waiting_for_the_migration_lock_is_limited(self):
+        _, engine, _ = self.new_schema()
+        with self.root.connect() as holder:
+            holder.execute(text("SELECT pg_advisory_lock(:key)"), {"key": schema_migrations.MIGRATION_LOCK_KEY})
+            try:
+                with self.assertRaises(schema_migrations.MigrationLockTimeout):
+                    migrate(engine, lock_timeout_seconds=1)
+            finally:
+                holder.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": schema_migrations.MIGRATION_LOCK_KEY})
+        self.assertEqual(migrate(engine), [1])
+
+    def test_a_step_blocked_by_a_running_transaction_times_out_and_changes_nothing(self):
+        schema, engine, _ = self.new_schema()
+        migrate(engine)
+        before = schema_snapshot(engine, schema, exclude=())
+        blocked = schema_migrations.STEPS + (schema_migrations.Step(
+            len(schema_migrations.STEPS) + 1, "needs a table lock",
+            lambda connection: connection.execute(text("ALTER TABLE app_users ADD COLUMN IF NOT EXISTS note TEXT")),
+        ),)
+        reader = engine.connect()
+        transaction = reader.begin()
+        try:
+            reader.execute(text("SELECT count(*) FROM app_users")).scalar_one()
+            with self.assertRaises(schema_migrations.MigrationLockTimeout) as raised:
+                migrate(engine, blocked, lock_timeout_seconds=1)
+            self.assertIn("Nothing was changed", str(raised.exception))
+        finally:
+            transaction.rollback()
+            reader.close()
+        self.assertEqual(schema_snapshot(engine, schema, exclude=()), before)
+        self.assertEqual([row[0] for row in self.versions(engine)], [1])
 
 if __name__ == "__main__":
     unittest.main()

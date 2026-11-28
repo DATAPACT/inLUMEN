@@ -5,6 +5,10 @@ an advisory lock, so two runs at the same time do not apply a step twice. The
 table ``schema_version`` holds one row per applied step. See
 ``docs/migrations/README.md`` for how to add a step.
 
+Within 1.x every step only adds (tables, nullable or defaulted columns,
+indexes) and is idempotent. So an older release keeps working on a newer
+database: after a rollback, ``migrate.py`` prints a warning and succeeds.
+
 Step 1 is the schema as created by inLUMEN 1.0.0. Its statements are a frozen
 copy of the PostgreSQL bootstraps of the stores. They all use ``IF NOT EXISTS``,
 so a database that already holds these tables reaches version 1 without any
@@ -19,14 +23,20 @@ The runner and codegen services create their own tables (``pipeline_runs``,
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 
 # Fixed key for pg_advisory_xact_lock; other locks in inLUMEN use other keys.
 MIGRATION_LOCK_KEY = 1749926101
+# Longest wait for any lock (the advisory lock or a table lock of a step).
+# On timeout the run fails and changes nothing, and the deployment rolls back.
+LOCK_TIMEOUT_SECONDS = 60
+LOCK_NOT_AVAILABLE = "55P03"  # PostgreSQL SQLSTATE lock_not_available
 
 SCHEMA_VERSION_DDL = """CREATE TABLE IF NOT EXISTS schema_version (
     version INTEGER PRIMARY KEY,
@@ -36,7 +46,11 @@ SCHEMA_VERSION_DDL = """CREATE TABLE IF NOT EXISTS schema_version (
 
 
 class SchemaVersionError(RuntimeError):
-    """The steps are inconsistent, or the database is newer than this code."""
+    """The steps are inconsistent, or the migration cannot run."""
+
+
+class MigrationLockTimeout(SchemaVersionError):
+    """A lock was not granted within LOCK_TIMEOUT_SECONDS."""
 
 
 @dataclass(frozen=True)
@@ -225,16 +239,24 @@ def latest_version(steps: Sequence[Step] = STEPS) -> int:
 
 
 def pending_steps(steps: Sequence[Step], current_version: int) -> list[Step]:
-    """Return the steps after ``current_version``, in order."""
-    latest = latest_version(steps)
+    """Return the steps after ``current_version``, in order.
+
+    A database newer than ``steps`` has no pending steps (see
+    :func:`apply_pending`).
+    """
+    validate_steps(steps)
     if current_version < 0:
         raise SchemaVersionError(f"Invalid recorded schema version {current_version}.")
-    if current_version > latest:
-        raise SchemaVersionError(
-            f"The database has schema version {current_version}, but this code "
-            f"knows only versions up to {latest}. Use a newer inLUMEN release."
-        )
     return list(steps[current_version:])
+
+
+def newer_database_warning(database_version: int, code_version: int) -> str:
+    return (
+        f"WARNING: the database has schema version {database_version}, but this "
+        f"inLUMEN release knows only versions up to {code_version}. This happens "
+        "after a rollback to an older release. Within 1.x, steps only add tables, "
+        "columns and indexes, so this release keeps working; no step was applied."
+    )
 
 
 def current_version(connection) -> int:
@@ -242,17 +264,30 @@ def current_version(connection) -> int:
     return int(value)
 
 
-def apply_pending(connection, steps: Sequence[Step] = STEPS) -> list[int]:
+def apply_pending(
+    connection,
+    steps: Sequence[Step] = STEPS,
+    *,
+    lock_timeout_seconds: int = LOCK_TIMEOUT_SECONDS,
+    warn: Callable[[str], None] | None = None,
+) -> list[int]:
     """Apply the missing steps on an open transaction; return their numbers.
 
     The caller owns the transaction. The advisory lock is released when the
     transaction ends, so a second run waits and then finds nothing to do.
+    ``lock_timeout`` is set first, so neither the advisory lock nor a step
+    waits without limit behind another transaction.
     """
     validate_steps(steps)
+    connection.execute(text(f"SET LOCAL lock_timeout = '{int(lock_timeout_seconds)}s'"))
     connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": MIGRATION_LOCK_KEY})
     connection.execute(text(SCHEMA_VERSION_DDL))
+    database_version, code_version = current_version(connection), len(steps)
+    if database_version > code_version:
+        (warn or _print_warning)(newer_database_warning(database_version, code_version))
+        return []
     applied: list[int] = []
-    for step in pending_steps(steps, current_version(connection)):
+    for step in pending_steps(steps, database_version):
         step.apply(connection)
         connection.execute(
             text("INSERT INTO schema_version (version, description) VALUES (:version, :description)"),
@@ -262,9 +297,29 @@ def apply_pending(connection, steps: Sequence[Step] = STEPS) -> list[int]:
     return applied
 
 
-def migrate(engine, steps: Sequence[Step] = STEPS) -> list[int]:
+def _print_warning(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def migrate(
+    engine,
+    steps: Sequence[Step] = STEPS,
+    *,
+    lock_timeout_seconds: int = LOCK_TIMEOUT_SECONDS,
+    warn: Callable[[str], None] | None = None,
+) -> list[int]:
     """Bring a PostgreSQL database to the latest version in one transaction."""
     if engine.dialect.name != "postgresql":
         raise SchemaVersionError("Schema migrations need PostgreSQL (DATABASE_URL).")
-    with engine.begin() as connection:
-        return apply_pending(connection, steps)
+    try:
+        with engine.begin() as connection:
+            return apply_pending(connection, steps, lock_timeout_seconds=lock_timeout_seconds, warn=warn)
+    except OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE:
+            raise MigrationLockTimeout(
+                f"The schema migration waited more than {int(lock_timeout_seconds)} s for a "
+                "database lock held by another transaction (for example a running "
+                "application container) and stopped. Nothing was changed. Run it again "
+                "when the other transaction has ended."
+            ) from exc
+        raise
