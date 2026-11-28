@@ -39,6 +39,7 @@ installation and use.
 ## Releases
 
 - [Release plan and roadmap](./release-plan.md): what the next release contains and what comes after
+- [Plan for the first stable release (1.0.0)](./stable-release-plan.md): criteria, gaps, workstreams and open decisions
 - [Beta 6 release plan](./beta6-release-plan.md)
 - [Beta 6 release notes](./beta6-release-notes.md), [verification](./operations/beta6-verification.md) and [compatibility statement](./operations/beta6-compatibility.md)
 - [Beta 5 release plan](./beta5-release-plan.md)
