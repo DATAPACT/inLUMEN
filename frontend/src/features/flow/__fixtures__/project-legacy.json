@@ -1,0 +1,47 @@
+{
+  "nodes": [
+    {
+      "id": "orders",
+      "type": "custom",
+      "position": { "x": 80, "y": 160 },
+      "data": {
+        "type": "source",
+        "label": "Orders CSV",
+        "description": "Orders to summarise.",
+        "template_label": "File",
+        "ports": {
+          "inputs": [],
+          "outputs": [{ "id": "data", "name": "orders", "type": "Table", "required": true }]
+        },
+        "param": {},
+        "files": []
+      }
+    },
+    {
+      "id": "summary",
+      "type": "custom",
+      "position": { "x": 380, "y": 160 },
+      "data": {
+        "type": "task",
+        "label": "Summarise",
+        "description": "Total per customer.",
+        "template_label": "Blank Task",
+        "implementation": { "kind": "python" },
+        "param": { "currency": "EUR" }
+      }
+    },
+    {
+      "id": "report",
+      "type": "custom",
+      "position": { "x": 680, "y": 160 },
+      "data": {
+        "type": "sink",
+        "label": "Report"
+      }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "orders", "target": "summary" },
+    { "id": "e2", "source": "summary", "target": "report" }
+  ]
+}
