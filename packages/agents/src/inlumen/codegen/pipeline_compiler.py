@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import keyword
-from pathlib import Path
 import re
 from dataclasses import dataclass
 from typing import Any

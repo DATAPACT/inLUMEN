@@ -15,7 +15,7 @@ from inlumen.contracts.artifact_runtime import ArtifactContractError, assign_out
 from inlumen.contracts.declared_outputs import typed_output_ports
 from inlumen.contracts.map_scope import is_collect, is_map
 from inlumen.contracts.port_types import FILES_AS_SEPARATE, file_port_ids, files_as, parse_port_type
-from inlumen.contracts.task_package_contract import public_manifest, validate_package
+from inlumen.contracts.task_package_contract import public_manifest
 from .generation_budget import budgeted, generation_budget_spent
 from .llm import (
     LLMGenerationError,
