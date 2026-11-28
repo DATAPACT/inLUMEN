@@ -67,9 +67,12 @@ export type PipelineRunResult = {
 };
 
 /**
- * One error text from a failed bundle response: validation errors, then the last
- * Python error line of the last failed Dagster step, then `payload.error` if
- * nothing else was found. Duplicates are removed and at most four messages kept.
+ * One error text from a failed bundle response, made of up to four messages
+ * joined by spaces: the validation errors (overall, Dagster, Argo), then the last
+ * line of the last failed Dagster step's output that contains
+ * `FileNotFoundError:`, `ValueError:` or `RuntimeError:` (other Python errors are
+ * not picked up). `payload.error` is used only when none of these exist, and
+ * `fallback` when the result is still empty. Duplicate messages are removed.
  */
 export const deploymentFailureMessage = (
   payload: Record<string, unknown>,
@@ -98,7 +101,7 @@ export const deploymentFailureMessage = (
 
 /** A runtime file offered for download; `url` is a blob URL owned by the Sidebar. */
 export type RuntimeArtifactDownload = { name: string; url: string };
-/** The Argo workflow YAML offered for download; `url` is a blob URL. */
+/** The workflow YAML offered for download with the Argo bundle; `url` is a blob URL. */
 export type YamlDownload = { name: string; url: string };
 /** The zipped deployment bundle for one target; `url` is a blob URL. */
 export type DeploymentBundleDownload = { name: string; url: string; target: "argo" | "dagster" };

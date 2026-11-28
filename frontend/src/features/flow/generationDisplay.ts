@@ -56,7 +56,10 @@ export const failedGenerationStep = (job: PipelineGenerationJob | null) => {
   return failed.length === 1 ? failed[0] : undefined;
 };
 
-/** Lower-case label for a backend stage key; unknown keys are shown with underscores replaced by spaces. */
+/**
+ * Lower-case label for a backend stage key. A missing stage reads as "waiting";
+ * an unknown key is shown in lower case with underscores replaced by spaces.
+ */
 export const generationStageLabel = (stage: unknown) => {
   const key = String(stage || "pending").toLowerCase();
   const labels: Record<string, string> = {
@@ -82,7 +85,11 @@ export const generationStageLabel = (stage: unknown) => {
   return labels[key] || key.replace(/_/g, " ");
 };
 
-/** Capitalised label for a run or step status; a missing status reads as "In progress". */
+/**
+ * Label for a run or step status. Known statuses get a capitalised label and a
+ * missing status reads as "In progress"; an unknown status is shown in lower case
+ * with underscores replaced by spaces.
+ */
 export const generationStatusLabel = (status: unknown) => {
   const key = String(status || "running").toLowerCase();
   return {
@@ -96,8 +103,9 @@ export const generationStatusLabel = (status: unknown) => {
 };
 
 /**
- * Cost in US dollars as a currency string. Costs below 0.01 USD get more decimals
- * (up to 6, or 8 below 0.0001) so they do not round to $0.00.
+ * Cost in US dollars as a currency string, or "Not reported" when the value is
+ * missing or not finite. Positive costs below 0.01 USD get 4 to 6 decimals (up
+ * to 8 below 0.0001) so they do not round to $0.00.
  */
 export const formatGenerationCost = (cost: number | null | undefined) => {
   if (typeof cost !== "number" || !Number.isFinite(cost)) return "Not reported";
