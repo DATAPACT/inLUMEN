@@ -4,7 +4,7 @@ How to move an installation of 1.0.0 Beta 6 to a newer version from `main`.
 Each step is marked **checked** (it was carried out and recorded) or **not
 checked**.
 
-> **An in-place upgrade is not certified.** No release so far has recorded an
+> **An in-place upgrade has not been checked.** No release so far has recorded an
 > upgrade of a full installation. The supported path is a fresh installation,
 > with the pipelines exported and imported as described in
 > [compatibility and data preservation](releases/beta3/compatibility.md).
@@ -15,8 +15,8 @@ checked**.
 
 | Item | State | Source |
 |---|---|---|
-| PostgreSQL schema of Beta 5 opened by Beta 6 | **Checked** once by hand: identical to a fresh schema; six tables are created on first use | [Beta 6 compatibility statement](releases/beta6/compatibility.md) |
-| A pipeline and a version saved with Beta 5, opened and saved with Beta 6 | **Checked** with one small pipeline | same |
+| PostgreSQL schema of Beta 5 opened by the code at commit `f309e5f` (before the Beta 6 tag) | **Checked** once by hand: identical to a fresh schema; six tables are created on first use | [Beta 6 compatibility statement](releases/beta6/compatibility.md) |
+| A pipeline and a version saved with Beta 5, opened and saved with the code at commit `f309e5f` | **Checked** with one small pipeline | same |
 | Database schema and artifact contract between Beta 6 and `main` | No change found in the changed files; **not tested** | [release plan](release-plan.md) |
 | Attached files, node secrets, LLM settings, reusable pipelines, run history, several workspaces, a full stack | **Not checked** | same |
 
@@ -70,11 +70,12 @@ starts; it creates the tables that do not exist yet and can be run more than
 once. The development file has no such service. Check `docker compose ps` and the
 `/ready` endpoint of the backend.
 
-### 4. Regenerate packages (checked for Beta 5 to Beta 6 only)
+### 4. Regenerate packages (not checked)
 
 The artifact contract is still v4, so packages generated with Beta 6 stay
 current. Packages generated with Beta 5 or earlier show as stale and must be
-regenerated before a new export; see
+regenerated before a new export (a step named in the Beta 6 compatibility
+statement, not a check that was carried out); see
 [contract v3 to v4](migrations/artifact-contract-v3-to-v4.md). Saved
 snapshots and downloaded bundles are not rewritten.
 

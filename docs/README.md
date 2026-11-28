@@ -280,7 +280,7 @@ Step 5: Wait for the stack to finish starting. The root compose file now:
 - connects the LLM agents to the OpenAI-compatible endpoint selected in the UI
 - was checked on macOS ARM64 with Docker Desktop for Beta 3 to Beta 6 (see the release records); Linux is used by the reference deployment; Windows was not checked
 
-Step 6: Configure an LLM provider from the UI only if you use the Chat workspace. Code generation and deployment export do not use that provider, model, or API key.
+Step 6: Configure an LLM provider in **Settings** if you use the chat or code generation: the design model is used by the chat, the code model by code generation. Exporting a bundle from code that is already attached uses no model. In production an administrator can provide a shared model instead.
 
 ### Code generation service
 

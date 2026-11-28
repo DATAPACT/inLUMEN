@@ -79,7 +79,7 @@ that brings them back. Nothing in an imported file is run. Details:
 ## 4. Save, versions and the design file
 
 - **Save** stores the canvas as a named version. **Versions** lists them; a
-  version can be restored, set as main or deleted.
+  version can be restored, made the main version (**Set as Main**) or deleted.
 - **JSON** downloads the design as Project JSON. The file holds the design
   only: attached files and secret values are not in it.
 

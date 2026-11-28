@@ -34,7 +34,7 @@ rebuild.
 
 ## Tests
 
-`scripts/run_tests.py` runs the same checks as CI, per component:
+`scripts/run_tests.py` runs the tests and checks of each component:
 
 ```bash
 python scripts/run_tests.py                        # everything
@@ -45,6 +45,12 @@ python scripts/run_tests.py --component runner     # pipeline runner
 python scripts/run_tests.py --component frontend   # unit tests, lint, type check, build
 python scripts/run_tests.py --component compose    # both Compose configurations
 ```
+
+It does not run everything that CI runs. Only CI runs the check of the
+generated copies (`python scripts/sync_shared.py --check`, which you can run
+yourself), the browser tests, the dependency audit, the job on graph
+transactions and workspace isolation against a database, and the image
+builds (the development image and the `Container images` workflow).
 
 Each component runs with its own virtual environment (`backend/.venv`,
 `packages/agents/.venv`, `codegen/.venv`, `runner/.venv`) when it exists, and
@@ -84,8 +90,9 @@ from its source. The list of sources and copies is in the
 - A change to a published format (`contracts/`, Project JSON, Task package,
   `/api/v1`) needs a new version or must stay compatible; see the
   [format reference](docs/reference/formats.md).
-- The maintainer reviews and merges every pull request. Do not merge your own
-  pull request.
+- The project owner reviews pull requests and decides which ones are merged.
+  Every merge to `main` is deployed to the reference instance (see the top of
+  this page).
 
 ## Writing
 

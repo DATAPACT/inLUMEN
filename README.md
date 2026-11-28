@@ -34,7 +34,7 @@ Details: [requirements](docs/requirements.md).
 - [Release records](docs/releases/README.md): release notes and verification records of each beta
 - [Contribution guide](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
-- [Licence: Apache License 2.0](LICENSE)
+- [License: Apache License 2.0](LICENSE)
 
 inLUMEN is in beta. The latest release is
 [1.0.0 Beta 6](https://github.com/DATAPACT/inLUMEN/releases/tag/v1.0.0-beta.6).

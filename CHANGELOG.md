@@ -1,6 +1,6 @@
 # Changelog
 
-The main changes of each tagged release, condensed from the release notes in
+The main changes of each tagged release, in short, from the release notes in
 [`docs/releases/`](docs/releases/README.md). The full notes, the checks and
 their limits are there. Numbers such as #170 are pull requests or issues on
 GitHub.
@@ -13,19 +13,20 @@ a release yet. Taken from the [release plan](docs/release-plan.md).
 - **Design from a deployment artifact.** **Import** accepts an inLUMEN bundle
   ZIP (or its manifest) and an Argo workflow of any origin. Conditions,
   loops and nested templates of Argo are read. Task code, Source data and
-  step parameters of a bundle are attached. No model is used (#220, #225, #228, #229).
+  step parameters of a bundle are attached. No model is used (#220, #225, #228).
 - **Design from code.** A ZIP of code is read by the design agent after the
   user agrees to the list of files that are sent; one model call (#221, #226).
+  The input file of each Source is attached from the ZIP (#229).
 - **Undo after an import.** The message after an import has an **Undo**
   button (#226).
 - **Design agent.** An edit that is not valid alone is undone and explained
   without a repair round (#217, #231). Plain delete, clear and connect
   requests use one small model call; `INLUMEN_DESIGN_FAST_EDITS=0` turns this
-  off (#218, #232).
+  off (#218). The prompt of the full agent is shorter (#232).
 - **First-use tour** of the workspace, started again from **Help** (#234).
 - **Plugins.** A pipeline run joins the Docker network named by
   `INLUMEN_RUN_TOOL_NETWORK` (default `inlumen_tools`) when it exists (#215).
-- **Maintenance.** The file hand-off shipped in bundles exists once (#219,
+- **Maintenance.** The code that passes files between steps in a bundle exists once (#219,
   #235); one CORS hook for the Flask applications (#233); settings shared by
   the two Compose files are in `docker-compose.base.yml` (#235).
 
@@ -91,7 +92,7 @@ Native pipeline runs. [Notes](docs/releases/beta2/release-notes.md).
 
 - Run the saved pipeline from the Run workspace with Dagster, in the
   background, and download the exact tested snapshot.
-- Task code runs in constrained one-off containers with resource profiles
+- Task code runs in one-off containers with limited resources, chosen by profile
   (`lightweight`, `standard`, `ml_cpu`).
 - At most four runs waiting or running; further requests get HTTP 429.
 - Formats: `inlumen.deployment-bundle@2`, `inlumen.run-spec@3`,
