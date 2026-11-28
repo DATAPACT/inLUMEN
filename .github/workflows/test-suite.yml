@@ -266,6 +266,26 @@ jobs:
             --disable-pip --progress-spinner off --format markdown \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # actionlint checks every workflow against .github/actionlint.yaml, and the
+  # shell in their `run:` steps with shellcheck. shellcheck also checks the
+  # scripts in scripts/. Both tools come from PyPI wheels with pinned versions.
+  workflow-lint:
+    name: Workflow and shell lint
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install actionlint and shellcheck
+        run: python -m pip install actionlint-py==1.7.12.25 shellcheck-py==0.11.0.1
+      - name: Lint the workflows
+        run: actionlint -color
+      - name: Lint the shell scripts
+        run: shellcheck --severity=style scripts/*.sh
+
   # The development image only changes with its Dockerfile and dependencies.
   frontend-image:
     name: Frontend development image
