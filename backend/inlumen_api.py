@@ -1,3 +1,23 @@
+"""Gateway Flask app of the inLUMEN backend: the API the frontend calls.
+
+Most routes need ``auth.auth_middleware.require_auth`` and act on the
+caller's workspace. Graph routes are forwarded in-process to the Neo4j app
+(graph.graph_client.dispatch_graph_request) and file routes to the MinIO app
+(storage.object_client.dispatch_object_request); ``_proxy`` passes the
+caller's Authorization, workspace, request id and If-Match headers on.
+Pipeline runs go over HTTP to the runner service
+(runs.pipeline_runner_client), and code generation goes over HTTP to the
+codegen service at ``INLUMEN_CODEGEN_SERVICE_URL``; the gateway keeps its own
+record of codegen runs in runs.codegen_runs.CodegenRunStore. Chatbot
+configurations live in a JSON file (``CHATBOT_CONFIGS_PATH``) with their API
+keys in llm.llm_credential_store. The module also registers the blueprints of
+public_api, node_definitions, generators, plugins and chat, and the agentic
+routes of analytics_api.
+
+Runner and codegen 5xx errors and unexpected exceptions are answered through
+flask_setup.internal_error_response, which logs the exception text and sends
+a fixed message with a request id.
+"""
 import base64
 import hashlib
 import json
@@ -234,6 +254,11 @@ app.add_url_rule(
 
 @app.after_request
 def graph_revision_headers(response):
+    """Copy the graph revision a proxied graph call returned onto the response.
+
+    Sets ``ETag`` and ``X-InLumen-Graph-Revision`` when ``_proxy`` stored a
+    revision in ``g.graph_response_etag`` during this request.
+    """
     if getattr(g, "graph_response_etag", None):
         response.headers["ETag"] = g.graph_response_etag
         # Keep the graph revision when this gateway rebuilds a storage/cleanup
@@ -271,6 +296,10 @@ def _forward_headers(include_content_type: bool = True) -> dict[str, str]:
 @app.route("/api/session", methods=["GET", "OPTIONS"])
 @require_auth
 def application_session():
+    """GET: the caller's identity, active workspace, admin flag and workspaces.
+
+    In local mode the list holds only the default local workspace.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     principal = current_principal()
@@ -299,6 +328,11 @@ def application_session():
 @app.route("/api/workspaces", methods=["GET", "POST", "OPTIONS"])
 @require_auth
 def application_workspaces():
+    """GET lists the caller's workspaces; POST creates one from ``name``.
+
+    POST answers 201 with the new workspace, 400 when the name is rejected, and
+    409 in local mode, which has only its default workspace.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     principal = current_principal()
@@ -349,6 +383,15 @@ def _proxy(
     files: Any = None,
     form: dict[str, Any] | None = None,
 ) -> LocalApiResponse:
+    """Forward the current request, or the given parts, to an in-process backend app.
+
+    ``adapter_request`` is dispatch_graph_request or dispatch_object_request.
+    Arguments left as None take the method, query and body of the current
+    request. For graph calls the If-Match header is replaced by the revision of
+    this request's last successful graph write, and the returned ETag is kept in
+    ``g`` so that ``graph_revision_headers`` can send it back. Returns the
+    upstream response without raising on error statuses.
+    """
     include_content_type = files is None and form is None and json_payload is None
     body = None if json_payload is not None else data if data is not None else request.get_data()
     headers = _forward_headers(include_content_type=include_content_type)
@@ -398,6 +441,13 @@ def _invalid_codegen_nodes(
     generated_nodes: list[Any],
     expected_flow_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
+    """List the generated node results that cannot be attached.
+
+    A result is invalid when it is not an object, has no ``flow_id`` or
+    ``generated_artifact``, did not pass validation, or has no non-empty ``.py``
+    file. When ``expected_flow_ids`` is given, missing, duplicated and unknown
+    flow ids are reported too. Returns ``[]`` when every result is usable.
+    """
     invalid_nodes: list[dict[str, Any]] = []
     seen_flow_ids: list[str] = []
     for item in generated_nodes:
@@ -543,6 +593,11 @@ def _codegen_context_fingerprint(context: dict[str, Any]) -> str:
 
 
 def _codegen_run_summary(local_run: dict[str, Any]) -> dict[str, Any]:
+    """Build the summary of one stored codegen run for the run list.
+
+    Merges the last remote job snapshot with the gateway's metadata and a
+    ``persistence`` status: cancelled, persisted, not_persisted or pending.
+    """
     metadata = (
         local_run.get("metadata")
         if isinstance(local_run.get("metadata"), dict)
@@ -663,6 +718,13 @@ def _build_codegen_context(
     *,
     include_samples: bool = False,
 ) -> dict[str, Any] | None:
+    """Build the codegen context for generating the script of one node.
+
+    The context holds the target node, all node descriptors and edges, and the
+    input files of the upstream nodes (or of the node itself when it has no
+    upstream files). With ``include_samples`` file samples are read from MinIO.
+    Returns None when ``node_id`` is not in the graph.
+    """
     nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
     edges = graph.get("edges") if isinstance(graph.get("edges"), list) else []
     target = next((node for node in nodes if str(node.get("id") or "") == node_id), None)
@@ -696,6 +758,7 @@ def _build_codegen_context(
         available_inputs = _node_file_entries(target, include_samples=include_samples)
 
     target_descriptor = _node_descriptor(target)
+    # The output name is the node label reduced to lowercase letters, digits and "_".
     output_name = (
         "".join(
             char.lower() if char.isalnum() else "_"
@@ -744,6 +807,11 @@ def _build_codegen_context(
 
 
 def _codegen_route_error(exc: Exception, message: str):
+    """Turn a codegen failure into an error response.
+
+    A model provider error keeps its own status and message; any other exception
+    is logged and answered with a fixed 502 message.
+    """
     from inlumen.llm_requests import provider_error
 
     error = provider_error(exc)
@@ -753,6 +821,12 @@ def _codegen_route_error(exc: Exception, message: str):
 
 
 def _codegen_http_error(exc: HTTPError, http_request: Request):
+    """Convert an HTTP error from the codegen service into a ProviderRequestError.
+
+    The service's ``detail`` field (text, object or list of validation errors)
+    becomes the error body; the LLM key and service key sent in the request are
+    masked in the message.
+    """
     from inlumen.llm_requests import ProviderRequestError
 
     try:
@@ -782,6 +856,12 @@ def _codegen_http_error(exc: HTTPError, http_request: Request):
 
 
 def _post_codegen_request(payload: dict[str, Any]) -> dict[str, Any]:
+    """POST a node-script request to the codegen service and return its JSON.
+
+    Raises ProviderRequestError on an HTTP error and RuntimeError when the
+    service cannot be reached or does not answer with a JSON object. Times out
+    after ``CODEGEN_NODE_REQUEST_TIMEOUT_SECONDS``.
+    """
     encoded, headers = _codegen_request_parts(payload)
     http_request = Request(
         f"{CODEGEN_SERVICE_URL}/v1/generate/node-script",
@@ -803,6 +883,11 @@ def _post_codegen_request(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _post_codegen_pipeline_request(payload: dict[str, Any]) -> dict[str, Any]:
+    """POST a whole-pipeline request to the codegen service and wait for the result.
+
+    Same errors as ``_post_codegen_request``; times out after
+    ``CODEGEN_PIPELINE_REQUEST_TIMEOUT_SECONDS``.
+    """
     encoded, headers = _codegen_request_parts(payload)
     http_request = Request(
         f"{CODEGEN_SERVICE_URL}/v1/generate/pipeline-scripts",
@@ -827,6 +912,10 @@ def _post_codegen_pipeline_request(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _post_codegen_pipeline_run_request(payload: dict[str, Any]) -> dict[str, Any]:
+    """Start a background pipeline generation run in the codegen service.
+
+    Returns the service's run record. Same errors as ``_post_codegen_request``.
+    """
     encoded, headers = _codegen_request_parts(payload)
     http_request = Request(
         f"{CODEGEN_SERVICE_URL}/v1/generate/pipeline-scripts/runs",
@@ -851,6 +940,10 @@ def _post_codegen_pipeline_run_resume_request(
     run_id: str,
     payload: dict[str, Any],
 ) -> dict[str, Any]:
+    """Ask the codegen service to resume run ``run_id`` as a new run.
+
+    Returns the new run record. Same errors as ``_post_codegen_request``.
+    """
     encoded, headers = _codegen_request_parts(payload)
     http_request = Request(
         f"{CODEGEN_SERVICE_URL}/v1/generate/pipeline-scripts/runs/{run_id}/resume",
@@ -872,6 +965,10 @@ def _post_codegen_pipeline_run_resume_request(
 
 
 def _get_codegen_pipeline_run_request(run_id: str) -> dict[str, Any]:
+    """Fetch the state of codegen run ``run_id`` from the codegen service.
+
+    Same errors as ``_post_codegen_request``.
+    """
     http_request = Request(
         f"{CODEGEN_SERVICE_URL}/v1/generate/pipeline-scripts/runs/{run_id}",
         headers=_codegen_request_headers(include_content_type=False),
@@ -891,6 +988,11 @@ def _get_codegen_pipeline_run_request(run_id: str) -> dict[str, Any]:
 
 
 def _cancel_codegen_pipeline_run_request(run_id: str) -> dict[str, Any]:
+    """Cancel codegen run ``run_id`` in the codegen service.
+
+    A 4xx answer that flask_setup passes on raises UpstreamRejected with the
+    service's message; other failures raise RuntimeError.
+    """
     http_request = Request(
         f"{CODEGEN_SERVICE_URL}/v1/generate/pipeline-scripts/runs/{run_id}",
         headers=_codegen_request_headers(include_content_type=False),
@@ -922,6 +1024,10 @@ def _cancel_codegen_pipeline_run_request(run_id: str) -> dict[str, Any]:
 
 
 def _clear_codegen_pipeline_runs_request() -> dict[str, Any]:
+    """Delete the run history of the codegen service (timeout at most 10 seconds).
+
+    Raises RuntimeError when the service refuses or cannot be reached.
+    """
     http_request = Request(
         f"{CODEGEN_SERVICE_URL}/v1/generate/pipeline-scripts/runs",
         headers=_codegen_request_headers(include_content_type=False),
@@ -971,6 +1077,11 @@ def _clear_codegen_run_history() -> dict[str, Any]:
 def _prepare_codegen_request(
     payload: dict[str, Any],
 ) -> dict[str, Any]:
+    """Copy a codegen payload without its API key fields.
+
+    The key travels in a header instead (see ``_codegen_request_headers``). When
+    auth is enabled the attached input files are also embedded in the context.
+    """
     request_payload = deepcopy(payload)
     raw_config = request_payload.get("llm_config")
     if isinstance(raw_config, dict):
@@ -995,6 +1106,11 @@ def _stage_codegen_inputs(context: Any) -> None:
     total = 0
 
     def visit(value: Any) -> None:
+        """Embed the bytes of every attached file found in ``value`` (recursive).
+
+        Raises ValueError for a bucket outside the workspace, an unreadable file,
+        or when a file or the total exceeds its byte limit.
+        """
         nonlocal total
         if isinstance(value, list):
             for item in value:
@@ -1034,6 +1150,11 @@ def _stage_codegen_inputs(context: Any) -> None:
 
 
 def _codegen_llm_api_key(payload: dict[str, Any] | None) -> str:
+    """Return the LLM API key for a codegen payload, or "" when there is none.
+
+    A key in ``llm_config`` wins; otherwise the key stored for its
+    ``credential_id`` or ``config_id`` is read from the credential store.
+    """
     if not isinstance(payload, dict):
         return ""
     config = payload.get("llm_config")
@@ -1050,6 +1171,7 @@ def _codegen_request_headers(
     include_content_type: bool = True,
     llm_api_key: str = "",
 ) -> dict[str, str]:
+    """Headers for a codegen service call: workspace, service key and LLM key."""
     headers = {"Accept": "application/json"}
     headers[WORKSPACE_HEADER] = current_principal().workspace_id
     if include_content_type:
@@ -1069,6 +1191,11 @@ def _codegen_request_headers(
 def _codegen_request_parts(
     payload: dict[str, Any] | None = None,
 ) -> tuple[bytes | None, dict[str, str]]:
+    """Encode a codegen payload and build its headers.
+
+    The ``llm_config`` is first resolved through the shared application LLM
+    settings. Without a payload the body is None and no Content-Type is set.
+    """
     request_payload: dict[str, Any] | None = None
     if payload is not None and isinstance(payload.get("llm_config"), dict):
         payload = {
@@ -1094,6 +1221,11 @@ def _codegen_configuration_hash(
     node_id: str,
     artifact: dict[str, Any],
 ) -> str:
+    """Hash of the node definition, implementation plan, generator and contract.
+
+    Used as the artifact's ``configuration_hash`` when the codegen service did
+    not send one.
+    """
     nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
     node = next((item for item in nodes if str(item.get("id") or "") == node_id), None)
     data = _node_data(node) if isinstance(node, dict) else {}
@@ -1125,6 +1257,14 @@ def _persist_codegen_artifact(
     graph: dict[str, Any],
     *, publish: bool = True,
 ) -> dict[str, Any]:
+    """Store generated files in the node's MinIO bucket and return the attached artifact.
+
+    Each file is written under ``.generated/<sha256>/<filename>``. When the files
+    include ``inlumen.task.json`` the portable package is validated first (raises
+    on an invalid package). With ``publish`` the artifact is also written to the
+    graph through ``neo4j_replace_task_packages``. Storage and graph errors are
+    raised.
+    """
     files = artifact.get("files") if isinstance(artifact.get("files"), list) else []
     portable = {item["filename"]: item.get("content", "") for item in files if item.get("filename") not in PLATFORM_FILES and not item.get("filename", "").lower().startswith("dockerfile")}
     if TASK_METADATA_FILENAME in portable:
@@ -1265,6 +1405,12 @@ def _mark_codegen_artifact_user_modified(
 
 
 def _persist_codegen_run_report(run_report: Any) -> dict[str, Any] | None:
+    """Write a generation run report to MinIO as ``<run_id>.json``.
+
+    Returns the report with its storage location added, or with a warning added
+    when the write failed. Returns the input unchanged when it has no run id,
+    and None when it is not a dict.
+    """
     if not isinstance(run_report, dict):
         return None
     run_id = str(run_report.get("run_id") or "").strip()
@@ -1305,6 +1451,7 @@ def _build_pipeline_codegen_context(
     *,
     include_samples: bool,
 ) -> dict[str, Any]:
+    """Build the codegen context of the whole pipeline (see codegen.context.pipeline_context)."""
     return pipeline_context(
         graph,
         bucket_for=node_bucket_name,
@@ -1316,6 +1463,12 @@ def _build_external_ai_runtime_prompt(
     graph: dict[str, Any],
     high_level_prompt: str = "",
 ) -> str:
+    """Build the text prompt a user can give an external AI tool to write the Task code.
+
+    The prompt holds the pipeline request, the runtime rules, the required Task
+    folder names, the inlumen.task.json schema and the graph. No file samples
+    are read.
+    """
     context = _build_pipeline_codegen_context(graph, include_samples=False)
     graph_context = context.get("graph") if isinstance(context.get("graph"), dict) else {}
     pipeline_request = str(high_level_prompt or "").strip()
@@ -1349,6 +1502,7 @@ def _build_external_ai_runtime_prompt(
 
 
 def _pipeline_sample_data_summary(graph: dict[str, Any]) -> dict[str, Any]:
+    """Summarize which nodes have attached data files (names, kinds and formats only)."""
     nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
     sample_nodes = []
     sample_count = 0
@@ -1418,6 +1572,12 @@ def _node_codegen_file_names(node: dict[str, Any]) -> list[str]:
 
 
 def _node_codegen_preflight_item(node: dict[str, Any]) -> dict[str, Any]:
+    """Classify one node's code for generation planning.
+
+    ``runtime_status`` is modified, manual, current, stale, invalid or missing;
+    ``ownership`` is user, generated or none. ``reusable`` is true only for
+    current, valid, unmodified code from the inLUMEN codegen service.
+    """
     data = _node_data(node)
     flow_id = _node_flow_id(node)
     artifact = (
@@ -1479,6 +1639,13 @@ def _pipeline_codegen_preflight(
     graph: dict[str, Any],
     payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Plan which Task nodes a pipeline generation request will (re)generate.
+
+    ``generation_scope`` is missing_changed (default), selected or all. The plan
+    lists target, reusable, replaced and user-owned (protected) nodes, and sets
+    ``requires_full_generation`` when nodes outside the scope cannot be reused.
+    Reads nothing outside ``graph``.
+    """
     request_payload = payload if isinstance(payload, dict) else {}
     scope = str(request_payload.get("generation_scope") or "missing_changed").strip()
     if scope not in PIPELINE_CODEGEN_SCOPES:
@@ -1503,6 +1670,7 @@ def _pipeline_codegen_preflight(
     elif scope == "selected":
         target_flow_ids = set(selected_flow_ids)
     else:
+        # missing_changed: every Task without reusable code, except manual code.
         target_flow_ids = {
             item["flow_id"]
             for item in items
@@ -1563,6 +1731,11 @@ def _pipeline_codegen_preflight(
 def _hydrate_reusable_codegen_node(
     node: dict[str, Any],
 ) -> dict[str, Any] | None:
+    """Load the file contents of a node's current, valid generated artifact.
+
+    Files without inline content are read from MinIO. Returns None when the
+    artifact is not current and valid, has no files, or a file cannot be read.
+    """
     data = _node_data(node)
     artifact = (
         deepcopy(data.get("generated_artifact"))
@@ -1629,6 +1802,14 @@ def _build_pipeline_codegen_payload(
     graph: dict[str, Any],
     payload: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build the codegen request for a pipeline and the metadata the gateway keeps.
+
+    Returns ``(codegen_payload, metadata)``. The user instruction combines the
+    fixed runtime rules, the high-level request and the extra instructions.
+    When only some nodes are targeted, reusable nodes are sent with their code
+    and the strategy becomes node_first; if any of them cannot be loaded, the
+    whole pipeline is generated. Reads files from MinIO; writes nothing.
+    """
     preflight = _pipeline_codegen_preflight(graph, payload)
     llm_config = (
         payload.get("llm_config")
@@ -1743,6 +1924,11 @@ def _build_pipeline_codegen_payload(
 def _pipeline_codegen_conflict(
     metadata: dict[str, Any],
 ) -> tuple[str, dict[str, Any]] | None:
+    """Return ``(message, preflight)`` when generation must not start, else None.
+
+    Generation is refused when nothing needs generating, or when user-owned code
+    would be replaced without ``overwrite_manual_code``.
+    """
     preflight = (
         metadata.get("preflight")
         if isinstance(metadata.get("preflight"), dict)
@@ -1771,6 +1957,14 @@ def _finalize_pipeline_codegen_response(
     persist_flow_ids: set[str] | None = None,
     reused_flow_ids: set[str] | None = None,
 ) -> tuple[bool, dict[str, Any]]:
+    """Validate a pipeline codegen result and attach the Task code it holds.
+
+    Returns ``(False, details)`` without writing anything when integration
+    validation failed or any Task result is invalid. Otherwise stores the files
+    of the Task nodes in ``persist_flow_ids`` (all Tasks when None) in MinIO,
+    replaces their packages in the graph in one call, and returns
+    ``(True, result)``. The run report is written to MinIO in both cases.
+    """
     generated_nodes = (
         codegen_response.get("nodes")
         if isinstance(codegen_response.get("nodes"), list)
@@ -1879,6 +2073,11 @@ def _save_chatbot_configs(configs: list[dict[str, Any]]) -> None:
 
 
 def _chatbot_config_response(config: dict[str, Any]) -> dict[str, Any]:
+    """Client view of a stored chatbot configuration.
+
+    Never includes the API key, only ``has_api_key``. Fields are sent in both
+    camelCase and snake_case.
+    """
     openrouter_provider_only = _chatbot_provider_only(
         config.get("openrouterProviderOnly", config.get("openrouter_provider_only"))
     )
@@ -1927,6 +2126,11 @@ def _validate_chatbot_config_payload(
     *,
     existing: dict[str, Any] | None = None,
 ) -> dict[str, Any] | tuple[Response, int]:
+    """Merge a chatbot configuration payload over ``existing`` and check it.
+
+    Returns the record to store, or a 400 error response when name, model,
+    codegenModel or baseUrl is missing. The API key is not part of the record.
+    """
     existing = existing or {}
     name = str(payload.get("name") or existing.get("name") or "").strip()
     provider = str(payload.get("provider") or existing.get("provider") or "custom").strip()
@@ -1998,6 +2202,11 @@ def _validate_chatbot_config_payload(
 @app.route("/api/graph/nodes", methods=["POST", "DELETE", "OPTIONS"])
 @require_auth
 def graph_nodes():
+    """POST adds a node; DELETE removes the graph's active steps and their files.
+
+    DELETE also clears the node secrets and the MinIO bucket of each deleted
+    step, and adds a ``storage_cleanup`` list to the graph response.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     if request.method == "POST":
@@ -2034,6 +2243,12 @@ def graph_nodes():
 @app.route("/api/admin/application-llm", methods=["GET", "PUT", "OPTIONS"])
 @require_auth
 def admin_application_llm():
+    """GET or PUT the shared application LLM; application admin only (else 403).
+
+    PUT needs ``enabled`` (bool), ``revision`` (the current revision) and
+    ``config``; a stale revision answers 409 and an invalid config 400. The API
+    key is stored, never returned.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     if not is_application_admin():
@@ -2066,6 +2281,12 @@ def admin_application_llm():
 @app.route("/api/chatbot-configs", methods=["GET", "POST", "OPTIONS"])
 @require_auth
 def chatbot_configs():
+    """GET lists chatbot configurations; POST creates one.
+
+    GET puts the shared application LLM first when it is enabled. POST stores
+    the configuration in the JSON file and its API key in the credential store,
+    and answers 201; the application LLM id is refused with 403.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
 
@@ -2099,6 +2320,12 @@ def chatbot_configs():
 @app.route("/api/chatbot-configs/<config_id>", methods=["GET", "PUT", "DELETE", "OPTIONS"])
 @require_auth
 def chatbot_config(config_id: str):
+    """GET, PUT or DELETE one chatbot configuration.
+
+    PUT merges the payload and saves the key it carries; DELETE also deletes the
+    stored key. The shared application LLM can only be read (403 otherwise).
+    Unknown ids answer 404.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
 
@@ -2143,6 +2370,11 @@ def chatbot_config(config_id: str):
 @app.route("/api/graph/nodes/<node_id>", methods=["DELETE", "OPTIONS"])
 @require_auth
 def graph_node(node_id: str):
+    """DELETE one node, then clear its secrets and its MinIO bucket.
+
+    Answers with the graph response and the storage cleanup result; a failed
+    graph delete is passed through unchanged.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
 
@@ -2173,18 +2405,21 @@ def graph_node(node_id: str):
 @app.route("/api/graph/nodes/properties", methods=["POST", "OPTIONS"])
 @require_auth
 def graph_node_properties():
+    """POST: update node properties in the graph (forwarded to Neo4j)."""
     return _proxy_response(dispatch_graph_request, "neo4j_update_node")
 
 
 @app.route("/api/graph/nodes/position", methods=["POST", "OPTIONS"])
 @require_auth
 def graph_node_position():
+    """POST: update a node's canvas position (forwarded to Neo4j)."""
     return _proxy_response(dispatch_graph_request, "neo4j_update_node_position")
 
 
 @app.route("/api/graph/edges", methods=["POST", "DELETE", "OPTIONS"])
 @require_auth
 def graph_edges():
+    """POST adds an edge; DELETE removes one (forwarded to Neo4j)."""
     if request.method == "POST":
         return _proxy_response(dispatch_graph_request, "neo4j_add_edge")
     return _proxy_response(dispatch_graph_request, "neo4j_delete_edge")
@@ -2193,6 +2428,7 @@ def graph_edges():
 @app.route("/api/pipeline/graph", methods=["GET", "POST", "OPTIONS"])
 @require_auth
 def pipeline_graph():
+    """GET reads the whole pipeline graph; POST replaces it (forwarded to Neo4j)."""
     if request.method == "POST":
         return _proxy_response(dispatch_graph_request, "neo4j_sync_graph")
     return _proxy_response(dispatch_graph_request, "neo4j_get_graph")
@@ -2200,6 +2436,7 @@ def pipeline_graph():
 
 def _pipeline_runner_error_response(exc: PipelineRunnerError):
     # A 5xx error can carry the runner's address or its internal error text.
+    """Answer a runner error: 4xx with the runner's message, 5xx with a fixed message."""
     if exc.status_code >= 500:
         unavailable = exc.status_code == 503
         return internal_error_response(
@@ -2214,6 +2451,7 @@ def _pipeline_runner_error_response(exc: PipelineRunnerError):
 @app.route("/api/pipeline-runs/capabilities", methods=["GET", "OPTIONS"])
 @require_auth
 def pipeline_run_capabilities():
+    """GET: what the pipeline runner can execute, as reported by the runner."""
     if request.method == "OPTIONS":
         return _preflight_response()
     try:
@@ -2225,6 +2463,7 @@ def pipeline_run_capabilities():
 @app.route("/api/pipeline-runs/workload", methods=["GET", "OPTIONS"])
 @require_auth
 def pipeline_run_workload():
+    """GET: the runner's current workload, as reported by the runner."""
     if request.method == "OPTIONS":
         return _preflight_response()
     try:
@@ -2236,6 +2475,14 @@ def pipeline_run_workload():
 @app.route("/api/pipeline-runs", methods=["GET", "POST", "DELETE", "OPTIONS"])
 @require_auth
 def pipeline_runs():
+    """GET lists runs, POST starts a run of the current graph, DELETE clears all runs.
+
+    POST builds the executable bundle from the graph and sends it with the
+    runtime secrets to the runner; it accepts ``cache`` (reuse or refresh),
+    ``rerun_from`` (a node id) and ``idempotency_key`` and answers 202. Invalid
+    input or bundle answers 400 or 422. DELETE also removes the workspace's run
+    outputs from MinIO.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     try:
@@ -2313,6 +2560,7 @@ def pipeline_runs():
 @app.route("/api/pipeline-runs/<run_id>", methods=["GET", "DELETE", "OPTIONS"])
 @require_auth
 def pipeline_run(run_id: str):
+    """GET reads one run from the runner; DELETE asks the runner to delete it."""
     if request.method == "OPTIONS":
         return _preflight_response()
     try:
@@ -2325,6 +2573,7 @@ def pipeline_run(run_id: str):
 @app.route("/api/pipeline-runs/<run_id>/events", methods=["GET", "OPTIONS"])
 @require_auth
 def pipeline_run_events(run_id: str):
+    """GET: the run's events after sequence number ``after`` (default 0)."""
     if request.method == "OPTIONS":
         return _preflight_response()
     try:
@@ -2346,6 +2595,7 @@ def pipeline_run_events(run_id: str):
 @app.route("/api/pipeline-runs/<run_id>/bundle", methods=["GET", "OPTIONS"])
 @require_auth
 def pipeline_run_bundle(run_id: str):
+    """GET: download the executable bundle that a run used, from the runner."""
     if request.method == "OPTIONS":
         return _preflight_response()
     try:
@@ -2388,6 +2638,12 @@ def _safe_attachment_name(entry: dict[str, Any], output_path: str) -> str:
 )
 @require_auth
 def pipeline_run_output(run_id: str, output_path: str):
+    """GET: download or show one output of a run.
+
+    Only outputs listed in the run record are served (404 otherwise). Outputs
+    kept in MinIO are streamed from there; others come from the runner.
+    ``disposition=inline`` adds a sandboxing Content-Security-Policy.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     disposition_mode = request.args.get("disposition", "attachment")
@@ -2437,6 +2693,11 @@ def pipeline_run_output(run_id: str, output_path: str):
 )
 @require_auth
 def pipeline_run_output_preview(run_id: str, output_path: str):
+    """GET: a window of one run output for preview, read from MinIO or the runner.
+
+    ``offset`` and ``limit`` must be integers (400 otherwise); the window format
+    is set by runs.run_output_preview.build_preview.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     try:
@@ -2453,6 +2714,7 @@ def pipeline_run_output_preview(run_id: str, output_path: str):
         reference = object_reference(entry, run_id, current_workspace_id())
 
         def read_from_runner(window_offset: int, length: int | None) -> tuple[bytes, int]:
+            """Read ``length`` bytes from ``window_offset`` via the runner; return them and the full size."""
             params: dict[str, Any] = {"offset": window_offset}
             if length is not None:
                 params["length"] = length
@@ -2463,6 +2725,7 @@ def pipeline_run_output_preview(run_id: str, output_path: str):
             return body, int(size) if size and size.isdigit() else len(body)
 
         def read_from_storage(window_offset: int, length: int | None) -> tuple[bytes, int]:
+            """Read ``length`` bytes from ``window_offset`` in MinIO; return them and the full size."""
             return read_window(*reference, window_offset, length)
 
         read = read_from_storage if reference is not None else read_from_runner
@@ -2478,18 +2741,21 @@ def pipeline_run_output_preview(run_id: str, output_path: str):
 @app.route("/api/pipeline/updated-at", methods=["GET", "OPTIONS"])
 @require_auth
 def pipeline_updated_at():
+    """GET: when the pipeline was last changed (forwarded to Neo4j)."""
     return _proxy_response(dispatch_graph_request, "neo4j_get_pipeline_updated_at")
 
 
 @app.route("/api/pipeline/history/restore", methods=["POST", "OPTIONS"])
 @require_auth
 def pipeline_history_restore():
+    """POST: restore the graph from its edit history (forwarded to Neo4j)."""
     return _proxy_response(dispatch_graph_request, "neo4j_restore_graph_history")
 
 
 @app.route("/api/pipeline/overview", methods=["GET", "POST", "OPTIONS"])
 @require_auth
 def pipeline_overview():
+    """GET reads the pipeline overview properties; POST updates them (Neo4j)."""
     if request.method == "GET":
         return _proxy_response(dispatch_graph_request, "neo4j_get_overview_properties")
     return _proxy_response(dispatch_graph_request, "neo4j_update_pipeline_overview")
@@ -2498,6 +2764,7 @@ def pipeline_overview():
 @app.route("/api/pipeline/versions", methods=["GET", "POST", "DELETE", "OPTIONS"])
 @require_auth
 def pipeline_versions():
+    """GET lists, POST saves and DELETE removes pipeline versions (Neo4j)."""
     if request.method == "GET":
         return _proxy_response(dispatch_graph_request, "neo4j_list_pipeline_versions")
     if request.method == "POST":
@@ -2508,30 +2775,35 @@ def pipeline_versions():
 @app.route("/api/pipeline/versions/main", methods=["POST", "OPTIONS"])
 @require_auth
 def pipeline_version_main():
+    """POST: save the main pipeline version (forwarded to Neo4j)."""
     return _proxy_response(dispatch_graph_request, "neo4j_save_pipeline_main")
 
 
 @app.route("/api/pipeline/versions/active", methods=["POST", "OPTIONS"])
 @require_auth
 def pipeline_version_active():
+    """POST: set the active pipeline version (Neo4j)."""
     return _proxy_response(dispatch_graph_request, "neo4j_save_pipeline_active_version")
 
 
 @app.route("/api/pipeline/versions/restore", methods=["POST", "OPTIONS"])
 @require_auth
 def pipeline_version_restore():
+    """POST: restore a saved pipeline version (forwarded to Neo4j)."""
     return _proxy_response(dispatch_graph_request, "neo4j_restore_pipeline_version")
 
 
 @app.route("/api/pipeline/versions/set-main", methods=["POST", "OPTIONS"])
 @require_auth
 def pipeline_version_set_main():
+    """POST: mark a saved version as the main version (Neo4j)."""
     return _proxy_response(dispatch_graph_request, "neo4j_set_pipeline_version_as_main")
 
 
 @app.route("/api/reusable-pipelines", methods=["GET", "POST", "DELETE", "OPTIONS"])
 @require_auth
 def reusable_pipelines():
+    """GET, POST or DELETE reusable pipelines (forwarded to Neo4j)."""
     return _proxy_response(dispatch_graph_request, "neo4j_reusable_pipelines")
 
 
@@ -2539,18 +2811,26 @@ def reusable_pipelines():
 @app.route("/api/reusable-pipelines/definition", methods=["GET", "OPTIONS"])
 @require_auth
 def reusable_pipeline_version():
+    """GET: one reusable pipeline version or definition (Neo4j)."""
     return _proxy_response(dispatch_graph_request, "neo4j_reusable_pipeline_version")
 
 
 @app.route("/api/reusable-pipelines/attach", methods=["POST", "OPTIONS"])
 @require_auth
 def attach_reusable_pipeline_version():
+    """POST: attach a reusable pipeline version to the graph (Neo4j)."""
     return _proxy_response(dispatch_graph_request, "neo4j_attach_reusable_pipeline_version")
 
 
 @app.route("/api/workspace/clear-all", methods=["POST", "OPTIONS"])
 @require_auth
 def workspace_clear_all():
+    """POST: clear the whole workspace while holding the chat workspace lock.
+
+    A ConversationError (409 by default, for example while a chat request is
+    still pending) or an unavailable conversation store (503) stops the reset
+    before anything is cleared; see ``_clear_workspace_stores``.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
 
@@ -2566,6 +2846,13 @@ def workspace_clear_all():
 
 
 def _clear_workspace_stores(payload, chat_store, connection):
+    """Clear graph, files, runs, chat state, codegen history and node secrets.
+
+    Called by ``workspace_clear_all`` inside the conversation clear guard. A
+    failed graph clear is returned as is and stops the reset. When file or run
+    cleanup fails after the graph was cleared, the answer is 207 with
+    ``status: partial``.
+    """
     session_id = str(payload.get("session_id") or "").strip()
     graph_response = _proxy(
         dispatch_graph_request,
@@ -2638,6 +2925,7 @@ def _clear_workspace_stores(payload, chat_store, connection):
 @app.route("/api/nodes/<node_id>/secrets", methods=["GET", "OPTIONS"])
 @require_auth
 def node_secrets(node_id: str):
+    """GET: the names of the secret parameters configured for a node (never the values)."""
     if request.method == "OPTIONS":
         return _preflight_response()
     return jsonify({"configured": configured_node_secrets(node_id)}), 200
@@ -2649,6 +2937,10 @@ def node_secrets(node_id: str):
 )
 @require_auth
 def node_secret(node_id: str, parameter_name: str):
+    """PUT sets one node secret from ``value``; DELETE removes it.
+
+    Invalid parameter names or values answer 422.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     try:
@@ -2666,6 +2958,7 @@ def node_secret(node_id: str, parameter_name: str):
 @app.route("/api/provenance/report", methods=["GET", "OPTIONS"])
 @require_auth
 def provenance_report():
+    """GET: the provenance events of the graph or of ``version_uid`` as a PDF download."""
     if request.method == "OPTIONS":
         return _preflight_response()
 
@@ -2696,6 +2989,11 @@ def provenance_report():
 @app.route("/api/provenance/prov-o", methods=["GET", "OPTIONS"])
 @require_auth
 def provenance_prov_o():
+    """GET: provenance as a PROV-O JSON-LD download.
+
+    With ``run_id`` the document describes that run's lineage (read from the
+    runner); otherwise the graph's provenance events, or those of ``version_uid``.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
 
@@ -2749,12 +3047,17 @@ def provenance_prov_o():
 @app.route("/api/files", methods=["GET", "OPTIONS"])
 @require_auth
 def files_metadata():
+    """GET: metadata of every file attached in the graph (Neo4j)."""
     return _proxy_response(dispatch_graph_request, "neo4j_get_all_files")
 
 
 @app.route("/api/files/content", methods=["GET", "OPTIONS"])
 @require_auth
 def file_content():
+    """GET: the bytes of one attached file, located through the graph and read from MinIO.
+
+    Needs ``container_id`` and ``filename`` (400 otherwise).
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     container_id = str(request.args.get("container_id") or "").strip()
@@ -2780,6 +3083,12 @@ def file_content():
 @app.route("/api/nodes/<node_id>/generate-script", methods=["POST", "OPTIONS"])
 @require_auth
 def node_generate_script(node_id: str):
+    """POST: generate the script of one Task node with the codegen service.
+
+    The code is stored and attached only when its validation passed; otherwise
+    422 with the validation report. 404 for an unknown node and 422 for a node
+    that is not a Task.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     payload = _request_json()
@@ -2839,6 +3148,7 @@ def node_generate_script(node_id: str):
                     "codegen_service_url": CODEGEN_SERVICE_URL,
                 },
             )
+        # Condition the graph write on the revision the code was generated from.
         g.graph_write_etag = request.headers.get("If-Match") or graph_response.headers.get("ETag")
         generated_artifact = _persist_codegen_artifact(node_id, artifact, graph)
         return jsonify(
@@ -2857,6 +3167,12 @@ def node_generate_script(node_id: str):
 @app.route("/api/pipeline/generate-scripts", methods=["POST", "OPTIONS"])
 @require_auth
 def pipeline_generate_scripts():
+    """POST: generate code for the pipeline's Tasks and wait for the result.
+
+    Answers 409 when nothing needs generating or user code would be replaced
+    without approval, and 422 when the result fails validation (nothing is
+    attached then).
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     payload = _request_json()
@@ -2906,6 +3222,7 @@ def pipeline_generate_scripts():
 )
 @require_auth
 def pipeline_generation_preflight():
+    """POST: the generation plan for the given scope; nothing is generated or stored."""
     if request.method == "OPTIONS":
         return _preflight_response()
     try:
@@ -2927,6 +3244,13 @@ def pipeline_generation_preflight():
 @app.route("/api/pipeline/task-packages/<action>", methods=["POST", "OPTIONS"])
 @require_auth
 def pipeline_task_packages(action):
+    """POST ``validate`` checks an uploaded Task package ZIP; POST ``import`` attaches it.
+
+    Import needs the graph revision from validation in If-Match and the
+    validated ZIP ``digest`` (409 when either changed). Files are first written
+    to MinIO under ``.packages/``; the graph then switches all Tasks in one
+    revision-checked call. Invalid packages answer 422.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     if action not in {"validate", "import"}:
@@ -3036,6 +3360,12 @@ def pipeline_design_from_artifact():
 @app.route("/api/pipeline/task-packages/download", methods=["GET"])
 @require_auth
 def download_task_packages():
+    """GET: a ZIP of the portable code packages of every Task that has code attached.
+
+    Files are read from MinIO; platform files and Dockerfiles are left out and
+    an ``inlumen.task.json`` is written when missing. 422 when no Task has code
+    or a package is invalid, 413 when the ZIP is larger than ``MAX_ARCHIVE``.
+    """
     import zipfile
     try:
         response = _proxy(dispatch_graph_request, "neo4j_get_graph", method="GET", data=b"")
@@ -3103,6 +3433,7 @@ def download_task_packages():
 @app.route("/api/task-package-template", methods=["GET"])
 @require_auth
 def task_package_template():
+    """GET: a ZIP with an example Task package, the authoring guide and the schema."""
     import zipfile
     from inlumen.contracts.task_package_contract import TASK_SCHEMA
     buffer = BytesIO()
@@ -3126,6 +3457,10 @@ output.write_text(json.dumps(data), encoding='utf-8')
 @app.route("/api/pipeline/external-runtime-prompt", methods=["POST", "OPTIONS"])
 @require_auth
 def pipeline_external_runtime_prompt():
+    """POST: the prompt for writing the Task code with an external AI tool.
+
+    422 when the graph has no nodes. Nothing is stored.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     payload = _request_json()
@@ -3169,6 +3504,12 @@ def pipeline_external_runtime_prompt():
 )
 @require_auth
 def pipeline_generation_runs():
+    """GET lists codegen runs, POST starts one, DELETE clears the run history.
+
+    POST starts a background run in the codegen service, keeps the graph,
+    metadata, graph revision and context fingerprint in CODEGEN_RUN_STORE, and
+    answers 202. Same 409 and 422 rules as ``pipeline_generate_scripts``.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     if request.method == "GET":
@@ -3238,6 +3579,11 @@ def pipeline_generation_runs():
 @app.route("/api/pipeline/generation-runs/<run_id>/resume", methods=["POST", "OPTIONS"])
 @require_auth
 def pipeline_generation_run_resume(run_id: str):
+    """POST: resume a stored codegen run as a new run, with an optional repair request.
+
+    404 when the gateway has no record of the run. The new run is stored with
+    ``resumed_from_run_id`` and answers 202.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     payload = _request_json()
@@ -3315,6 +3661,13 @@ def pipeline_generation_run_resume(run_id: str):
 )
 @require_auth
 def pipeline_generation_run(run_id: str):
+    """GET polls a codegen run; DELETE cancels it.
+
+    When a polled run has finished, its result is attached once: the result is
+    dropped when the graph revision or codegen context changed since the run
+    started, and the outcome is kept in CODEGEN_RUN_STORE so later polls return
+    it without writing again.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     try:
@@ -3366,6 +3719,7 @@ def pipeline_generation_run(run_id: str):
             }
             return jsonify(response_payload), 200
 
+        # An earlier poll already finalized this run: return its stored outcome.
         if local_run.get("persisted_response"):
             persistence_status = (
                 "persisted" if local_run.get("persisted") else "not_persisted"
@@ -3396,6 +3750,7 @@ def pipeline_generation_run(run_id: str):
                 data=b"",
             )
             current_graph_response.raise_for_status()
+            # Graph writes below are conditioned on the revision the run started from.
             g.graph_write_etag = local_run.get("graph_revision") or current_graph_response.headers.get("ETag")
             current_graph = _upstream_json(current_graph_response)
             current_graph = current_graph if isinstance(current_graph, dict) else {}
@@ -3404,6 +3759,7 @@ def pipeline_generation_run(run_id: str):
                 include_samples=include_samples,
             )
             expected_fingerprint = str(local_run.get("context_fingerprint") or "")
+            # Attach only when the graph and its codegen context are unchanged.
             if (
                 (local_run.get("graph_revision") and local_run["graph_revision"] != current_graph_response.headers.get("ETag"))
                 or (expected_fingerprint and _codegen_context_fingerprint(current_context) != expected_fingerprint)
@@ -3502,6 +3858,14 @@ def _file_owner_node_type(node_id: str) -> tuple[str, Any | None]:
 @app.route("/api/nodes/<node_id>/files", methods=["POST", "DELETE", "OPTIONS"])
 @require_auth
 def node_files(node_id: str):
+    """POST uploads a file to a node; DELETE removes one (``filename``).
+
+    Code files go only to Task nodes and data files only to Source nodes (422
+    otherwise); uploaded input files are checked before storing. Each change is
+    written to MinIO and then to the graph, and a change to code marks the
+    node's generated artifact as user-modified. An If-Match header that no
+    longer matches the graph answers 409.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     precondition_error = _file_mutation_precondition()
@@ -3558,6 +3922,7 @@ def node_files(node_id: str):
                 "input files can only be uploaded to Source nodes",
                 "Tasks receive artifacts from Sources or upstream Tasks; Destinations receive pipeline outputs.",
             )
+        # Input files: check content type and size before storing.
         if (
             uploaded_filename
             and file_role != "code"
@@ -3636,6 +4001,7 @@ def node_files(node_id: str):
             ),
         }), 200
 
+    # DELETE: remove the file from MinIO, then its reference from the graph.
     filename = _filename_from_request()
     if not filename:
         return _json_error(400, "filename is required")
@@ -3687,6 +4053,13 @@ def node_files(node_id: str):
 @app.route("/api/nodes/<node_id>/files/text", methods=["PUT", "OPTIONS"])
 @require_auth
 def node_text_file(node_id: str):
+    """PUT: write the text content of one node file to MinIO and record it in the graph.
+
+    Task runtime files only on Task nodes (422); ``inlumen.task.json`` is
+    validated. Also marks generated code as user-modified and records a
+    provenance event. An If-Match header that no longer matches the graph
+    answers 409.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
     precondition_error = _file_mutation_precondition()

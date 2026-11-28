@@ -1,3 +1,11 @@
+"""Bucket and object operations on MinIO, used by storage.minio_api and graph.neo4j_api.
+
+Each function first calls ``main()``, which builds a new MinIO client from
+runtime_config.get_minio_settings and stores it in the module global
+``client``. Log messages pass exception text through
+flask_setup.mask_credentials so that URL credentials do not reach the log.
+Workspace scoping is the caller's job: these functions accept any bucket name.
+"""
 import logging
 import os
 
@@ -13,6 +21,7 @@ LOGGER = logging.getLogger(__name__)
 client = None
 
 def main():
+    """Create a new MinIO client and store it in the module global ``client``."""
     global client
     endpoint, access_key, secret_key, secure = get_minio_settings()
     # Initialize client:
@@ -27,7 +36,7 @@ def main():
 ### Bucket Operations ###
 def create_bucket(bucket_name):
     '''
-        Create bucket with bucket_name name.
+        Create the bucket if it does not exist yet; an existing bucket is left as is.
     '''
     global client
     try:
@@ -46,7 +55,10 @@ def create_bucket(bucket_name):
 
 def remove_bucket(bucket_name):
     '''
-        Removes bucket with given name (empty or not).
+        Remove every object in the bucket, then the bucket itself.
+
+        Errors are logged and not raised, so the caller cannot tell whether
+        the bucket is gone.
     '''
     global client
     try:
@@ -69,7 +81,9 @@ def remove_bucket(bucket_name):
 
 def list_objects(bucket_name, prefix = None, recursive = False):
     '''
-        List objects from given bucket (and using eventual prefix).
+        Return an iterator of objects in the bucket, optionally under ``prefix``.
+
+        Returns an empty list when the bucket does not exist.
     '''
     global client
     try:
@@ -89,7 +103,9 @@ def list_objects(bucket_name, prefix = None, recursive = False):
 
 def get_object(bucket_name, object_name, prefix = None, version_id=None):
     '''
-        Get object data from given bucket (and using eventual prefix).
+        Return the open MinIO HTTP response for ``prefix + object_name``.
+
+        Raises S3Error when the object is missing.
     '''
     global client
     try:
@@ -106,7 +122,10 @@ def get_object(bucket_name, object_name, prefix = None, version_id=None):
 
 def read_object_bytes(bucket_name, object_name, prefix = None, version_id=None, max_bytes=None):
     '''
-        Read object data from given bucket into bytes.
+        Read an object's content into bytes and close the connection.
+
+        With ``max_bytes`` set, raises ValueError when the object is larger
+        than that many bytes. Raises S3Error when the object is missing.
     '''
     response = get_object(bucket_name, object_name, prefix=prefix, version_id=version_id)
     try:
@@ -120,7 +139,10 @@ def read_object_bytes(bucket_name, object_name, prefix = None, version_id=None, 
 
 def download_last_object(bucket_name, file_path, prefix = None, version_id=None):
     '''
-        Download lastly modified/added object data from given bucket (and eventual prefix) to given path.
+        Download the most recently modified object in the bucket into the directory ``file_path``.
+
+        The local file keeps the object name. S3Error is logged and not raised;
+        an empty bucket raises ValueError from max().
     '''
     global client
     try:
@@ -143,7 +165,10 @@ def download_last_object(bucket_name, file_path, prefix = None, version_id=None)
 
 def download_inlumen_object(bucket_name, file_path, prefix = None, version_id=None):
     '''
-        Download lastly modified/added object data from given bucket (and eventual prefix) to given path and return path. 
+        Download the most recently modified object into the directory ``file_path``.
+
+        Returns the object name (not the local path), or "" on S3Error. An empty
+        bucket raises ValueError from max().
     '''
     global client
     try:
@@ -169,8 +194,9 @@ def download_inlumen_object(bucket_name, file_path, prefix = None, version_id=No
 
 def upload_object(bucket_name, object_name, file_path, prefix = None, metadata = None):
     '''
-        Upload object (and eventual metadata) to given bucket (and using eventual prefix) from given path.
-        Remmber to add the extension to object_name as well!
+        Upload the local file ``file_path`` as ``prefix + object_name``, with optional metadata.
+
+        The bucket must exist. Include the file extension in ``object_name``.
     '''
     global client
     try:
@@ -185,7 +211,7 @@ def upload_object(bucket_name, object_name, file_path, prefix = None, metadata =
 
 def remove_object(bucket_name, object_name, prefix = None, version_id=None):
     '''
-        Remove one object (or one version of it) from given bucket (and using eventual prefix).
+        Remove one object (or one version of it) named ``prefix + object_name``.
     '''
     global client
     try:

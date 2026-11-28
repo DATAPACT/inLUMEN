@@ -1,3 +1,15 @@
+"""Build the per-step runtime packages and Dockerfiles of a deployment bundle.
+
+For each executable pipeline step this module picks one runtime source:
+a plugin adapter, a managed connector adapter, a control-flow (Flow, Map,
+Collect) runtime, a persisted codegen artifact, a user-attached main.py, or a
+registered deterministic generator. It also reads the root input files. No
+LLM is called despite the module name: every Dockerfile is derived from
+templates. Runtime files and inputs are read from MinIO through
+storage.minio_gateway. Validation and the Argo workflow come from
+export.deployment_artifacts; Parallel Map lifting comes from
+export.map_runtime. public_api and analytics_api are the callers.
+"""
 import ast
 import hashlib
 import json
@@ -55,7 +67,11 @@ CONTROL_FLOW_GENERATOR = "inlumen-control-flow"
 
 
 class ListDockerfilesResponse(BaseModel):
+    """Result of generate_dockerfiles_with_agent: build files, runtimes and inputs."""
+
     class DockerfileItem(BaseModel):
+        """One Dockerfile and the image, command and context files of one step."""
+
         dockerfile_filename: str
         content: str
         flow_id: Optional[str] = None
@@ -67,6 +83,8 @@ class ListDockerfilesResponse(BaseModel):
         build_manifest: Optional[str] = None
 
     class GuardrailReport(BaseModel):
+        """Fixed list of checks that passed while the payload was built."""
+
         valid: bool
         checks: list[str] = Field(default_factory=list)
 
@@ -86,7 +104,16 @@ async def generate_dockerfiles_with_agent(
     *,
     require_attached_runtime: bool = False,
 ) -> ListDockerfilesResponse:
-    """Derive deployment Dockerfiles deterministically from reviewed runtime packages."""
+    """Derive deployment Dockerfiles deterministically from reviewed runtime packages.
+
+    No LLM is called. Reads runtime files and root inputs from MinIO. When
+    ``file_refs`` is None it is built from ``filenames`` and ``ids`` (equal
+    length, else ValueError). With ``require_attached_runtime`` a codegen
+    runtime is taken from the step's attached files, never from its
+    ``generated_artifact`` record. Raises
+    ValueError when no step is found and DeploymentArtifactValidationError,
+    listing every failing node, when a runtime cannot be built.
+    """
     if file_refs is None:
         if len(filenames) != len(ids):
             raise ValueError("filenames and ids must have the same length.")
@@ -172,6 +199,8 @@ async def generate_dockerfiles_with_agent(
             codegen_dockerfiles.append(dockerfile)
             continue
 
+        # Codegen runtime: the generated_artifact record first, then the
+        # attached main.py/requirements.txt/node-manifest.json trio.
         codegen_artifact = (
             _codegen_artifact_from_persisted_files(step)
             if require_attached_runtime
@@ -313,6 +342,11 @@ def _deployment_files_from_artifacts(
     dockerfiles: list[dict[str, Any]],
     runtime_artifacts: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
+    """Flatten runtime files and Dockerfiles into ``nodes/<flow_id>/<file>`` entries.
+
+    Runtime artifact files come first; a later entry with the same path is
+    dropped, so a runtime file wins over a Dockerfile of the same name.
+    """
     files: list[dict[str, Any]] = []
     seen_paths: set[str] = set()
 
@@ -453,7 +487,13 @@ async def _read_root_input_files(
     file_refs: list[dict[str, Any]],
     runtime_artifacts: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Read user inputs for root nodes without mixing them into runtime code."""
+    """Read user inputs for root nodes without mixing them into runtime code.
+
+    Reads each input from MinIO (the snapshot copy when recorded). When a root
+    runtime declares inputs in its data contract, undeclared files are
+    skipped. Raises DeploymentArtifactValidationError when a file cannot be
+    read or fails attachment validation.
+    """
     root_ids = _root_step_ids(steps, pipeline_graph)
     descriptors = _root_contract_descriptors(root_ids, runtime_artifacts)
     runtime_filenames = {
@@ -579,6 +619,11 @@ def _has_attached_python_entrypoint(step: dict[str, Any]) -> bool:
 
 
 def _is_managed_adapter(step: dict[str, Any]) -> bool:
+    """Tell whether a Source or Destination step gets the platform adapter.
+
+    False for other step types, and for a Custom boundary with an attached
+    main.py that has no generated artifact or one marked ``user_modified``.
+    """
     kind = str(step.get("type") or "").strip().lower()
     if kind not in {
         "source",
@@ -668,7 +713,13 @@ def _deterministic_python_dockerfile(
 
 
 def _managed_adapter_main_source_v2(adapter_spec: dict[str, Any]) -> str:
-    """Return the runtime for database extraction and object-store delivery."""
+    """Return the main.py source of the managed boundary adapter.
+
+    ``adapter_spec`` is embedded as JSON. The generated script handles
+    Database, Object Storage and REST API Sources (any other Source copies
+    its attached files) and Object Storage, REST API and file-output
+    Destinations; it fails at run time for any other Destination.
+    """
     embedded_spec = json.dumps(json.dumps(adapter_spec, sort_keys=True))
     source = '''import csv
 import hashlib
@@ -1091,7 +1142,13 @@ def _multi_file_source_bundle(step: dict[str, Any], source_files: list[dict[str,
 def _managed_adapter_runtime(
     step: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Build the deterministic runtime owned by inLumen for graph boundaries."""
+    """Build the deterministic runtime owned by inLumen for graph boundaries.
+
+    Returns ``(runtime_artifact, dockerfile_item)``. Secret parameters are left
+    out of the embedded adapter spec. Raises ValueError when the connector is
+    not registered, and DeploymentArtifactValidationError for an Object Storage
+    Source without a declared ``output_artifact``.
+    """
     flow_id = str(step.get("flow_id") or "").strip()
     raw_parameters = (
         dict(step.get("param"))
@@ -1170,6 +1227,9 @@ def _managed_adapter_runtime(
         })
     source_files = [item for item in step.get("files", []) if item.get("role") != "code" and item.get("filename") not in {"main.py", "requirements.txt", "node-manifest.json", "validation-report.json"}]
     data_inputs = [{"name": Path(item["filename"]).stem, "filename": item["filename"], "kind": "binary"} for item in source_files] if adapter_kind == "source" else []
+    # A Source's outputs follow, in order: a declared output_artifact, the
+    # connector default, or the attached files. main.py is rendered again
+    # whenever the adapter parameters change.
     if adapter_kind == "source":
         declared = (step.get("implementation") or {}).get("output_artifact") or adapter_parameters.get("output_artifact")
         if isinstance(declared, dict):
@@ -1214,6 +1274,8 @@ def _managed_adapter_runtime(
             data_inputs = [{"name": Path(item["filename"]).stem, "filename": item["filename"], "kind": "binary"} for item in source_files]
         for output in data_outputs:
             output.setdefault("representation", "directory" if output.get("kind") == "directory" else "file")
+    # Environment variables the adapter reads at run time; a value is
+    # required only when no parameter already supplies it.
     runtime_environment = []
     if adapter_template == "rest api":
         runtime_environment.extend(
@@ -1335,7 +1397,11 @@ def _is_plugin_step(step: dict[str, Any]) -> bool:
 def _plugin_adapter_runtime(
     step: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Build the runtime that calls an installed plugin's REST endpoint."""
+    """Build the runtime that calls an installed plugin's REST endpoint.
+
+    Returns ``(runtime_artifact, dockerfile_item)``. Raises PluginNotInstalled
+    (a ValueError) when the plugin is not installed.
+    """
     flow_id = str(step.get("flow_id") or "").strip()
     manifest = plugin_manifest_for_template(_step_template(step))
     spec = plugin_runtime_spec(step, manifest)
@@ -1526,7 +1592,11 @@ if __name__ == "__main__":
 def _control_flow_runtime(
     step: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Build the deterministic runtime owned by inLUMEN for Flow nodes."""
+    """Build the deterministic runtime owned by inLUMEN for Flow nodes.
+
+    Map and Collect get the map_runtime sources; other Flow nodes copy their
+    inputs to their outputs. Returns ``(runtime_artifact, dockerfile_item)``.
+    """
     flow_id = str(step.get("flow_id") or "").strip()
     flow_spec = {
         "kind": "flow",
@@ -1764,7 +1834,13 @@ def _task_io_contract(
     *,
     declared: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str]:
-    """Resolve the one portable I/O contract for an uploaded task package."""
+    """Resolve the one portable I/O contract for an uploaded task package.
+
+    Returns ``(contract, origin)`` where origin is "declared" when a task
+    declaration file was found and "inferred" otherwise. Raises
+    DeploymentArtifactValidationError for an unknown adapter or for input and
+    output semantics that the adapter does not allow.
+    """
     declared = declared if isinstance(declared, dict) else _declared_task_io_contract(runtime_files)
     adapter = str(
         ((declared.get("execution") or {}).get("adapter"))
@@ -1791,6 +1867,9 @@ def _task_io_contract(
     # are the complete public contract.
     if not adapter:
         adapter = "filesystem"
+    # Below: check the adapter, then fill input delivery and output discovery
+    # from the declaration or from the adapter defaults and check that they
+    # match what the adapter requires.
     if adapter not in {"filesystem", "function", "cli", "manifest"}:
         raise DeploymentArtifactValidationError(
             "Attached Python runtime validation failed",
@@ -1888,6 +1967,9 @@ def _task_capability_contract(
 
     Code inspection is used only to fill in missing defaults.  Once persisted,
     this contract is what deployment generation validates and consumes.
+    Raises DeploymentArtifactValidationError for system packages outside the
+    allowlist (only ffmpeg), unpinned local models, remote models without a
+    credential, malformed fields, or a mode other than batch.
     """
     dependencies = declared.get("dependencies") if isinstance(declared.get("dependencies"), dict) else {}
     python_dependencies = dependencies.get("python") or []
@@ -1927,6 +2009,8 @@ def _task_capability_contract(
             ],
         )
 
+    # Models: a local model needs a pinned commit revision, a remote model a
+    # named credential. Without declared models, the inferred plan is used.
     raw_models = declared.get("models") or []
     if raw_models and not isinstance(raw_models, list):
         raise DeploymentArtifactValidationError(
@@ -2330,7 +2414,16 @@ if __name__ == "__main__":
 async def _read_attached_python_runtime(
     step: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Enrich a user-attached main.py into the canonical runtime package."""
+    """Enrich a user-attached main.py into the canonical runtime package.
+
+    Reads the step's code files from MinIO; other attached files become
+    required input descriptors. Adds a launcher for function-style and CLI
+    tasks and merges declared Python dependencies into requirements.txt.
+    Returns ``(runtime_artifact, dockerfile_item)``. Raises
+    DeploymentArtifactValidationError when a file cannot be read, main.py is
+    missing, or the task declaration is invalid; an invalid
+    ``inlumen.task.json`` package raises ArtifactContractError unwrapped.
+    """
     flow_id = str(step.get("flow_id") or "").strip()
     runtime_files: list[dict[str, Any]] = []
     fixture_descriptors: list[dict[str, Any]] = []
@@ -2399,6 +2492,8 @@ async def _read_attached_python_runtime(
         from storage.artifact_content import decode_artifact_content
         validate_package({item["filename"]: decode_artifact_content(item) for item in runtime_files})
 
+    # Resolve how the task is run (filesystem, function, CLI or manifest
+    # adapter) and what it needs (dependencies, models, secrets).
     main_file = next(
         (item for item in runtime_files if item["filename"] == "main.py"),
         {},
@@ -2472,6 +2567,8 @@ async def _read_attached_python_runtime(
             }
         )
 
+    # A declared data contract replaces the input list built from the
+    # attached non-code files.
     declared_data_contract = {}
     if "data_contract" in declared_task_contract or (
         "version" in declared_task_contract
@@ -2649,6 +2746,14 @@ async def _read_persisted_codegen_artifact(
     step: dict[str, Any],
     artifact: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Turn a persisted codegen artifact into a runtime package and Dockerfile.
+
+    Files without inline text content are read from MinIO; stored Dockerfiles
+    are dropped and a new one is derived. Returns ``(runtime_artifact,
+    dockerfile_item)``. Raises DeploymentArtifactValidationError when the
+    artifact is not current, is invalid, misses a required file, or a file
+    cannot be read.
+    """
     flow_id = str(step.get("flow_id") or "").strip()
     errors = _codegen_artifact_ready_errors(step, artifact)
     if errors:
@@ -2710,6 +2815,8 @@ async def _read_persisted_codegen_artifact(
         if not item["filename"].startswith("Dockerfile.")
     ]
 
+    # The manifest and validation report are optional: unparsable JSON gives
+    # an empty dict, and the record's validation_report wins over the file.
     node_manifest: dict[str, Any] = {}
     manifest_file = next(
         (item for item in retrieved_files if item["filename"] == "node-manifest.json"),
@@ -2793,7 +2900,12 @@ async def _read_persisted_codegen_artifact(
 
 
 def _minio_codefetch_tool(params: Optional[dict] = None) -> dict:
-    """Download code files referenced by the current pipeline steps for deterministic YAML metadata."""
+    """Download code files referenced by the current pipeline steps for deterministic YAML metadata.
+
+    Reads MinIO synchronously through run_async. Binary files are replaced by
+    a one-line description; a failed read gives ``"[ERROR: ...]"`` content
+    instead of raising.
+    """
     payload = params or {}
     file_refs = payload.get("files", []) or []
     retrieved = []
@@ -2846,7 +2958,12 @@ def generate_argo_yaml_from_graph(
     file_refs: list[dict],
     dockerfiles: dict | list[dict] | None = None,
 ) -> str:
-    """Generate Argo YAML deterministically from graph and Dockerfile metadata."""
+    """Generate Argo YAML deterministically from graph and Dockerfile metadata.
+
+    Reads the referenced files from MinIO first (see _minio_codefetch_tool).
+    The YAML is validated by export.deployment_artifacts, which raises on an
+    invalid workflow.
+    """
     file_contents = _minio_codefetch_tool({"files": file_refs})
     dockerfile_payload = dockerfiles or {"dockerfiles": []}
     return _generate_argo_yaml_tool({

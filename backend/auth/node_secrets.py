@@ -1,3 +1,13 @@
+"""Encrypted storage of secret node parameters, scoped to the current workspace.
+
+Values are encrypted with Fernet and stored in the ``node_secrets`` table of
+DATABASE_URL (PostgreSQL), or of a local SQLite file when it is not set. The
+key comes from INLUMEN_SECRET_ENCRYPTION_KEY or a key file that is created on
+first use (mode 0600). inlumen_api sets, lists and clears secrets but never
+reads their values back; only ``runtime_secret_environment`` decrypts them,
+for analytics_api to pass to a pipeline run as environment variables.
+The workspace comes from auth.auth_middleware.current_workspace_id.
+"""
 from __future__ import annotations
 
 import json
@@ -107,6 +117,7 @@ def _engine():
 
 
 def normalize_parameter_name(value: Any) -> str:
+    """Return the stripped name; raises ValueError unless it is a letter or "_" followed by [A-Za-z0-9_.-]."""
     name = str(value or "").strip()
     if not _PARAMETER_NAME_RE.fullmatch(name):
         raise ValueError("invalid parameter name")
@@ -114,6 +125,11 @@ def normalize_parameter_name(value: Any) -> str:
 
 
 def runtime_secret_name(node_id: Any, parameter_name: Any) -> str:
+    """Return the environment variable name ``INLUMEN_SECRET_<NODE>_<PARAM>`` for a secret.
+
+    Characters other than letters and digits become "_". Raises ValueError
+    for an empty node id or an invalid parameter name.
+    """
     node_fragment = re.sub(r"[^A-Za-z0-9]+", "_", str(node_id or "")).upper().strip("_")
     parameter_fragment = (
         re.sub(r"[^A-Za-z0-9]+", "_", normalize_parameter_name(parameter_name))
@@ -126,6 +142,7 @@ def runtime_secret_name(node_id: Any, parameter_name: Any) -> str:
 
 
 def set_node_secret(node_id: Any, parameter_name: Any, value: Any) -> None:
+    """Encrypt and insert or replace one secret; raises ValueError for empty or invalid input."""
     clean_node_id = str(node_id or "").strip()
     if not clean_node_id:
         raise ValueError("node id is required")
@@ -157,6 +174,7 @@ def set_node_secret(node_id: Any, parameter_name: Any, value: Any) -> None:
 
 
 def delete_node_secret(node_id: Any, parameter_name: Any) -> bool:
+    """Delete one secret; returns True when a row was removed."""
     engine = _engine()
     with engine.begin() as connection:
         result = connection.execute(
@@ -175,6 +193,10 @@ def delete_node_secret(node_id: Any, parameter_name: Any) -> bool:
 
 
 def clear_node_secrets(node_id: Any | None = None) -> int:
+    """Delete the secrets of one node, or of the whole workspace when ``node_id`` is empty.
+
+    Returns the number of rows deleted.
+    """
     clean_node_id = str(node_id or "").strip()
     engine = _engine()
     parameters = {"workspace_id": current_workspace_id()}
@@ -201,6 +223,7 @@ def clear_node_secrets(node_id: Any | None = None) -> int:
 
 
 def configured_node_secrets(node_id: Any) -> list[str]:
+    """Return the sorted names (never the values) of the secrets set for a node."""
     engine = _engine()
     with engine.connect() as connection:
         rows = connection.execute(
@@ -243,6 +266,14 @@ def _node_secret_value(node_id: str, parameter_name: str) -> str | None:
 
 
 def runtime_secret_environment(graph: Any) -> dict[str, str]:
+    """Return decrypted secrets of all nodes in a pipeline graph, keyed by ``runtime_secret_name``.
+
+    Reads nodes from ``graph["nodes"]`` and ``graph["step_rows"][*]["step"]``;
+    a node's secret parameter names come from ``secret_params`` or
+    ``secret_params_json``. Secrets that were never set are left out. Raises
+    RuntimeError when a stored value cannot be decrypted (for example after a
+    key change).
+    """
     if not isinstance(graph, dict):
         return {}
     environment: dict[str, str] = {}

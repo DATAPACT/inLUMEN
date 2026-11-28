@@ -3,6 +3,10 @@ and the JSON form of error responses.
 
 The request diagnostics log no prompts, bodies or credentials. The error log
 holds the exception text, which is never sent to the client for a 5xx response.
+
+Used by inlumen_api, analytics_api, graph.neo4j_api and storage.minio_api
+(the storage app installs CORS and error handlers but not the request
+diagnostics). Error bodies under /api/v1 reuse public_api._error_response.
 """
 import json
 import logging
@@ -47,12 +51,14 @@ class UpstreamRejected(Exception):
 
     @staticmethod
     def passes_on(status_code: int) -> bool:
+        """True for the upstream 4xx statuses that are passed on to the client."""
         return status_code in _PASSED_ON_STATUSES
 
 
 def upstream_detail(body: str, limit: int = 2000) -> str:
-    """The readable part of an upstream error body: a string "detail" or
-    "error" field of a JSON object, else the text itself, shortened."""
+    """The readable part of an upstream error body: a string "detail",
+    "error" or "message" field of a JSON object (first non-empty one), else
+    the text itself, shortened to ``limit`` characters."""
     try:
         payload = json.loads(body)
     except ValueError:
@@ -196,6 +202,13 @@ def install_error_handlers(app):
 
 
 def install_request_observability(app):
+    """Set a request id per request, add safety headers and log one line per request.
+
+    Also sets MAX_CONTENT_LENGTH to 100 MiB. The request id comes from a valid
+    X-Request-ID header or is new; the log line holds method, route rule,
+    status and duration in ms. Every response gets ``Cache-Control: no-store``
+    and ``X-Content-Type-Options: nosniff``.
+    """
     app.config['MAX_CONTENT_LENGTH'] = 100 * 1024 * 1024
 
     @app.before_request

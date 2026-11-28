@@ -1,3 +1,13 @@
+"""Flask app for object storage on MinIO, reached in process through storage.object_client.
+
+Every route except /health uses auth.auth_middleware.require_auth. Bucket
+names are scoped to the caller's workspace with workspaces.workspace_storage:
+routes take a node id and build the bucket name, or check that a given
+bucket name belongs to the workspace and answer 404 otherwise. Bucket and
+object operations go through storage.minio_access. Server errors are
+answered with flask_setup.internal_error_response, which keeps exception
+text in the log and returns a fixed message with a request id.
+"""
 import logging
 
 from flask import Flask, request, jsonify, Response
@@ -26,21 +36,25 @@ install_error_handlers(app)
 
 @app.route('/health', methods=['GET'])
 def health():
+    """GET: 200 when MinIO answers a bucket listing, else 503. No auth."""
     try:
         get_minio_client().list_buckets()
     except Exception as exc:
         return internal_error_response(exc, "Object storage unavailable", status_code=503, code="unavailable", status="unavailable")
     return jsonify({'status': 'ok'}), 200
 
-# Add file to MinIO
 @app.route('/minio_upload_file', methods=['POST'])
 @require_auth
 def minio_upload_file():
+    """POST: store the multipart ``file`` in the bucket of node ``bucket_id``.
+
+    Creates the bucket when needed and overwrites an object of the same name.
+    Without a file the body is ``{"status": 400}`` with HTTP status 200.
+    """
     if 'file' not in request.files:
         return jsonify({'status': 400})
     file = request.files['file']
     bucket_id = node_bucket_name(request.form.get('bucket_id'))
-    # Process the file as needed (e.g., save to database or storage)
     file_name = file.filename
     descriptor, file_path = tempfile.mkstemp(prefix="inlumen-upload-")
     os.close(descriptor)
@@ -64,6 +78,12 @@ def minio_upload_file():
 @app.route('/minio_read_file', methods=['GET'])
 @require_auth
 def minio_read_file():
+    """GET: return the raw bytes of ``filename`` with a type guessed from its name.
+
+    The bucket is ``bucket_name`` (must belong to the workspace, else 404) or
+    the bucket of node ``bucket_id``. With ``max_bytes``, a larger object
+    gives a 500 response.
+    """
     filename = request.args.get('filename', '').strip()
     requested_bucket = str(request.args.get('bucket_name') or '').strip().lower()
     if requested_bucket and not bucket_belongs_to_workspace(requested_bucket):
@@ -85,6 +105,11 @@ def minio_read_file():
 @app.route('/minio_update_text_file', methods=['PUT', 'OPTIONS'])
 @require_auth
 def minio_update_text_file():
+    """PUT: write the JSON ``content`` string as ``filename`` in the bucket of node ``bucket_id``.
+
+    Creates the bucket when needed. 400 when filename or a string content is
+    missing. OPTIONS answers 200 for CORS preflight.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     data = request.get_json(silent=True) or {}
@@ -109,16 +134,18 @@ def minio_update_text_file():
             os.remove(temp_path)
     return jsonify({'status': 200, 'file_name': filename, 'update_date': now.strftime("%Y-%m-%d %H:%M:%S"), 'format': filename.split(".")[-1]})
 
-# Remove file from MinIO
 @app.route('/minio_remove_file', methods=['DELETE', 'OPTIONS'])
 @require_auth
 def minio_remove_file():
+    """DELETE: remove form field ``filename`` from the bucket of node ``bucket_id``.
+
+    The bucket itself is removed when no top-level object is left in it.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     filename = request.form.get('filename')
     bucket_id = node_bucket_name(request.form.get('bucket_id'))
     try:
-        # Remove file to MinIO
         LOGGER.debug("[minio_api.py] Received request to remove file %s from bucket %s", filename, bucket_id)
         remove_object(bucket_id, filename)
         # List objects left in bucket, if empty --> remove bucket
@@ -132,15 +159,18 @@ def minio_remove_file():
         return internal_error_response(e, 'Failed to remove file from MinIO', status=500)
     return jsonify({'status': 200, 'file_name':filename, 'removal_date':now.strftime("%Y-%m-%d %H:%M:%S"), 'format':filename.split(".")[-1]})
 
-# Remove bucket from MinIO
 @app.route('/minio_clear_bucket', methods=['DELETE', 'OPTIONS'])
 @require_auth
 def minio_clear_bucket():
+    """DELETE: remove the bucket of node ``bucket_id`` with all its objects.
+
+    remove_bucket logs its errors instead of raising, so the answer is 200
+    even when the bucket could not be removed.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     bucket_id = node_bucket_name(request.args.get('bucket_id'))
     try:
-        # Remove file to MinIO
         LOGGER.debug("[minio_api.py] Received request to remove bucket content from bucket %s", bucket_id)
         remove_bucket(bucket_id)
         now = datetime.datetime.now()
@@ -168,6 +198,11 @@ def _remove_bucket_strict(client, bucket_name: str) -> None:
 @app.route('/minio_clear_workspace', methods=['DELETE', 'OPTIONS'])
 @require_auth
 def minio_clear_workspace():
+    """DELETE: remove all node buckets and the snapshot bucket of the current workspace.
+
+    Answers 200 with the deleted bucket names, or 500 with status "partial"
+    and a fixed error per failed bucket plus the request id.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     client = get_minio_client()
@@ -193,10 +228,14 @@ def minio_clear_workspace():
 @app.route('/minio_local_download', methods=['GET'])
 @require_auth
 def minio_local_download():
+    """GET: download the newest object of bucket ``bucket_id`` into ./downloads on the server.
+
+    404 when the bucket is not in the workspace. The response does not say
+    whether the download worked.
+    """
     bucket_name = str(request.args.get('bucket_id') or '').lower()
     if not bucket_belongs_to_workspace(bucket_name):
         return jsonify({'status': 404, 'error': 'bucket not found'}), 404
-    # Create temp dir if not present from before:
     download_dir = "./downloads"
     if not os.path.exists(download_dir):
         os.makedirs(download_dir)
@@ -207,10 +246,13 @@ def minio_local_download():
 @app.route('/minio_inlumen_download', methods=['GET'])
 @require_auth
 def minio_inlumen_download():
+    """GET: like /minio_local_download, and return the object name as ``file_path``.
+
+    ``file_path`` is "" when MinIO reported an error.
+    """
     bucket_name = str(request.args.get('bucket_id') or '').lower()
     if not bucket_belongs_to_workspace(bucket_name):
         return jsonify({'status': 404, 'error': 'bucket not found'}), 404
-    # Create temp dir if not present from before:
     download_dir = "./downloads"
     if not os.path.exists(download_dir):
         os.makedirs(download_dir)
@@ -221,6 +263,7 @@ def minio_inlumen_download():
 @app.route('/minio_list_objects', methods=['GET'])
 @require_auth
 def minio_list_objects():
+    """GET: list top-level object names in ``bucket_name`` (404 when not in the workspace)."""
     bucket_name = request.args.get('bucket_name')  
     if not bucket_belongs_to_workspace(bucket_name):
         return jsonify({'status': 404, 'error': 'bucket not found'}), 404
@@ -233,6 +276,7 @@ def minio_list_objects():
 @app.route('/minio_create_bucket', methods=['GET'])
 @require_auth
 def minio_create_bucket():
+    """GET: create ``bucket_name`` when it does not exist (404 when not in the workspace)."""
     bucket_name = request.args.get('bucket_name')  
     if not bucket_belongs_to_workspace(bucket_name):
         return jsonify({'status': 404, 'error': 'bucket not found'}), 404
@@ -243,6 +287,7 @@ def minio_create_bucket():
 @app.route('/minio_get_object', methods=['GET'])
 @require_auth
 def minio_get_object():
+    """GET: fetch ``prefix + object_name`` from ``bucket_name`` (404 when not in the workspace)."""
     bucket_name = request.args.get('bucket_name')
     if not bucket_belongs_to_workspace(bucket_name):
         return jsonify({'status': 404, 'error': 'bucket not found'}), 404
