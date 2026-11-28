@@ -34,14 +34,12 @@ import { toast } from "sonner";
 import { reportNodePropertySaveError, reportSecretRemovalError } from "@/components/properties/propertyErrors";
 import { FilePreviewDialog, PreviewType } from '@/components/properties/FilePreviewDialog';
 import { TaskOutputsEditor } from '@/components/properties/TaskOutputsEditor';
-import { OUTPUT_ARTIFACTS_PARAMETER, type OutputArtifactDeclaration } from '@/features/nodes/outputArtifacts';
+import { OUTPUT_ARTIFACTS_PARAMETER } from '@/features/nodes/outputArtifacts';
 import { NodeRunOutputs } from '@/components/runs/NodeRunOutputs';
 import {
   FILES_AS_COLLECTION,
   FILES_AS_PARAMETER,
   FILES_AS_SEPARATE,
-  dataFilenames,
-  filePortIds,
   filesAs,
   type FilesAs,
 } from '@/features/flow/portTypes';
@@ -109,8 +107,10 @@ import {
   type ReusablePipelineSummary,
   type ReusablePipelineDefinition,
 } from '@/features/flow/subpipelinePersistence';
+import { type NodeParamMap, declaredOutputArtifacts } from '@/features/nodes/nodeParameters';
+import { normalizeFileReferences, uploadedFileReference, withNodeFileRole } from '@/features/nodes/nodeFileReferences';
+import { separateSourcePorts } from '@/features/nodes/sourcePorts';
 
-type NodeParamMap = Record<string, unknown>;
 const FLOW_PARAMETER_KEYS = new Set(["expression", "max_concurrency", "failure_policy"]);
 const USER_PARAMETER_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
 const USER_CODE_FILE_PATTERN = /^[^/\\]+$/;
@@ -144,34 +144,6 @@ export type PropertyNodeData = {
     resolution_error?: string;
   };
   [key: string]: unknown;
-};
-
-const normalizeFileReferences = (value: unknown): NodeFileReference[] => {
-  if (!Array.isArray(value)) return [];
-  return value.filter((file): file is NodeFileReference => {
-    return getNodeFileName(file as NodeFileReference).length > 0;
-  });
-};
-
-const uploadedFileReference = (
-  result: { file_reference?: NodeFileReference } | null,
-  role: NodeFileRole,
-): NodeFileReference => {
-  const ref = result?.file_reference;
-  if (!ref || typeof ref !== "object" || !("bucket" in ref) || !ref.bucket || !getNodeFileName(ref)) {
-    throw new Error("The backend did not return a canonical file reference.");
-  }
-  return { filename: getNodeFileName(ref), bucket: ref.bucket, role };
-};
-
-const withNodeFileRole = (
-  file: NodeFileReference,
-  role: NodeFileRole,
-): NodeFileReference => {
-  if (typeof file === "string" || isBrowserFile(file)) {
-    return { filename: getNodeFileName(file), role };
-  }
-  return { ...file, role };
 };
 
 const InspectorSection = ({
@@ -208,17 +180,6 @@ const InspectorSection = ({
   </section>
 );
 
-const declaredOutputArtifacts = (param: NodeParamMap): OutputArtifactDeclaration[] => {
-  const value = param[OUTPUT_ARTIFACTS_PARAMETER];
-  return Array.isArray(value)
-    ? value.filter((item): item is OutputArtifactDeclaration => (
-      Boolean(item) && typeof item === "object"
-      && typeof (item as OutputArtifactDeclaration).port === "string"
-      && typeof (item as OutputArtifactDeclaration).filename === "string"
-    ))
-    : [];
-};
-
 interface PropertiesPanelProps {
   selectedNode: Node<PropertyNodeData> | null;
   onNodeUpdate: (
@@ -232,21 +193,6 @@ interface PropertiesPanelProps {
   className?: string;
 }
 
-
-/** Output ports of a Source that publishes each data file on its own port. */
-const separateSourcePorts = (files: unknown): NodePorts => {
-  const names = dataFilenames(files);
-  return {
-    inputs: [],
-    outputs: filePortIds(names).map((id, index) => ({
-      id,
-      name: id,
-      type: "any",
-      required: false,
-      description: `File ${names[index]}.`,
-    })),
-  };
-};
 
 export function PropertiesPanel({
   selectedNode,

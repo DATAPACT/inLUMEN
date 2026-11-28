@@ -1,4 +1,4 @@
-import { getWorkspaceStorage, type WorkspaceStorage } from '@/lib/workspaceStorage';
+import { getWorkspaceStorage } from '@/lib/workspaceStorage';
 import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, lazy, Suspense } from 'react';
 import { apiFetch } from '@/lib/apiFetch';
 import { INLUMEN_API_URL } from '@/config/api';
@@ -7,17 +7,17 @@ const Sidebar = lazy(() => import('@/components/Sidebar').then((module) => ({ de
 import type { PropertyNodeData } from '@/components/properties/PropertiesPanel';
 const PropertiesPanel = lazy(() => import('@/components/properties/PropertiesPanel').then((module) => ({ default: module.PropertiesPanel })));
 import { Toolbar } from '@/components/Toolbar';
-import { Tutorial, TutorialHelpEntry } from '@/features/tutorial/Tutorial';
+import { Tutorial, TutorialHelpEntry } from '@/components/tutorial/Tutorial';
 import { useTutorial } from '@/features/tutorial/useTutorial';
 import { WrappedFlowCanvas, FlowCanvasRef } from '@/components/flow/FlowCanvas';
 import { ChatPanel } from '@/components/chat/ChatPanel';
 const GraphChangePreviewDialog = lazy(() => import('@/components/chat/GraphChangePreviewDialog').then((module) => ({ default: module.GraphChangePreviewDialog })));
 const VersionsPanel = lazy(() => import('@/components/versions/VersionsPanel').then((module) => ({ default: module.VersionsPanel })));
-import { CanvasSyncStatus, ChatMessage } from '@/features/chat/chatTypes';
+import { CanvasSyncStatus } from '@/features/chat/chatTypes';
 import { sanitizeAssistantMessage } from '@/features/chat/messageSafety';
 import { useConversationSync } from '@/features/chat/useConversationSync';
 import { clearConversation, updateProposal } from '@/features/chat/conversationService';
-import { graphPreviewDefault, graphPreviewPreference } from '@/features/chat/graphPreviewPreference';
+import { graphPreviewDefault } from '@/features/chat/graphPreviewPreference';
 import { CHAT_PROMPT_SUGGESTIONS } from '@/features/chat/promptSuggestions';
 import {
   MAIN_PIPELINE_VERSION_UID,
@@ -84,28 +84,15 @@ import { ChatbotConfigForm } from '@/components/settings/ChatbotConfigForm';
 import { ApplicationLLMSettings } from '@/components/settings/ApplicationLLMSettings';
 import { useAuthSession } from '@/context/authSession';
 import { canManageApplicationLLM } from '@/lib/applicationAdmin';
+import { PANEL_STATE_KEY, THEME_KEY, GRAPH_PREVIEW_KEY, GRAPH_PREVIEW_DEFAULT_KEY, type RightPanel, type PanelPreferences, DEFAULT_PANEL_PREFERENCES, readPanelPreferences, readSavedTheme, readGraphPreviewPreference } from '@/features/editor/editorPreferences';
+import { createChatTurnId, graphProposalStatusLabel, graphNodeCount, type ChatApiResponse } from '@/features/chat/chatTurn';
+import { createDownloadTimestamp, safeDownloadLabel, downloadBlob } from '@/lib/fileDownload';
 
 const CHAT_SESSION_KEY = "chat-session-id";
 const CHAT_TRANSCRIPT_KEY = "inlumen-chat-transcript";
 const CHAT_HISTORY_KEY = "inlumen-chat-history";
 const PIPELINE_PROMPT_KEY = "inlumen-pipeline-high-level-prompt";
-const PANEL_STATE_KEY = "inlumen-panel-preferences";
-const THEME_KEY = "inlumen-theme";
-const GRAPH_PREVIEW_KEY = "inlumen-preview-graph-changes";
-const GRAPH_PREVIEW_DEFAULT_KEY = "inlumen-preview-graph-default";
 const CHAT_PROCESSING_TOAST_ID = "pipeline-chat-processing";
-const createChatTurnId = () => {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
-  return `turn-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-};
-type RightPanel = 'inspector' | 'chat' | 'versions' | null;
-
-type PanelPreferences = {
-  libraryOpen: boolean;
-  rightPanel: RightPanel;
-};
 
 type PendingGraphPreview = {
   messageId?: string;
@@ -119,79 +106,6 @@ type PendingGraphPreview = {
   conversationMessageIndex: number;
 };
 
-const DEFAULT_PANEL_PREFERENCES: PanelPreferences = {
-  libraryOpen: false,
-  rightPanel: null,
-};
-
-const readPanelPreferences = (workspaceStorage: WorkspaceStorage = getWorkspaceStorage()): PanelPreferences => {
-  try {
-    const saved = workspaceStorage.getItem(PANEL_STATE_KEY);
-    if (!saved) return DEFAULT_PANEL_PREFERENCES;
-    const parsed = JSON.parse(saved) as Partial<PanelPreferences>;
-    const rightPanel =
-      parsed.rightPanel === 'inspector' || parsed.rightPanel === 'chat' || parsed.rightPanel === 'versions'
-        ? parsed.rightPanel
-        : null;
-    return {
-      libraryOpen: typeof parsed.libraryOpen === 'boolean'
-        ? parsed.libraryOpen
-        : DEFAULT_PANEL_PREFERENCES.libraryOpen,
-      rightPanel,
-    };
-  } catch {
-    return DEFAULT_PANEL_PREFERENCES;
-  }
-};
-
-const readSavedTheme = (workspaceStorage: WorkspaceStorage = getWorkspaceStorage()) => {
-  try {
-    return workspaceStorage.getItem(THEME_KEY) === "light";
-  } catch {
-    return false;
-  }
-};
-
-const readGraphPreviewPreference = (workspaceStorage: WorkspaceStorage = getWorkspaceStorage()) => {
-  try {
-    return graphPreviewPreference(workspaceStorage.getItem(GRAPH_PREVIEW_KEY), workspaceStorage.getItem(GRAPH_PREVIEW_DEFAULT_KEY));
-  } catch {
-    return graphPreviewDefault();
-  }
-};
-
-const createDownloadTimestamp = () =>
-  new Date().toISOString().replace(/[:.]/g, "-");
-
-const safeDownloadLabel = (value: string) =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "") || "main";
-
-const graphProposalStatusLabel = (status: ChatMessage['graphProposalStatus']) => {
-  if (status === 'pending') return 'Draft proposal · awaiting review';
-  if (status === 'applied') return 'Proposal applied to canvas';
-  if (status === 'discarded') return 'Proposal discarded · canvas unchanged';
-  return '';
-};
-
-const graphNodeCount = (graph: unknown) =>
-  graph && typeof graph === "object" && Array.isArray((graph as { nodes?: unknown }).nodes)
-    ? (graph as { nodes: unknown[] }).nodes.length
-    : 0;
-
-const downloadBlob = (blob: Blob, filename: string) => {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-};
-
 type FlowNodeData = PropertyNodeData;
 
 type FlowNode = Node<FlowNodeData>;
@@ -199,31 +113,6 @@ type FlowNode = Node<FlowNodeData>;
 type DragNodeType = {
   type: string;
   data: FlowNodeData;
-};
-
-type ChatApiResponse = {
-  assistant_message_id?: string;
-  user_message_id?: string;
-  turn_id?: string;
-  session_id?: string;
-  status?: string;
-  rollback_applied?: boolean;
-  assistant_message?: string;
-  graph?: unknown;
-  sync?: {
-    status?: string;
-    guardrail_passed?: boolean;
-    graph_safe_to_apply?: boolean;
-    rollback_applied?: boolean;
-    expected_graph_change?: boolean;
-    graph_changed?: boolean;
-    message?: string;
-    node_count?: number;
-    edge_count?: number;
-    updated_at?: string | null;
-    preview_pending?: boolean;
-    validation_errors?: string[];
-  };
 };
 
 const Index = () => {
