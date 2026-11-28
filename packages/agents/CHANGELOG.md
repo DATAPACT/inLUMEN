@@ -26,6 +26,16 @@ Changes since `v1.0.0-beta.6` (27 November 2026).
 
 ### Changed
 
+- `DockerSandbox`: generated code no longer runs as root. The containers that
+  run it use the user and group of the calling process, or 65532:65532 when
+  that process is root (then it hands the workspace to that user first);
+  `CODEGEN_SANDBOX_USER=uid:gid` sets another user. Both containers that run
+  generated code (one step, or a whole pipeline) now have a read-only root,
+  no capabilities, `no-new-privileges`, at most 128 processes and a 128 MB
+  `/tmp`; `HOME`, `XDG_CACHE_HOME` and `XDG_CONFIG_HOME` point into `/tmp`.
+  The single-step container had none of these limits before. The container
+  that installs requirements keeps its network and now drops all
+  capabilities.
 - The design agent answers an edit that is not valid on its own without a
   repair round, and undoes a turn whose changes were all flagged as not valid
   alone (#217, #231). The tool results of such an edit end with a note, which
