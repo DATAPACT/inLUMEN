@@ -38,20 +38,6 @@ def create_bucket(bucket_name):
     else:
         print(f"[minio_access.py] Bucket {bucket_name} already exists.")
 
-def list_buckets():
-    '''
-        List available buckets in database.
-    '''
-    global client
-    try:
-        main()
-    except S3Error as exc:
-        print("[minio_access.py] Error occurred.", exc)
-    buckets = client.list_buckets()
-    print(f"[minio_access.py] MinIO Database consists of following {len(buckets)} buckets:")
-    for bucket in buckets:
-        print(bucket.name)
-
 def remove_bucket(bucket_name):
     '''
         Removes bucket with given name (empty or not).

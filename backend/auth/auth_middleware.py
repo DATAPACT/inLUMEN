@@ -107,10 +107,6 @@ def current_workspace_id() -> str:
     return current_principal().workspace_id
 
 
-def current_user_id() -> str:
-    return current_principal().user_id
-
-
 def is_application_admin() -> bool:
     """Set only by require_auth after validating identity; never by workspace role."""
     return has_request_context() and getattr(g, "inlumen_is_application_admin", False) is True

@@ -24,7 +24,6 @@ import logging
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import uuid
 import threading
@@ -424,58 +423,6 @@ def _run(
                 active = _ACTIVE_DEPLOYMENT_PROCESSES.get(execution_id)
                 if active is locals().get("process"):
                     _ACTIVE_DEPLOYMENT_PROCESSES.pop(execution_id, None)
-
-
-def _ensure_venv(
-    project_root: Path,
-    *,
-    reinstall: bool,
-    timeout_seconds: int,
-    execution_id: str | None = None,
-) -> tuple[Path, list[dict[str, Any]]]:
-    """Create a virtualenv in the project and install the project into it in editable mode.
-
-    Uses uv when it is on the PATH. ``reinstall`` deletes an existing
-    virtualenv first. Returns the virtualenv path and the command steps; stops
-    after a failed creation step. Nothing in the repository calls it at present.
-    """
-    venv_dir = project_root / ".inlumen_dagster_validation_venv"
-    steps: list[dict[str, Any]] = []
-    uv = shutil.which("uv")
-    if reinstall and venv_dir.exists():
-        shutil.rmtree(venv_dir)
-    if not venv_dir.exists():
-        create_command = (
-            [uv, "venv", "--python", sys.executable, str(venv_dir)]
-            if uv
-            else [sys.executable, "-m", "venv", str(venv_dir)]
-        )
-        steps.append(
-            _run(
-                create_command,
-                cwd=project_root,
-                timeout_seconds=timeout_seconds,
-                execution_id=execution_id,
-            )
-        )
-        if not steps[-1]["ok"]:
-            return venv_dir, steps
-
-    python = venv_dir / "bin" / "python"
-    install_command = (
-        [uv, "pip", "install", "--python", str(python), "-e", "."]
-        if uv
-        else [str(python), "-m", "pip", "install", "-e", "."]
-    )
-    steps.append(
-        _run(
-            install_command,
-            cwd=project_root,
-            timeout_seconds=timeout_seconds,
-            execution_id=execution_id,
-        )
-    )
-    return venv_dir, steps
 
 
 def _validation_script() -> str:
@@ -1378,19 +1325,6 @@ def _validate_bundle_structure(
         "node_count": len(node_entries),
         "errors": errors,
     }
-
-
-def _write_json_if_changed(
-    path: Path, payload: dict[str, Any], actions: list[str]
-) -> None:
-    next_text = json.dumps(payload, indent=2) + "\n"
-    current_text = path.read_text(encoding="utf-8") if path.exists() else ""
-    if current_text != next_text:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(next_text, encoding="utf-8")
-        actions.append(
-            f"wrote {path.relative_to(_bundle_root(path)) if path.is_absolute() else path}"
-        )
 
 
 def _write_text_if_missing(path: Path, content: str, actions: list[str]) -> None:

@@ -12,7 +12,6 @@ from inlumen.contracts.plugin_manifest import (
     OUTPUT_MODE_ENRICH,
     OUTPUT_MODES,
     parameters_for_operation,
-    plugin_ports,
     resolve_operation,
     secret_parameter_names,
     supports_enrich,
@@ -128,7 +127,3 @@ def plugin_data_contract(spec: dict[str, Any], step: dict[str, Any]) -> dict[str
         "inputs": [],
         "outputs": [declaration],
     }
-
-
-def default_step_ports(manifest: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    return plugin_ports(manifest)
