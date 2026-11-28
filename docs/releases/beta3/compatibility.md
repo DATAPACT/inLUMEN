@@ -25,7 +25,7 @@ fixtures establish a functional check, not a load benchmark.
   A fresh installation has its own key; re-enter credentials there rather than
   moving ciphertext without the key. Shared LLM credentials also depend on it.
 - Production requires a separately managed Cloudflare connector and its ingress
-  network. Follow the current [multi-user deployment guide](../production-multi-user.md),
+  network. Follow the current [multi-user deployment guide](../../production-multi-user.md),
   including removal of obsolete standalone-tunnel environment settings.
 - Authenticated file references and input staging changed. Submit a **new** job
   after reattaching inputs; old queued/failed jobs may contain obsolete staging
@@ -52,12 +52,12 @@ fixtures establish a functional check, not a load benchmark.
    Neo4j, MinIO, runner state/artifacts, codegen state, generated worker/model
    volumes, and any bind-mounted data/state. Preserve configuration, image/source
    versions, encryption keys, and the external Keycloak identity store separately.
-   The [volume backup script](../../scripts/backup_volumes.py) covers only named
+   The [volume backup script](../../../scripts/backup_volumes.py) covers only named
    volumes attached to project containers. Development Neo4j/MinIO bind mounts,
    detached dynamic worker/model volumes, external Keycloak/databases, and browser
    storage are outside its automatic inventory. Do not treat its success as a
    complete installation backup.
-5. Start Beta 3 with fresh storage following the [quickstart](../prototype-quickstart.md).
+5. Start Beta 3 with fresh storage following the [quickstart](../../prototype-quickstart.md).
    Sign in as the intended owner when using Keycloak. Import the design, replace
    old file references by uploading each retained file to its corresponding node,
    and re-enter credentials through the application. Recreate reusable definitions
@@ -68,6 +68,6 @@ fixtures establish a functional check, not a load benchmark.
    by JSON or runtime ZIP import. Keep the old installation and its backup until
    these limitations are acceptable for your evaluation.
 
-The September 14 [authentication and recovery record](beta3-auth-recovery.md)
+The September 14 [authentication and recovery record](auth-recovery.md)
 checks same-revision restoration of representative data. It does not establish
 Beta 2 migration, whole-host recovery, or a production deployment certification.

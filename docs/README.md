@@ -6,6 +6,10 @@
 </div>
 
 
+This page is the long project description. The short entry page, with a
+screenshot of the editor and the three ways to start, is the
+[README at the repository root](../README.md).
+
 ## **General Description**
 **inLUMEN** is a DATAPACT tool that evolves traditional AI/ML/data pipeline design tools into AI agent-driven co-design environments. The story begins with simple visions (or intents) and context provided by the user.
 
@@ -139,9 +143,6 @@ The current deployment uses a gateway architecture. Frontend and CLI/API clients
 inLUMEN's core functionality is provided by LLM-powered agents that serve as helpful assistants in pipeline design, translating high-level business-level intents to pure AI/data pipeline design choices. inLUMEN agents reason on user intents and context, draw pipeline steps, and give recommandations according to compliance insights provided by the user or via tool integrations. They can also support deployment artitfact generation, making pipelines deployable. The chat dialog window enables human-machine interactions to co-design pipelines. inLUMEN integrates with external DATAPACT tools through public workflow and artifact APIs.
 
 ![inLUMEN Architecture](./images/conceptual_diagram_datapact_lumen.png)
-
-## **Screenshots**
-![inLUMEN pipeline editor](./images/inlumen-editor.jpg)
 
 ## **Commercial Information**
 
@@ -546,4 +547,5 @@ The live OpenAPI 3 schema is available at `http://localhost:5000/openapi.json` w
 ## **Additional Links**
 
 - [Documentation index](./index.md): all pages in `docs/`, by topic
-- [Repository structure](./repository-structure.md): what each top-level folder is for
+- [Repository structure](./repository-structure.md): what each folder holds and where a new file goes
+- [Release records](./releases/README.md): release notes and verification records of each beta

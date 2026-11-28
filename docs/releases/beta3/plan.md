@@ -1,5 +1,5 @@
 > Historical Beta 3 planning record. Published on 2026-09-14 at `a65dc70`.
-> Status statements below describe earlier reviews; see [current plan](release-plan.md).
+> Status statements below describe earlier reviews; see [current plan](../../release-plan.md).
 
 # Prototype release plan and issue review
 
@@ -23,7 +23,7 @@ passed all six jobs, including real database and attachment integration checks.
 Issue #124 is the next focused fix: hide fallback LLM details when no saved or
 shared configuration exists, retain configuration controls, and verify personal
 creation/deletion and shared enable/disable transitions. It remains open pending
-merge. The subsequent [authenticated deployment verification](operations/authenticated-file-inputs.md)
+merge. The subsequent [authenticated deployment verification](../../operations/authenticated-file-inputs.md)
 adds evidence beyond the September 9 baseline, but does not complete all release
 gates. The historical triage below describes the September 8 review, not today's
 open issue list. Beta 3 remains a proposed milestone and an unpublished release.
@@ -53,7 +53,7 @@ it supports pan, zoom, and component details without changing either canvas.
 Properties now shows the selected node's label and ID (#104). Overview refreshes
 after committed graph revisions and preserves description/version drafts while
 responses arrive (#5). The supplied-code
-[prototype walkthrough](prototype-quickstart.md) includes design JSON, Python,
+[prototype walkthrough](../../prototype-quickstart.md) includes design JSON, Python,
 sample input, and the expected output. These are development changes, not a
 Beta 3 release or evidence that all release gates are complete.
 
@@ -144,9 +144,9 @@ close an issue.
 
 ### Why #116 is still open
 
-[`_control_flow_main_source`](../backend/export/deployment_agents.py) still emits indexed
+[`_control_flow_main_source`](../../../backend/export/deployment_agents.py) still emits indexed
 `os.environ["INLUMEN_OUTPUT_DIR"]` inside a legacy fallback.
-[`discover_runtime_environment`](../backend/export/runtime_environment.py) is
+[`discover_runtime_environment`](../../../backend/export/runtime_environment.py) is
 branch-insensitive and correctly identifies that access as required.
 The generated code also references the legacy input/output manifest variables.
 
@@ -171,7 +171,7 @@ and `INLUMEN_OUTPUT_MANIFEST` (optional). Expected: `[]`.
 The existing `test_control_flow_runtime_passes_through_filesystem_inputs`
 passes because it directly calls the generated script with standard directories;
 it does not exercise the preceding required-environment validation in
-[`filesystem_runtime.py`](../backend/export/filesystem_runtime.py).
+[`filesystem_runtime.py`](../../../backend/export/filesystem_runtime.py).
 
 Acceptance: use only `PIPELINE_INPUT_DIR` and `PIPELINE_OUTPUT_DIR` for generated
 Flow file handling; remove legacy manifest handling as well as the directory
@@ -209,7 +209,7 @@ Reproduce with explicitly typed matching ports (the probe used `Text`) through
 `/neo4j_reusable_pipelines`, `/neo4j_reusable_pipeline_version`,
 `/neo4j_sync_graph`, `/neo4j_attach_reusable_pipeline_version`, and
 `/neo4j_get_graph`. The unresolved inner graph matters because the codegen
-[subpipeline task profile](../packages/agents/src/inlumen/codegen/task_profiles.py) expects the pinned
+[subpipeline task profile](../../../packages/agents/src/inlumen/codegen/task_profiles.py) expects the pinned
 graph in `node.subpipeline.resolved_graph`. This probe establishes missing
 runtime context; it does not claim a measured generated-pipeline failure.
 
@@ -240,7 +240,7 @@ run is useful baseline evidence, not validation of later changes.
   pass on the candidate: backend, codegen, runner, frontend (including build,
   browser checks and dependency audit), real database integration, and Compose.
   Run `python scripts/sync_shared.py --check` and the consolidated test entry
-  point as described in [operations](hardening-and-operations.md).
+  point as described in [operations](../../hardening-and-operations.md).
 - [ ] **Real deployment smoke:** from a fresh checkout of the candidate, build
   and start the documented evaluation topology. Verify readiness, login,
   two-user workspace separation, save/reload, execution success and failure,
@@ -275,7 +275,7 @@ run is useful baseline evidence, not validation of later changes.
   vulnerability-reporting contact. Do not turn later integrations into gates.
 
 Baseline: the [main CI run](https://github.com/DATAPACT/inLUMEN/actions/runs/34226721934)
-passed all six jobs. The existing [operations verification record](hardening-and-operations.md#verification-of-this-change-set-2026-09-06)
+passed all six jobs. The existing [operations verification record](../../hardening-and-operations.md#verification-of-this-change-set-2026-09-06)
 explicitly excludes a live provider benchmark, load benchmark, and full
 application database restore. No new staging validation was performed in this
 review, so the gates above remain unchecked.

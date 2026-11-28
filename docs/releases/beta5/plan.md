@@ -1,11 +1,11 @@
 > Historical Beta 5 planning record. Published on 2026-09-16 at `dd0433e`.
-> The backlog paragraph at the end describes that date; see the [current plan](release-plan.md).
+> The backlog paragraph at the end describes that date; see the [current plan](../../release-plan.md).
 
 # Beta 5 release plan
 
 Reviewed 2026-09-16 after publishing Beta 5. Beta 4 is published at
 [`v1.0.0-beta.4`](https://github.com/DATAPACT/inLUMEN/releases/tag/v1.0.0-beta.4);
-preserve its tag and evidence. The [Beta 3 plan](beta3-release-plan.md) is retained
+preserve its tag and evidence. The [Beta 3 plan](../beta3/plan.md) is retained
 for history.
 
 ## Accepted milestone
@@ -50,8 +50,8 @@ records the exact source SHA, test outcomes, compatibility limits, and checksums
   [`v1.0.0-beta.5`](https://github.com/DATAPACT/inLUMEN/releases/tag/v1.0.0-beta.5)
   at `dd0433e01264ef20e6fcfb99cde324a62a9931d3`.
 
-Implementation and current checks: [verification record](operations/beta5-verification.md).
-Release copy: [release notes](beta5-release-notes.md).
+Implementation and current checks: [verification record](verification.md).
+Release copy: [release notes](release-notes.md).
 
 ## Remaining backlog
 
