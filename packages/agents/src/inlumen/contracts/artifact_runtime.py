@@ -16,7 +16,6 @@ __all__ = [
     "CONTRACT_ID",
     "ArtifactContractError",
     "assign_output_ports",
-    "atomic_json",
     "prepare_node_environment",
     "publish_port_artifacts",
     "stage_bound_artifacts",

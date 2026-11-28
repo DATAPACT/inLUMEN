@@ -21,7 +21,6 @@ __all__ = [
     "parse_task_metadata",
     "public_manifest",
     "resolve_requirements",
-    "safe_path",
     "task_data_contract",
     "validate_package",
 ]

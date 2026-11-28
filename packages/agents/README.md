@@ -64,6 +64,8 @@ Version 1.0.0b6 is not on PyPI. Install it from its release tag:
 ```sh
 pip install "inlumen-agents[design,codegen] @ git+https://github.com/DATAPACT/inLUMEN@v1.0.0-beta.6#subdirectory=packages/agents"
 ```
+The tag does not include changes made after it, such as the `pydantic<3`
+bound of the `codegen` extra (see the changelog).
 PyPI has only the earlier pre-releases, up to 1.0.0b6.dev6 (pre-releases need
 an exact version or `--pre`):
 ```sh
@@ -85,8 +87,10 @@ uv pip install -e "packages/agents[design,codegen]"
 
 **Public.** The public API is the names listed in `__all__` of the modules
 below, the contract files, and the versions they carry.
-`tests/test_public_api.py` pins the names and the signatures of the
-documented entry points; changes are listed in the
+`tests/test_public_api.py` pins the names, the signatures of the documented
+entry points (a new optional parameter passes, a removal or a new required
+parameter fails) and the `GraphStore` methods (compared exactly); changes are
+listed in the
 [changelog](https://github.com/DATAPACT/inLUMEN/blob/main/packages/agents/CHANGELOG.md).
 
 | Module | Public names (see `__all__`) |
@@ -94,9 +98,9 @@ documented entry points; changes are listed in the
 | `inlumen.contracts` | `artifact_runtime_source`, `package_version` |
 | `inlumen.contracts.port_types`, `map_scope`, `step_types`, `node_ports`, `node_definitions`, `pipeline_graph_validation`, `subpipeline_reference`, `artifact_runtime`, `task_package_contract`, `plugin_manifest`, `plugins`, `project_ir` | the names in each module's `__all__` |
 | `inlumen.design.run` | `design`, `openai_model_client`, `DesignResult` |
-| `inlumen.design.memory_store`, `store`, `store_contract`, `catalog`, `team`, `turn` | `InMemoryGraphStore`; `GraphStore` and its argument types; `SCENARIOS`, `observe`; `Catalog`; `build_design_team`; `run_design_turn`, `DesignTurn`, `GraphAccess` |
+| `inlumen.design.memory_store`, `store`, `store_contract`, `catalog`, `team`, `turn` | `InMemoryGraphStore`; `GraphStore` and its argument types; `SCENARIOS`, `observe`; `Catalog`; `build_design_team`; `run_design_turn`, `DesignTurn` |
 | `inlumen.codegen.run` | `generate`, `http_model`, `CodegenResult`, `ModelClient`, `DockerSandbox`, `NoSandbox` |
-| `inlumen.codegen.model`, `sandbox` | `ModelClient`, `ModelReply`; `DockerSandbox`, `NoSandbox`, `Sandbox` |
+| `inlumen.codegen.model`, `sandbox` | `ModelClient`, `ModelReply`; `DockerSandbox`, `NoSandbox`, `Sandbox`, `cancel_sandbox_run` |
 
 | Contract file | Version |
 | --- | --- |
@@ -111,16 +115,19 @@ documented entry points; changes are listed in the
 not list in `__all__`, and modules not listed above (for example
 `inlumen.design.context`, `tools`, `guardrails`, `fast_edit`, `from_code`,
 `inlumen.codegen.generator`, `schemas`, `llm`, and `inlumen.llm_requests`). The
-inLUMEN backend and codegen service use some of them; they are released with
-the package and may change in any release. The package `__init__` files
+inLUMEN backend and codegen service use some of them, for example
+`artifact_runtime.atomic_json`, `task_package_contract.safe_path` and
+`design.store.returned_no_rows`; they are released with the package and may
+change in any release. The package `__init__` files
 re-export nothing, so `import inlumen` and `inlumen.contracts` need no extra.
 
 **Changes in 1.x.** A minor release only adds: new modules, new names, new
 optional parameters with a default, and new optional fields. A removal or an
 incompatible change is announced in the changelog, and the name is marked as
 deprecated, at least one minor release before it is made; it is then made in
-the next major release. A new required method of the `GraphStore` protocol
-counts as an incompatible change, because every store must implement it.
+the next major release. Any change to the methods of the `GraphStore`
+protocol, including a new method or a new optional parameter, counts as an
+incompatible change, because every store must implement it.
 
 ## Tests
 ```sh

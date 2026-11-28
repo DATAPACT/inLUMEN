@@ -22,7 +22,6 @@ from .tools import build_pipeline_editor_tools, pipeline_palette
 
 # The public names of this module, see the Stability section of the README.
 __all__ = [
-    "ProviderAwareGroupChat",
     "build_design_team",
 ]
 

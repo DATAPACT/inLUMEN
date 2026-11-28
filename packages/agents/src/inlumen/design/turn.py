@@ -16,7 +16,6 @@ from .guardrails import EditWarnings, _build_graph_sync_guardrail, _guardrail_re
 # The public names of this module, see the Stability section of the README.
 __all__ = [
     "DesignTurn",
-    "GraphAccess",
     "run_design_turn",
 ]
 

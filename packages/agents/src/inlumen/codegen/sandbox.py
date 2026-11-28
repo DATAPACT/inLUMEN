@@ -44,6 +44,7 @@ __all__ = [
     "DockerSandbox",
     "NoSandbox",
     "Sandbox",
+    "cancel_sandbox_run",
 ]
 
 DOCKER_VALIDATION_ENV = "CODEGEN_DOCKER_VALIDATION_ENABLED"

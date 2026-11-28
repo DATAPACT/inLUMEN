@@ -1,9 +1,11 @@
 """The public API of inlumen-agents: the declared names and the entry-point signatures.
 
 The Stability section of the README says what is public. These tests fail when
-a public name or the signature of a documented entry point changes, so that
-such a change is made on purpose. Update the expected values here only together
-with an entry in CHANGELOG.md.
+a public name is added or removed, when a documented entry point changes in a
+way that breaks existing callers, or when the GraphStore protocol changes at
+all, so that such a change is made on purpose. A new optional parameter of an
+entry point passes; record it in CHANGELOG.md and in SIGNATURES. Update the
+expected values here only together with an entry in CHANGELOG.md.
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ PUBLIC_NAMES: dict[str, tuple[str | None, list[str]]] = {
     "inlumen": (None, []),
     "inlumen.contracts": (None, ["artifact_runtime_source", "package_version"]),
     "inlumen.contracts.artifact_runtime": (None, [
-        "ArtifactContractError", "CONTRACT_ID", "assign_output_ports", "atomic_json",
+        "ArtifactContractError", "CONTRACT_ID", "assign_output_ports",
         "prepare_node_environment", "publish_port_artifacts", "stage_bound_artifacts",
         "validate_connection_contract", "validate_declaration", "validate_result",
     ]),
@@ -74,7 +76,7 @@ PUBLIC_NAMES: dict[str, tuple[str | None, list[str]]] = {
     ]),
     "inlumen.contracts.task_package_contract": (None, [
         "AUTHORING_GUIDE", "EXAMPLE", "TASK_METADATA_FILENAME", "TASK_SCHEMA",
-        "parse_task_metadata", "public_manifest", "resolve_requirements", "safe_path",
+        "parse_task_metadata", "public_manifest", "resolve_requirements",
         "task_data_contract", "validate_package",
     ]),
     "inlumen.design": (None, []),
@@ -83,17 +85,19 @@ PUBLIC_NAMES: dict[str, tuple[str | None, list[str]]] = {
     "inlumen.design.run": (DESIGN, ["DesignResult", "design", "openai_model_client"]),
     "inlumen.design.store": (DESIGN, [
         "FlowConfiguration", "GraphStore", "NewStep", "Predecessor", "Rows",
-        "SubpipelineBinding", "SubpipelineConfiguration", "returned_no_rows",
+        "SubpipelineBinding", "SubpipelineConfiguration",
     ]),
     "inlumen.design.store_contract": (DESIGN, ["SCENARIOS", "observe"]),
-    "inlumen.design.team": (DESIGN, ["ProviderAwareGroupChat", "build_design_team"]),
-    "inlumen.design.turn": (DESIGN, ["DesignTurn", "GraphAccess", "run_design_turn"]),
+    "inlumen.design.team": (DESIGN, ["build_design_team"]),
+    "inlumen.design.turn": (DESIGN, ["DesignTurn", "run_design_turn"]),
     "inlumen.codegen": (None, []),
     "inlumen.codegen.model": (CODEGEN, ["ModelClient", "ModelReply"]),
     "inlumen.codegen.run": (CODEGEN, [
         "CodegenResult", "DockerSandbox", "ModelClient", "NoSandbox", "generate", "http_model",
     ]),
-    "inlumen.codegen.sandbox": (CODEGEN, ["DockerSandbox", "NoSandbox", "Sandbox"]),
+    "inlumen.codegen.sandbox": (CODEGEN, [
+        "DockerSandbox", "NoSandbox", "Sandbox", "cancel_sandbox_run",
+    ]),
 }
 
 P, K, V = "POSITIONAL_OR_KEYWORD", "KEYWORD_ONLY", "VAR_KEYWORD"
@@ -175,6 +179,7 @@ SIGNATURES: dict[str, list[tuple[str, str, str | None]]] = {
     ],
     "inlumen.codegen.sandbox:DockerSandbox": [("workdir", P, "None"), ("enabled", P, "True")],
     "inlumen.codegen.sandbox:NoSandbox": [("workdir", P, "None"), ("enabled", P, "False")],
+    "inlumen.codegen.sandbox:cancel_sandbox_run": [("run_id", P, NO_DEFAULT)],
 }
 
 # Attributes that the README documents on result objects (besides their fields).
@@ -183,16 +188,53 @@ ATTRIBUTES: dict[str, list[str]] = {
     "inlumen.design.catalog:Catalog": ["default", "fingerprint"],
 }
 
-# A custom store implements every method of the GraphStore protocol, so the
-# set of methods is part of the public API too.
-GRAPH_STORE_METHODS = [
-    "configure_flow_step", "configure_subpipeline_step", "connect_steps", "connection_context",
-    "create_reusable_pipeline", "create_step", "delete_all_steps", "delete_step",
-    "disconnect_steps", "find_predecessor", "find_reusable_pipeline_by_name",
-    "find_reusable_pipelines", "get_graph", "get_reusable_pipeline", "insert_step",
-    "inspect_subpipeline_step", "list_reusable_pipelines", "overview", "restore_graph",
-    "upsert_pipeline",
-]
+# A custom store implements every method of the GraphStore protocol, so its
+# methods and their signatures are part of the public API too. They are compared
+# exactly: a new method, or a new parameter even with a default, breaks every
+# store that implements the protocol.
+GRAPH_STORE_METHODS: dict[str, list[tuple[str, str, str | None]]] = {
+    "configure_flow_step": [("self", P, None), ("configuration", P, None)],
+    "configure_subpipeline_step": [("self", P, None), ("configuration", P, None)],
+    "connect_steps": [
+        ("self", P, None), ("source_flow_id", P, None), ("target_flow_id", P, None),
+        ("source_port", P, None), ("target_port", P, None), ("allow_fan_out", P, None),
+    ],
+    "connection_context": [
+        ("self", P, None), ("source_flow_id", P, None), ("target_flow_id", P, None),
+    ],
+    "create_reusable_pipeline": [
+        ("self", P, None), ("name", P, None), ("description", P, None), ("graph", P, None),
+        ("interface", P, None), ("public_ports", P, None),
+    ],
+    "create_step": [
+        ("self", P, None), ("step", P, None), ("target_port", K, None), ("predecessor", K, "None"),
+    ],
+    "delete_all_steps": [("self", P, None)],
+    "delete_step": [("self", P, None), ("step_uid", P, None)],
+    "disconnect_steps": [
+        ("self", P, None), ("source_flow_id", P, None), ("target_flow_id", P, None),
+        ("source_port", P, None), ("target_port", P, None),
+    ],
+    "find_predecessor": [("self", P, None), ("flow_id", P, None)],
+    "find_reusable_pipeline_by_name": [("self", P, None), ("name", P, None)],
+    "find_reusable_pipelines": [
+        ("self", P, None), ("pipeline_uid", K, None), ("pipeline_name", K, None),
+        ("version_uid", K, None), ("version_name", K, None),
+    ],
+    "get_graph": [("self", P, None)],
+    "get_reusable_pipeline": [("self", P, None), ("pipeline_uid", P, None), ("version_uid", P, None)],
+    "insert_step": [
+        ("self", P, None), ("step", P, None), ("before_flow_id", K, None),
+        ("after_flow_id", K, None), ("new_input_port", K, None), ("new_output_port", K, None),
+    ],
+    "inspect_subpipeline_step": [("self", P, None), ("flow_id", P, None)],
+    "list_reusable_pipelines": [("self", P, None)],
+    "overview": [("self", P, None)],
+    "restore_graph": [("self", P, None), ("graph", P, None)],
+    "upsert_pipeline": [
+        ("self", P, None), ("name", P, None), ("description", P, None), ("version", P, None),
+    ],
+}
 
 EXTRA_PROBES = {DESIGN: "autogen_agentchat", CODEGEN: "pydantic"}
 
@@ -235,15 +277,65 @@ def test_declared_public_names(module_name):
     assert not missing, f"{module_name}.__all__ names {missing}, which the module does not define"
 
 
-@pytest.mark.parametrize("target", sorted(SIGNATURES))
-def test_entry_point_signatures(target):
-    signature = inspect.signature(_resolve(target))
-    actual = [
+def _parameters(obj) -> list[tuple[str, str, str | None]]:
+    return [
         (p.name, p.kind.name, None if p.default is inspect.Parameter.empty else repr(p.default))
-        for p in signature.parameters.values()
+        for p in inspect.signature(obj).parameters.values()
         if not p.name.startswith("_")
     ]
-    assert actual == SIGNATURES[target], f"{target}: {CHANGE_RULE}"
+
+
+POSITIONAL = {"POSITIONAL_ONLY", "POSITIONAL_OR_KEYWORD"}
+VARIADIC = {"VAR_POSITIONAL", "VAR_KEYWORD"}
+
+
+def incompatible_changes(
+    expected: list[tuple[str, str, str | None]],
+    actual: list[tuple[str, str, str | None]],
+) -> list[str]:
+    """What breaks existing callers when ``expected`` became ``actual``.
+
+    Existing parameters keep their name, kind and default, and the positional
+    ones keep their order. A new parameter must be optional (it has a default
+    or is ``*args`` / ``**kwargs``), and a new positional one must come after
+    the existing positional ones.
+    """
+    problems = []
+    by_name = {name: (kind, default) for name, kind, default in actual}
+    for name, kind, default in expected:
+        if name not in by_name:
+            problems.append(f"parameter {name!r} was removed or renamed")
+        elif by_name[name] != (kind, default):
+            problems.append(f"parameter {name!r} changed from {(kind, default)} to {by_name[name]}")
+    old_positional = [name for name, kind, _ in expected if kind in POSITIONAL]
+    new_positional = [name for name, kind, _ in actual if kind in POSITIONAL]
+    if new_positional[: len(old_positional)] != old_positional:
+        problems.append(f"positional parameters changed order: {old_positional} -> {new_positional}")
+    known = {name for name, _, _ in expected}
+    for name, kind, default in actual:
+        if name not in known and default is None and kind not in VARIADIC:
+            problems.append(f"new parameter {name!r} is required")
+    return problems
+
+
+@pytest.mark.parametrize("target", sorted(SIGNATURES))
+def test_entry_point_signatures(target):
+    # Compatible additions pass; record them in the changelog and in SIGNATURES.
+    problems = incompatible_changes(SIGNATURES[target], _parameters(_resolve(target)))
+    assert not problems, f"{target}: {'; '.join(problems)}. {CHANGE_RULE}"
+
+
+def test_compatible_comparison_rules():
+    old = [("a", P, None), ("b", K, "1")]
+    assert incompatible_changes(old, old) == []
+    assert incompatible_changes(old, old + [("c", K, "None")]) == []
+    assert incompatible_changes(old, [("a", P, None), ("x", P, "0"), ("b", K, "1")]) == []
+    assert incompatible_changes(old, old + [("kw", V, None)]) == []
+    assert incompatible_changes(old, old + [("c", K, None)])  # a new required parameter
+    assert incompatible_changes(old, [("a", P, None)])  # a removal
+    assert incompatible_changes(old, [("a", P, None), ("b", K, "2")])  # a new default
+    assert incompatible_changes(old, [("a", K, None), ("b", K, "1")])  # a new kind
+    assert incompatible_changes(old, [("x", P, "0"), ("a", P, None), ("b", K, "1")])  # order
 
 
 @pytest.mark.parametrize("target", sorted(ATTRIBUTES))
@@ -256,11 +348,13 @@ def test_documented_attributes(target):
 
 def test_graph_store_protocol_methods():
     store = _import("inlumen.design.store")
-    methods = sorted(
-        name for name, value in vars(store.GraphStore).items()
+    methods = {
+        name: _parameters(value) for name, value in vars(store.GraphStore).items()
         if not name.startswith("_") and callable(value)
-    )
-    assert methods == GRAPH_STORE_METHODS, CHANGE_RULE
+    }
+    assert sorted(methods) == sorted(GRAPH_STORE_METHODS), f"GraphStore methods: {CHANGE_RULE}"
+    for name, parameters in GRAPH_STORE_METHODS.items():
+        assert methods[name] == parameters, f"GraphStore.{name}: {CHANGE_RULE}"
 
 
 def test_every_pinned_entry_point_is_public():

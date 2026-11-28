@@ -31,7 +31,6 @@ __all__ = [
     "Rows",
     "SubpipelineBinding",
     "SubpipelineConfiguration",
-    "returned_no_rows",
 ]
 
 # Rows as JSON text, see the module docstring.
