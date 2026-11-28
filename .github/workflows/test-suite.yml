@@ -133,6 +133,9 @@ jobs:
       - name: Audit the resolved agents library environment
         if: matrix.python == '3.11'
         continue-on-error: true
+        # shell: bash adds pipefail, so the step keeps the pip-audit exit
+        # code instead of the exit code of tee.
+        shell: bash
         run: |
           python -m pip install pip-audit==2.10.1
           uv pip freeze --python packages/agents/.venv --exclude-editable \
@@ -269,6 +272,9 @@ jobs:
       # Remove continue-on-error from these steps once the locks are clean.
       - name: Audit backend/requirements.lock
         continue-on-error: true
+        # shell: bash adds pipefail, so the step keeps the pip-audit exit
+        # code instead of the exit code of tee.
+        shell: bash
         run: |
           echo "### backend/requirements.lock" >> "$GITHUB_STEP_SUMMARY"
           pip-audit --requirement backend/requirements.lock --require-hashes \
@@ -276,6 +282,9 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Audit codegen/uv.lock
         continue-on-error: true
+        # shell: bash adds pipefail, so the step keeps the pip-audit exit
+        # code instead of the exit code of tee.
+        shell: bash
         run: |
           echo "### codegen/uv.lock" >> "$GITHUB_STEP_SUMMARY"
           pip-audit --requirement "$RUNNER_TEMP/codegen-requirements.txt" --require-hashes \
@@ -283,6 +292,9 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Audit runner/uv.lock
         continue-on-error: true
+        # shell: bash adds pipefail, so the step keeps the pip-audit exit
+        # code instead of the exit code of tee.
+        shell: bash
         run: |
           echo "### runner/uv.lock" >> "$GITHUB_STEP_SUMMARY"
           pip-audit --requirement "$RUNNER_TEMP/runner-requirements.txt" --require-hashes \
