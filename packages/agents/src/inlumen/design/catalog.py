@@ -10,6 +10,11 @@ from inlumen.contracts import package_version  # noqa: F401  (re-exported)
 from inlumen.contracts.node_definitions import NodeDefinitionRegistry
 from inlumen.contracts.plugins import StaticPluginSource
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "Catalog",
+]
+
 
 @dataclass(frozen=True)
 class Catalog:

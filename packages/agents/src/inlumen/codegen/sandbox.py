@@ -39,6 +39,14 @@ from .schemas import (
     ValidationReport,
 )
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "DockerSandbox",
+    "NoSandbox",
+    "Sandbox",
+    "cancel_sandbox_run",
+]
+
 DOCKER_VALIDATION_ENV = "CODEGEN_DOCKER_VALIDATION_ENABLED"
 VALIDATION_WORKDIR_ENV = "CODEGEN_VALIDATION_WORKDIR"
 DEFAULT_VALIDATION_WORKDIR = "/tmp/inlumen-codegen-workspaces"

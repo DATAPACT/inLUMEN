@@ -11,6 +11,19 @@ import shutil
 import tempfile
 from pathlib import Path, PurePosixPath
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "CONTRACT_ID",
+    "ArtifactContractError",
+    "assign_output_ports",
+    "prepare_node_environment",
+    "publish_port_artifacts",
+    "stage_bound_artifacts",
+    "validate_connection_contract",
+    "validate_declaration",
+    "validate_result",
+]
+
 CONTRACT_ID = "inlumen.generic-node@2"
 
 

@@ -7,6 +7,16 @@ from typing import Any
 from .node_ports import ports_for_template
 from .step_types import normalize_step_type
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "derive_subpipeline_interface",
+    "hydrate_reusable_file_references",
+    "normalize_reusable_pipeline_graph",
+    "plan_subpipeline_port_migration",
+    "public_ports_for_interface",
+    "reusable_pipeline_nesting_error",
+]
+
 _GENERIC_PORT_TYPES = {
     "",
     "*",

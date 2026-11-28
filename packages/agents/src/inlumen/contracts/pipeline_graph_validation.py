@@ -19,6 +19,14 @@ from .map_scope import map_scopes
 from .port_types import check_connection, effective_port_type, infer_output_types
 from .step_types import normalize_step_type
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "FLOW_BEHAVIORS",
+    "FLOW_EXPRESSION_PATTERN",
+    "validate_pipeline_graph",
+    "validation_issue_messages",
+]
+
 
 def _node_data(node: Any) -> dict[str, Any]:
     if not isinstance(node, dict):

@@ -22,6 +22,14 @@ from __future__ import annotations
 from collections import deque
 from typing import Iterable, NamedTuple
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "MapScope",
+    "is_collect",
+    "is_map",
+    "map_scopes",
+]
+
 MAP_TEMPLATE = "parallel map"
 COLLECT_TEMPLATE = "collect"
 

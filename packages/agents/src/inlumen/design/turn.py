@@ -13,6 +13,12 @@ from typing import Any, Protocol
 from .context import _assistant_message_from_result, _build_agent_task, is_read_only_pipeline_request
 from .guardrails import EditWarnings, _build_graph_sync_guardrail, _guardrail_repair_task
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "DesignTurn",
+    "run_design_turn",
+]
+
 
 class GraphAccess(Protocol):
     """What a turn needs from the graph: read it, and put a snapshot back.

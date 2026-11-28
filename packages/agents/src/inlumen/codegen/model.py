@@ -16,6 +16,12 @@ from typing import Any, Protocol, runtime_checkable
 
 from inlumen.contracts.events import EventSink  # noqa: F401  (re-exported)
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "ModelClient",
+    "ModelReply",
+]
+
 
 @dataclass
 class ModelReply:

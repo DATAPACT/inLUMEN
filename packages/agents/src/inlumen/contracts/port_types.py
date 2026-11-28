@@ -23,6 +23,14 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, NamedTuple
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "FILES_AS_SEPARATE",
+    "file_port_ids",
+    "files_as",
+    "kind_for_filename",
+]
+
 SPEC = json.loads(Path(__file__).with_name("port_types.json").read_text(encoding="utf-8"))
 WILDCARDS = frozenset(SPEC["wildcards"])
 OPAQUE_KINDS = frozenset(SPEC["opaque_kinds"])

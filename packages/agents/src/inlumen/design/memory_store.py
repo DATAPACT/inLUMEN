@@ -25,6 +25,11 @@ from inlumen.contracts.subpipeline_reference import (
 
 from .store import FlowConfiguration, NewStep, Predecessor, Rows, SubpipelineConfiguration
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "InMemoryGraphStore",
+]
+
 _NUMERIC = re.compile(r"^[0-9]+$")
 _STEP_FIELDS = (
     "uid", "flow_id", "type", "label", "description", "template_label",
