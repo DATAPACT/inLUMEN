@@ -138,7 +138,7 @@ const JsonScalar = ({ value }: { value: unknown }) => {
     <span className={scalarTone(value)}>
       <Highlight text={cut ? `${text.slice(0, LONG_STRING_CHARS)}…` : text} query={query} />
       {cut && (
-        <button type="button" className="ml-1 font-sans text-primary hover:underline" onClick={() => setFull(true)}>
+        <button type="button" className="ml-1 font-sans text-primary-text hover:underline" onClick={() => setFull(true)}>
           show more
         </button>
       )}
@@ -275,7 +275,7 @@ export const JsonTree = ({
             {entries.length > limit && (
               <button
                 type="button"
-                className="pl-4 text-xs text-primary hover:underline"
+                className="pl-4 text-xs text-primary-text hover:underline"
                 onClick={() => setLimit(limit + JSON_CHILD_LIMIT)}
               >
                 Show {Math.min(JSON_CHILD_LIMIT, entries.length - limit)} more of {entries.length - limit} remaining

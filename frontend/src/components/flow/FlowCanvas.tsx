@@ -2442,7 +2442,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
                             disabled={disabled}
                             className="mt-1"
                           />
-                          <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                          <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary-text" />
                           <span className="grid gap-1">
                             <span className="font-medium">{option.title}</span>
                             <span className="text-sm font-normal text-muted-foreground">{option.description}</span>

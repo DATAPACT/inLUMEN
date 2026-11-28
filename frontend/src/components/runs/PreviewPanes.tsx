@@ -51,7 +51,7 @@ export const TablePreview = ({
                 <th key={`${column.name}-${index}`} className="whitespace-nowrap px-2 py-1.5 text-left">
                   <button
                     type="button"
-                    className="inline-flex items-center gap-1 font-medium hover:text-primary"
+                    className="inline-flex items-center gap-1 font-medium hover:text-primary-text"
                     onClick={() => setSort(
                       sort?.index === index
                         ? (sort.direction === 1 ? { index, direction: -1 } : null)
