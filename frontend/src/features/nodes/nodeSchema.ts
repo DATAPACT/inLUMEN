@@ -1,3 +1,9 @@
+/**
+ * Node data model of the pipeline editor: step types, ports, implementation and file metadata,
+ * plus helpers that normalize untrusted node data and pick the fields sent to the backend.
+ * Pure functions: does not call the API, does not render and does not touch storage.
+ */
+/** Canonical node kinds. Other spellings are mapped to these by normalizeType. */
 export type StepType =
   | "source"
   | "task"
@@ -5,6 +11,7 @@ export type StepType =
   | "flow"
   | "subpipeline";
 
+/** Display name of each step type. */
 export const STEP_TYPE_LABELS: Record<StepType, string> = {
   source: "Source",
   task: "Task",
@@ -13,8 +20,10 @@ export const STEP_TYPE_LABELS: Record<StepType, string> = {
   subpipeline: "Subpipeline",
 };
 
+/** Display name of a step type. */
 export const getStepTypeLabel = (type: StepType) => STEP_TYPE_LABELS[type];
 
+/** One input or output port. `type` is a port type string such as "table[]" (see portTypes). */
 export type NodePort = {
   id: string;
   name: string;
@@ -25,11 +34,13 @@ export type NodePort = {
   schema?: Record<string, unknown>;
 };
 
+/** Input and output ports of one node. */
 export type NodePorts = {
   inputs: NodePort[];
   outputs: NodePort[];
 };
 
+/** Ports used when a node has no port list. Sources have no inputs; Destinations have no outputs. */
 export const DEFAULT_NODE_PORTS: Record<StepType, NodePorts> = {
   source: {
     inputs: [],
@@ -90,6 +101,11 @@ const normalizePortList = (value: unknown, fallback: NodePort[]) => {
   });
 };
 
+/**
+ * Returns a clean port list for a node. Port ids are slugified and made unique, `required`
+ * defaults to true, and missing lists fall back to DEFAULT_NODE_PORTS. Sources always get no
+ * inputs and Destinations no outputs. Also renames old "adapter" default descriptions.
+ */
 export const normalizeNodePorts = (value: unknown, type: StepType): NodePorts => {
   const candidate = value && typeof value === "object" && !Array.isArray(value)
     ? value as Partial<NodePorts>
@@ -116,6 +132,7 @@ export const normalizeNodePorts = (value: unknown, type: StepType): NodePorts =>
   };
 };
 
+/** Implementation kinds offered in the Task implementation picker. */
 export const IMPLEMENTATION_KIND_OPTIONS = [
   { value: "python", label: "Python" },
   { value: "sql", label: "SQL" },
@@ -126,14 +143,17 @@ export const IMPLEMENTATION_KIND_OPTIONS = [
   { value: "generated-code", label: "Generated code" },
 ] as const;
 
+/** Implementation kind; a plain string so unknown kinds from the backend are kept. */
 export type ImplementationKind = string;
 
+/** Lower-cases and hyphenates a kind. Empty means "python"; "git-repository" becomes "repository". */
 export const normalizeImplementationKind = (value: unknown): ImplementationKind => {
   const raw = String(value ?? "").trim().toLowerCase().replace(/\s+/g, "-");
   if (!raw) return "python";
   return raw === "git-repository" ? "repository" : raw;
 };
 
+/** Implementation metadata of a Task; extra keys from the backend are kept. */
 export type NodeImplementation = Record<string, unknown> & {
   kind?: ImplementationKind;
   language?: string;
@@ -144,6 +164,7 @@ export type NodeImplementation = Record<string, unknown> & {
 const SENSITIVE_PARAMETER_PATTERN =
   /(^|[_\-.])(api[_\-.]?key|access[_\-.]?key|client[_\-.]?secret|private[_\-.]?key|password|passphrase|secret|token|credential|authorization)($|[_\-.])/i;
 
+/** True when a parameter name looks like a secret (password, token, API key and similar). */
 export const isSensitiveParameterName = (value: unknown) => {
   const name = String(value ?? "").trim();
   const compact = name.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -161,6 +182,10 @@ export const isSensitiveParameterName = (value: unknown) => {
   ].includes(compact);
 };
 
+/**
+ * Names of the secret parameters, limited to keys present in `parameters`.
+ * If `value` is not an array, the secret names are guessed with isSensitiveParameterName.
+ */
 export const normalizeSecretParamKeys = (
   value: unknown,
   parameters: unknown,
@@ -174,6 +199,7 @@ export const normalizeSecretParamKeys = (
   return Array.from(new Set(candidates.filter((key) => key && paramKeys.has(key))));
 };
 
+/** Copy of the parameters with every secret value replaced by an empty string. Does not mutate the input. */
 export const withoutSensitiveParameterValues = (
   parameters: unknown,
   secretParameters: unknown,
@@ -187,8 +213,10 @@ export const withoutSensitiveParameterValues = (
   return sanitized;
 };
 
+/** Configuration state of a node as stored by the backend. */
 export type NodeConfigurationStatus = "unconfigured" | "valid" | "invalid";
 
+/** Metadata of generated Task code: files, data contract, runtime variables and validation report. */
 export type GeneratedArtifact = {
   status?: "current" | "stale" | "package_validated";
   generator?: string;
@@ -217,6 +245,7 @@ export type GeneratedArtifact = {
   [key: string]: unknown;
 };
 
+/** Stored description of a file attached to a node (as returned by the backend). */
 export type NodeFileMetadata = {
   filename?: string;
   name?: string;
@@ -226,12 +255,16 @@ export type NodeFileMetadata = {
   [key: string]: unknown;
 };
 
+/** A node file: a browser File not yet uploaded, a bare file name, or stored metadata. */
 export type NodeFileReference = File | string | NodeFileMetadata;
+/** "code" files implement a Task; "data" files are inputs. */
 export type NodeFileRole = "code" | "data";
 
+/** True for a browser File object; safe where `File` is not defined. */
 export const isBrowserFile = (file: NodeFileReference): file is File =>
   typeof File !== "undefined" && file instanceof File;
 
+/** File name of any node file reference; empty string when none is known. */
 export const getNodeFileName = (file: NodeFileReference) => {
   if (typeof file === "string") return file;
   if (isBrowserFile(file)) return file.name;
@@ -242,7 +275,10 @@ export const getNodeFileName = (file: NodeFileReference) => {
   return "";
 };
 
-// Only the backend can derive a bucket for the active workspace.
+/**
+ * Bucket stored on the file metadata, or undefined. The node id is not used: only the
+ * backend can derive a bucket for the active workspace.
+ */
 export const getNodeFileBucket = (file: NodeFileReference, _nodeId: string) => {
   if (file && typeof file === "object" && !isBrowserFile(file)) {
     const bucket = file.bucket;
@@ -253,6 +289,7 @@ export const getNodeFileBucket = (file: NodeFileReference, _nodeId: string) => {
 
 const CODE_FILE_PATTERN = /(^|\/)(dockerfile(?:\.[^/]*)?|makefile|requirements(?:\.[^/]*)?\.txt|node-manifest\.json|validation-report\.json|pyproject\.toml|package(?:-lock)?\.json|.*\.(?:py|pyi|sql|sh|bash|zsh|js|jsx|ts|tsx|java|c|cc|cpp|h|hpp|go|rs|rb|php|r|scala|kt|kts|swift|lua|pl|ex|exs))$/i;
 
+/** Role from the metadata when set; otherwise "code" for source and build files by name, else "data". */
 export const getNodeFileRole = (file: NodeFileReference): NodeFileRole => {
   if (file && typeof file === "object" && !isBrowserFile(file)) {
     if (file.role === "code" || file.role === "data") return file.role;
@@ -327,6 +364,10 @@ const STEP_TYPE_ALIASES: Record<string, StepType> = {
   reusable_pipeline: "subpipeline",
 };
 
+/**
+ * Maps any step type spelling to a canonical StepType: exact names, then known aliases,
+ * then keyword matches. Unknown values become "task".
+ */
 export const normalizeType = (type: unknown): StepType => {
   const normalized = String(type ?? "").toLowerCase().trim().replace(/\s+/g, "_");
   if (CANONICAL_STEP_TYPES.has(normalized as StepType)) return normalized as StepType;
@@ -338,14 +379,17 @@ export const normalizeType = (type: unknown): StepType => {
   return "task";
 };
 
+/** Trimmed definition id, or empty string when not a string. */
 export const normalizeDefinitionId = (value: unknown) =>
   typeof value === "string" ? value.trim() : "";
 
+/** Definition version as a positive integer, or undefined. */
 export const normalizeDefinitionVersion = (value: unknown) => {
   const version = Number(value);
   return Number.isInteger(version) && version > 0 ? version : undefined;
 };
 
+/** Copy of the implementation with a normalized kind; an empty kind is removed. */
 export const normalizeNodeImplementation = (value: unknown): NodeImplementation => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const implementation = { ...(value as NodeImplementation) };
@@ -357,6 +401,7 @@ export const normalizeNodeImplementation = (value: unknown): NodeImplementation 
   return implementation;
 };
 
+/** Returns the value as GeneratedArtifact when it is a plain object; the content is not checked. */
 export const normalizeGeneratedArtifact = (
   value: unknown,
 ): GeneratedArtifact | undefined =>
@@ -364,6 +409,7 @@ export const normalizeGeneratedArtifact = (
     ? value as GeneratedArtifact
     : undefined;
 
+/** Returns the value when it is a known configuration status, else undefined. */
 export const normalizeConfigurationStatus = (
   value: unknown,
 ): NodeConfigurationStatus | undefined =>
@@ -371,16 +417,24 @@ export const normalizeConfigurationStatus = (
     ? value
     : undefined;
 
-// Every graph component may carry artifacts; implementation type is expressed
-// in implementation metadata rather than by inventing another graph kind.
+/**
+ * True for step types that have a file section (Source and Task). The implementation type is
+ * stored in implementation metadata, not as another graph kind.
+ */
 export const typeHasFiles = (type: StepType) => type === "source" || type === "task";
 
+/** True for step types that accept uploaded input data files (Source only). */
 export const typeSupportsInputFiles = (type: StepType) =>
   type === "source";
 
+/** True for step types that store a free-text `content` field (Destination only). */
 export const typeHasContent = (type: StepType) =>
   type === "destination";
 
+/**
+ * Builds the node properties sent to the backend, with ports normalized and secret parameter
+ * values blanked. Optional fields are included only when present and valid.
+ */
 export const pickBackendUpdatableProps = (
   nodeId: string,
   nodeData: Record<string, unknown>,
@@ -435,6 +489,7 @@ const TEXT_PREVIEW_EXTENSIONS = [
   '.h', '.sh', '.sql', '.dockerfile', '.env',
 ];
 
+/** True when a file name has a text extension or is a Dockerfile, so it can be shown as text. */
 export const isTextPreviewName = (name: string) => {
   const normalized = name.toLowerCase();
   return TEXT_PREVIEW_EXTENSIONS.some((extension) => normalized.endsWith(extension)) ||
@@ -442,8 +497,10 @@ export const isTextPreviewName = (name: string) => {
     normalized.startsWith('dockerfile.');
 };
 
+/** True when a file name has a common image extension. */
 export const isImagePreviewName = (name: string) =>
   /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(name);
 
+/** True when a browser File is text by MIME type or by name. */
 export const isTextPreviewFile = (file: File) =>
   file.type.startsWith('text/') || isTextPreviewName(file.name);

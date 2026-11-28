@@ -1,3 +1,11 @@
+/**
+ * Main editor page: toolbar, node library, flow canvas, and the inspector, chat and
+ * versions panels, plus the Help and Settings dialogs and the guided tour.
+ * It owns chat turns (POST /simple_chat), AI graph proposals, version switching and
+ * workspace clear, and saves editor preferences in workspace storage.
+ * Graph and version requests go through features/flow/flowPersistence; only the chat
+ * endpoints (/simple_chat, /simple_chat/cancel) are called here directly.
+ */
 import { getWorkspaceStorage } from '@/lib/workspaceStorage';
 import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, lazy, Suspense } from 'react';
 import { apiFetch } from '@/lib/apiFetch';
@@ -115,6 +123,10 @@ type DragNodeType = {
   data: FlowNodeData;
 };
 
+/**
+ * Editor page component (default export, loaded lazily by App). Expects to run inside
+ * AuthProvider, which re-mounts it when the user or workspace changes.
+ */
 const Index = () => {
   const [workspaceStorage] = useState(() => getWorkspaceStorage());
   const [selectedNode, setSelectedNode] = useState<FlowNode | null>(null);
@@ -277,7 +289,6 @@ const Index = () => {
     writeSelectedChatbotConfigId(selectedConfig?.id ?? null);
   }, [selectedConfig?.id]);
 
-  // Compute pipeline overview from flowNodes
   const pipelineOverview = React.useMemo(() => {
     const fileCount = flowNodes.reduce((count, node) => {
       const files = node.data?.files || [];
@@ -295,13 +306,11 @@ const Index = () => {
   }, [activePipelineDescription, activeVersionName, flowNodes, pipelineLastUpdate, pipelineCreatedAt]);
 
   useEffect(() => {
-    // Load saved pipeline timestamp (last update)
     const savedTimestamp = workspaceStorage.getItem('saved-pipeline-timestamp');
     if (savedTimestamp) {
       setPipelineLastUpdate(new Date(savedTimestamp).toLocaleString());
     }
 
-    // Load created-at (if you have it)
     const savedCreatedAt = workspaceStorage.getItem('saved-pipeline-createdAt');
     if (savedCreatedAt) {
       setPipelineCreatedAt(new Date(savedCreatedAt).toLocaleString());

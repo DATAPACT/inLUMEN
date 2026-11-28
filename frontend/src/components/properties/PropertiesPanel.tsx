@@ -1,3 +1,10 @@
+/**
+ * Inspector for the selected canvas node: name, template, parameters, secrets,
+ * ports, files and reusable pipelines. Edits go to the canvas through
+ * onNodeUpdate and to the backend through the node persistence helpers.
+ * Secret values are never kept in the node parameters; they go to the
+ * backend secret store.
+ */
 import JSZip from 'jszip';
 import { checkTaskPackages, importTaskPackages } from '@/features/flow/taskPackages';
 import { TaskPackageHelp } from '@/components/properties/TaskPackageHelp';
@@ -114,6 +121,10 @@ import { separateSourcePorts } from '@/features/nodes/sourcePorts';
 const FLOW_PARAMETER_KEYS = new Set(["expression", "max_concurrency", "failure_policy"]);
 const USER_PARAMETER_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
 
+/**
+ * Data of a canvas node as read and written by the inspector. Extra keys are
+ * allowed and kept. `has_files` is derived from `files` ("yes" or "no").
+ */
 export type PropertyNodeData = {
   label?: string;
   description?: string;
@@ -192,6 +203,12 @@ interface PropertiesPanelProps {
 }
 
 
+/**
+ * The node inspector. Each edit updates the canvas at once and sends the
+ * allowed properties to the backend after a 300 ms debounce. File, secret and
+ * pipeline actions call the backend directly; most failures show a toast.
+ * Renders an empty state when no node is selected.
+ */
 export function PropertiesPanel({
   selectedNode,
   onNodeUpdate,
@@ -312,7 +329,7 @@ export function PropertiesPanel({
   const [previewFileIndex, setPreviewFileIndex] = useState<number>(-1);
   const [isGeneratingScript, setIsGeneratingScript] = useState(false);
 
-  // Debounce backend updates to avoid POST per keystroke
+  // Debounce backend updates (300 ms) so that typing does not send a request per keystroke.
   const backendDebounceRef = useRef<number | null>(null);
   const debouncedUpdatePropertyToBackend = useCallback((nodeId: string, properties: Record<string, unknown>) => {
     if (backendDebounceRef.current) window.clearTimeout(backendDebounceRef.current);
@@ -336,21 +353,21 @@ export function PropertiesPanel({
     // node, so completion cannot restore properties captured before an edit.
     const next: PropertyNodeData = { ...currentNode.data, ...patch, type: nodeType };
 
-    // Content is boundary metadata only for sources and destinations.
+    // Only Destinations store a free-text content field.
     if (!typeHasContent(nodeType)) {
       delete next.content;
     } else {
       if (next.content == null) next.content = "";
     }
 
-    // Files are supported on every runtime node; has_files is internal/derived.
+    // Only Sources and Tasks keep files; has_files is derived from them.
     if (!typeHasFiles(nodeType)) {
       delete next.files;
       delete next.has_files;
     } else {
       const filesArr = normalizeFileReferences(next.files);
       next.files = filesArr;
-      next.has_files = filesArr.length > 0 ? "yes" : "no"; // internal
+      next.has_files = filesArr.length > 0 ? "yes" : "no";
     }
 
     next.param = next.param && typeof next.param === "object" && !Array.isArray(next.param)
@@ -398,7 +415,6 @@ export function PropertiesPanel({
       setLabel(selectedNode.data.label || '');
       setDescription(selectedNode.data.description || '');
 
-      // Runtime artifacts can be attached to any structural component.
       setFiles(typeHasFiles(nodeType) ? normalizeFileReferences(selectedNode.data.files) : []);
 
       const p = selectedNode.data.param;
@@ -445,7 +461,6 @@ export function PropertiesPanel({
       setPorts(normalizeNodePorts(undefined, nodeType));
     }
 
-    // reset preview dialog
     setPreviewFile(null);
     setPreviewFileName('');
     setPreviewContent('');
@@ -689,7 +704,9 @@ export function PropertiesPanel({
     }
   };
 
-  // Upload newly added files through the backend. Same filename replaces older entry.
+  // Code files are zipped, validated and imported as one Task package that
+  // replaces the previous code. Data files are uploaded one by one; a file with
+  // the same name replaces the older entry, and each failure shows a toast.
   const handleFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
     role: NodeFileRole,
@@ -718,7 +735,6 @@ export function PropertiesPanel({
       return;
     }
     const existing = files;
-    // Map filename -> index in existing array
     const nameToIndex = new Map<string, number>();
     existing.forEach((f, idx) => {
       const fileName = getNodeFileName(f);
@@ -845,7 +861,7 @@ export function PropertiesPanel({
     }
   };
 
-  // Save edited text file through the backend
+  // Saves the edited text file through the backend. On failure the error is only logged.
   const saveFileChanges = async () => {
     if (!selectedNode) return;
     if (previewFileIndex === -1 || previewType !== 'text') return;

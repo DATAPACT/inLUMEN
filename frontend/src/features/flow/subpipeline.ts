@@ -1,3 +1,8 @@
+/**
+ * Model of reusable pipelines used as Subpipeline nodes: the public port interface derived from
+ * the nested graph's Sources and Destinations, the one-level nesting rule, and edge remapping.
+ * Pure functions: does not call the API, does not render and does not touch storage.
+ */
 import type { Edge, Node } from "reactflow";
 
 import { normalizeGraph, type NormalizedGraph } from "@/features/flow/flowGraph";
@@ -8,9 +13,11 @@ import {
   type NodePorts,
 } from "@/features/nodes/nodeSchema";
 
+/** Message shown when a reusable pipeline would contain a Subpipeline node (only one level is allowed). */
 export const SUBPIPELINE_DEPTH_ERROR =
   "Only one subpipeline level is supported. A reusable pipeline cannot contain a Subpipeline component.";
 
+/** SUBPIPELINE_DEPTH_ERROR when the graph contains a Subpipeline node, else an empty string. */
 export const reusablePipelineNestingError = (graph: unknown): string => {
   const nodes = (graph as { nodes?: Node[] } | null)?.nodes;
   return Array.isArray(nodes) && nodes.some((node) =>
@@ -18,15 +25,18 @@ export const reusablePipelineNestingError = (graph: unknown): string => {
   ) ? SUBPIPELINE_DEPTH_ERROR : "";
 };
 
+/** Public port of a subpipeline plus the internal node and port it maps to. */
 export type SubpipelinePortBinding = NodePort & {
   internal: { node: string; port: string };
 };
 
+/** Public inputs (from nested Sources) and outputs (from nested Destinations) of a subpipeline. */
 export type SubpipelineInterface = {
   inputs: SubpipelinePortBinding[];
   outputs: SubpipelinePortBinding[];
 };
 
+/** Saved reusable pipeline, and optionally a version, that a Subpipeline node points to. */
 export type SubpipelineReference = {
   pipeline_uid: string;
   pipeline_name: string;
@@ -34,6 +44,7 @@ export type SubpipelineReference = {
   version_name?: string;
 };
 
+/** Data stored on a Subpipeline node; `resolved_graph` and `resolution_error` come from resolving the reference. */
 export type SubpipelineDefinition = {
   version: 2;
   reference: SubpipelineReference;
@@ -43,11 +54,13 @@ export type SubpipelineDefinition = {
   expanded?: boolean;
 };
 
+/** Nested graph and its interface, before it is saved as a reusable pipeline. */
 export type ReusablePipelineDraft = {
   graph: NormalizedGraph;
   interface: SubpipelineInterface;
 };
 
+/** Draft plus the name and description entered when saving. */
 export type ReusablePipelineSaveDraft = ReusablePipelineDraft & {
   name: string;
   description: string;
@@ -93,6 +106,10 @@ const boundaryBindings = (
   }));
 };
 
+/**
+ * Builds the interface from the graph's Source outputs and Destination inputs. A port id that
+ * occurs on several boundary nodes is prefixed with the node label (or id) to keep it unique.
+ */
 export const deriveSubpipelineInterface = (graph: unknown): SubpipelineInterface => {
   const normalized = normalizeGraph(graph);
   return {
@@ -128,6 +145,10 @@ const normalizeBindings = (value: unknown): SubpipelinePortBinding[] => {
   });
 };
 
+/**
+ * Cleans a stored interface, dropping bindings without an id or internal target.
+ * When no valid binding is left, derives the interface from `graph` instead.
+ */
 export const normalizeSubpipelineInterface = (
   value: unknown,
   graph: unknown,
@@ -141,6 +162,7 @@ export const normalizeSubpipelineInterface = (
   return deriveSubpipelineInterface(graph);
 };
 
+/** Ports of the Subpipeline node in the parent graph: the interface without internal mappings. */
 export const publicPortsForSubpipeline = (
   subpipeline: Pick<SubpipelineDefinition, "interface">,
 ): NodePorts => ({
@@ -148,6 +170,10 @@ export const publicPortsForSubpipeline = (
   outputs: subpipeline.interface.outputs.map(({ internal: _internal, ...port }) => clonePort(port)),
 });
 
+/**
+ * Keeps parent-graph edges attached after a Subpipeline node's ports change. Old and new
+ * ports are matched by position, not by id; edges to ports without a match are left unchanged.
+ */
 export const remapSubpipelineParentEdges = (
   nodeId: string,
   edges: Edge[],
@@ -213,6 +239,7 @@ const nestedEdge = (
   type: "smoothstep",
 });
 
+/** Example reusable pipeline (call audio to structured analysis); used as a test fixture. */
 export const conversationUnderstandingSubpipeline = (): ReusablePipelineDraft => {
   const graph: NormalizedGraph = {
     updated_at: null,

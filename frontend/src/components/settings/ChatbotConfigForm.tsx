@@ -1,3 +1,9 @@
+/**
+ * Dialog form for one LLM configuration (provider, chat and code generation models,
+ * base URL, API key). For OpenRouter it loads the model catalog while open and
+ * pins the provider route to Cerebras when the chosen model offers it.
+ * It does not keep the list of configurations; the parent does.
+ */
 import React, { useEffect } from "react";
 import {
   Dialog,
@@ -68,6 +74,13 @@ interface ChatbotConfigFormProps {
   sharedAccess?: { enabled: boolean; onChange: (enabled: boolean) => void };
 }
 
+/**
+ * Create/edit dialog for an LLM configuration. Saves with `saveConfig` when given,
+ * otherwise creates or updates through the chatbot API; on success calls
+ * `onConfigSaved` then `onClose`, on failure shows an error toast.
+ * An empty API key is accepted only when the saved config already has one.
+ * With `sharedAccess`, the name field is hidden and an "enable for all users" switch is shown.
+ */
 export function ChatbotConfigForm({
   isOpen,
   onClose,

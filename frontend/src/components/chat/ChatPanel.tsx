@@ -1,3 +1,8 @@
+/**
+ * Chat side panel: message list, canvas sync warning, prompt suggestions and the input box.
+ * Presentational only: it does not call the API or hold the conversation; all data
+ * comes from props and all actions are callbacks to the parent.
+ */
 import React from 'react';
 import {
   AlertTriangle,
@@ -37,6 +42,11 @@ type ChatPanelProps = {
   onSuggestionClick: (prompt: string) => void;
 };
 
+/**
+ * Renders the chat panel. Assistant text is passed through sanitizeAssistantMessage
+ * before display. Enter calls `onSendMessage` (Shift+Enter adds a new line) without
+ * checking `canSend`; the button is the only control disabled by it.
+ */
 export const ChatPanel = ({
   canSend = true,
   historyError = '',

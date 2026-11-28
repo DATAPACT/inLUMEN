@@ -1,9 +1,14 @@
+/**
+ * A collapsible group in the sidebar palette, with an optional filter box.
+ * Presentational only: open state, filter text and match count come from props,
+ * and the group does not filter its children itself.
+ */
 import React from 'react';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-// Above this many entries a palette group offers a filter box.
+/** Above this many entries a palette group shows a filter box. */
 export const PALETTE_FILTER_THRESHOLD = 5;
 
 type PaletteGroupProps = {
@@ -19,7 +24,11 @@ type PaletteGroupProps = {
   children: React.ReactNode;
 };
 
-/** A collapsible palette group with compact rows and a filter once it grows long. */
+/**
+ * A collapsible palette group with a header action and a filter once it grows long.
+ * The caller filters `children` and passes `matchCount`, which is used only to
+ * show the "no match" message.
+ */
 export function PaletteGroup({
   title, count, open, onOpenChange, actionLabel, onAction, filter, onFilterChange, matchCount, children,
 }: PaletteGroupProps) {

@@ -1,3 +1,8 @@
+/**
+ * Reads the file lists that canvas nodes carry in their data.
+ * Pure functions: they do not upload, fetch or change files; they only inspect
+ * node data and file entries.
+ */
 import type { Node } from 'reactflow';
 
 const CODEGEN_RUNTIME_FILENAMES = new Set([
@@ -26,6 +31,11 @@ const nodeFiles = (node: Node): Array<{ filename?: string; name?: string } | str
   return raw as Array<{ filename?: string; name?: string } | string>;
 };
 
+/**
+ * True when any node has an attached file that is not generated runtime code
+ * (main.py, requirements.txt, manifests, Dockerfile.* or code by extension).
+ * Reads data.file_buckets, or data.files when there are no buckets.
+ */
 export const hasUploadedSampleData = (nodes: Node[]) =>
   nodes.some((node) =>
     nodeFiles(node).some((file) => {
@@ -34,6 +44,11 @@ export const hasUploadedSampleData = (nodes: Node[]) =>
     }),
   );
 
+/**
+ * Turn a file entry into a JSON-safe reference for a saved version: a string, or an
+ * object with filename and, when present, bucket, role and snapshot location.
+ * A File object becomes its name only (the content is not kept). Returns null when no name is found.
+ */
 export const getSnapshotFileRef = (file: unknown) => {
   if (typeof file === "string") return file;
   if (typeof File !== "undefined" && file instanceof File) return file.name;

@@ -1,3 +1,8 @@
+/**
+ * Client-side validation of a pipeline graph (React Flow nodes and edges).
+ * Reports configuration, port, implementation and graph issues per node and edge.
+ * Pure functions: does not call the API, does not render and does not change the graph.
+ */
 import type { Edge, Node } from "reactflow";
 
 import {
@@ -15,12 +20,14 @@ import { taskImplementationMigrationError } from "@/features/nodes/propertyPanel
 import { checkConnection, effectivePortType, inferOutputTypes } from "@/features/flow/portTypes";
 import { mapScopes } from "@/features/flow/mapScope";
 
+/** Area a validation issue belongs to; used to group issues in the UI. */
 export type ValidationCategory =
   | "configuration"
   | "ports"
   | "implementation"
   | "graph";
 
+/** One problem found in the graph. Carries a node id, an edge id, both or neither (graph-level). */
 export type ValidationIssue = {
   severity: "error" | "warning";
   category: ValidationCategory;
@@ -30,14 +37,20 @@ export type ValidationIssue = {
   edgeId?: string;
 };
 
+/**
+ * Result of validateGraph. `valid` is false when any issue has severity "error".
+ * `byNode` indexes the issues that carry a node id; edge-only issues appear only in `issues`.
+ */
 export type GraphValidationReport = {
   valid: boolean;
   issues: ValidationIssue[];
   byNode: Record<string, ValidationIssue[]>;
 };
 
+/** "draft" lowers missing wiring to warnings while the user edits; "complete" treats it as errors. */
 export type GraphValidationMode = "draft" | "complete";
 
+/** Display name (`label`) and kind description (`context`) of what an issue refers to. */
 export type ValidationIssueSubject = {
   label: string;
   context: string;
@@ -62,6 +75,10 @@ const validationNodeSubject = (node: Node): ValidationIssueSubject => {
   };
 };
 
+/**
+ * Resolves the node or connection an issue refers to, for display.
+ * Falls back to the raw node id, then to "Pipeline" for graph-level issues.
+ */
 export const getValidationIssueSubject = (
   issue: ValidationIssue,
   nodes: Node[],
@@ -153,6 +170,12 @@ const sharedInputPortIssues = (connections: PortConnection[], nodeById: Map<stri
 const FLOW_EXPRESSION_PATTERN = /^value(?:(?:\.[A-Za-z_][A-Za-z0-9_]*)|(?:\[(?:\d+|"[^"]+"|'[^']+')\]))*(?:\s*(?:==|!=|>=|<=|>|<)\s*(?:"[^"]*"|'[^']*'|-?\d+(?:\.\d+)?|true|false|null))?$/;
 const FILE_SOURCE_TEMPLATES = new Set(["file", "folder", "user upload"]);
 
+/**
+ * Validates every node and edge of a pipeline graph.
+ * `mode: "draft"` turns wiring errors into warnings; `requireRuntime: false` turns missing
+ * runtime inputs (files, code, required parameters) into warnings. `reusable: true` means the
+ * graph is itself a reusable pipeline, so any subpipeline node in it exceeds the nesting limit.
+ */
 export const validateGraph = (
   nodes: Node[],
   edges: Edge[],

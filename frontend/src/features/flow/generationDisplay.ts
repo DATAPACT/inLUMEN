@@ -1,5 +1,15 @@
+/**
+ * Labels, messages and request options for the code generation dialog in FlowCanvas.
+ * Pure functions: they do not call the API and do not render; the job data
+ * comes from the caller.
+ */
 import type { PipelineGenerationJob, PipelineScriptGenerationMode } from '@/features/flow/flowPersistence';
 
+/**
+ * Request options for a generation mode. "draft" runs static checks only with no repair;
+ * "validated" executes the pipeline on sample data (included only when hasInputFiles
+ * is true) and allows up to 4 repair attempts. Neither allows a deterministic fallback.
+ */
 export const modeToGenerationOptions = (
   mode: PipelineScriptGenerationMode,
   hasInputFiles: boolean,
@@ -24,6 +34,7 @@ export const modeToGenerationOptions = (
   };
 };
 
+/** Message for a failed run: the job error, else the first run error, else the persistence reason, else a generic text. */
 export const generationFailureMessage = (job: PipelineGenerationJob) => {
   const runError = Array.isArray(job.generation_run?.errors)
     ? job.generation_run?.errors.find((item) => typeof item === "string")
@@ -36,6 +47,7 @@ export const generationFailureMessage = (job: PipelineGenerationJob) => {
   );
 };
 
+/** The failed or invalid step of a run, only when exactly one step failed; otherwise undefined. */
 export const failedGenerationStep = (job: PipelineGenerationJob | null) => {
   const steps = job?.generation_run?.steps || [];
   const failed = steps.filter((step) =>
@@ -44,6 +56,7 @@ export const failedGenerationStep = (job: PipelineGenerationJob | null) => {
   return failed.length === 1 ? failed[0] : undefined;
 };
 
+/** Lower-case label for a backend stage key; unknown keys are shown with underscores replaced by spaces. */
 export const generationStageLabel = (stage: unknown) => {
   const key = String(stage || "pending").toLowerCase();
   const labels: Record<string, string> = {
@@ -69,6 +82,7 @@ export const generationStageLabel = (stage: unknown) => {
   return labels[key] || key.replace(/_/g, " ");
 };
 
+/** Capitalised label for a run or step status; a missing status reads as "In progress". */
 export const generationStatusLabel = (status: unknown) => {
   const key = String(status || "running").toLowerCase();
   return {
@@ -81,6 +95,10 @@ export const generationStatusLabel = (status: unknown) => {
   }[key] || key.replace(/_/g, " ");
 };
 
+/**
+ * Cost in US dollars as a currency string. Costs below 0.01 USD get more decimals
+ * (up to 6, or 8 below 0.0001) so they do not round to $0.00.
+ */
 export const formatGenerationCost = (cost: number | null | undefined) => {
   if (typeof cost !== "number" || !Number.isFinite(cost)) return "Not reported";
   return new Intl.NumberFormat("en-US", {
@@ -91,6 +109,7 @@ export const formatGenerationCost = (cost: number | null | undefined) => {
   }).format(cost);
 };
 
+/** Token count with thousands separators, or "Not reported" when the backend sent none. */
 export const formatGenerationTokens = (tokens: number | null | undefined) => {
   if (typeof tokens !== "number" || !Number.isFinite(tokens)) return "Not reported";
   return new Intl.NumberFormat("en-US").format(tokens);
