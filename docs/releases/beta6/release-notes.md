@@ -35,13 +35,13 @@ The deployed instance already runs this code; the release checks and tags it.
   each step has CPU and memory requests (#162, #164, #167).
 - **Portable Task packages.** A Task is a folder with `main.py` and
   `inlumen.task.json`, which declares its output (#144). See
-  [Portable Task packages](task-packages.md).
+  [Portable Task packages](../../task-packages.md).
 
 ### Plugins
 
 - Third-party tools with a REST API can be installed as Sources, Tasks or
   Destinations from a manifest (#148, #156, #157, #160). See
-  [Plugins](plugins.md).
+  [Plugins](../../plugins.md).
 
 ### Agents
 
@@ -70,10 +70,10 @@ The deployed instance already runs this code; the release checks and tags it.
 
 Beta 6 does not certify an in-place upgrade from Beta 5. What was checked, and
 what a Beta 5 installation must do, is in the
-[compatibility statement](operations/beta6-compatibility.md). In short:
+[compatibility statement](compatibility.md). In short:
 
 - Generated packages must be regenerated before a new export
-  ([contract v3 to v4](migrations/artifact-contract-v3-to-v4.md)).
+  ([contract v3 to v4](../../migrations/artifact-contract-v3-to-v4.md)).
 - The PostgreSQL schema created by Beta 5 is accepted unchanged; new tables are
   added on first use.
 - A pipeline and a pipeline version saved with Beta 5 opened and saved again
@@ -89,14 +89,14 @@ CPU-based. Nested reusable pipelines remain unsupported. The release makes no
 new production TLS, migration, identity-provider recovery, capacity, or
 model-quality claim.
 
-See [verification](operations/beta6-verification.md) for the checks that were
+See [verification](verification.md) for the checks that were
 run and their limits.
 
 The repository tag is the product version. `inlumen-agents` follows it
 (`v1.0.0-beta.6` is 1.0.0b6); other component package versions remain internal
-metadata. Source is licensed under [Apache-2.0](../LICENSE); dependencies retain
+metadata. Source is licensed under [Apache-2.0](../../../LICENSE); dependencies retain
 their own licenses. Report ordinary bugs in
 [GitHub issues](https://github.com/DATAPACT/inLUMEN/issues), with the source SHA
 and redacted reproduction details. Report vulnerabilities through
 [private reporting](https://github.com/DATAPACT/inLUMEN/security/advisories/new);
-see the [security policy](../SECURITY.md).
+see the [security policy](../../../SECURITY.md).

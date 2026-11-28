@@ -9,8 +9,8 @@ design → save/reopen → run → inspect → download workflow.
 Use a fresh checkout on a controlled local evaluation machine with Docker
 Compose and a running Docker daemon. Initial builds require network access.
 Beta 6 does not certify an in-place upgrade; if you have existing data, first
-read the [compatibility statement](operations/beta6-compatibility.md) and the
-[preservation limits](operations/beta3-compatibility.md).
+read the [compatibility statement](releases/beta6/compatibility.md) and the
+[preservation limits](releases/beta3/compatibility.md).
 Do not run these commands over an existing installation's storage. The default
 Compose file has fixed container/network names and ports, so a second simultaneous
 installation needs explicitly isolated names, ports and storage.
@@ -197,7 +197,7 @@ evaluation topology has passed.
 
 On November 26, 2026, the same check passed again for Beta 6 on an ARM64 host
 with Docker Engine 29.8.0; see the
-[Beta 6 verification](operations/beta6-verification.md).
+[Beta 6 verification](releases/beta6/verification.md).
 
 Record the candidate SHA, host/Docker versions, readiness result, saved version,
 run ID/status, downloaded output, and tested-snapshot checksum when performing
@@ -209,9 +209,9 @@ the [release plan](release-plan.md).
 
 ## Beta 3 verification follow-ups
 
-See the [real authentication and recovery record](operations/beta3-auth-recovery.md)
+See the [real authentication and recovery record](releases/beta3/auth-recovery.md)
 for two-user Keycloak login, API isolation, and representative same-revision data
-restoration. The [compatibility policy](operations/beta3-compatibility.md)
+restoration. The [compatibility policy](releases/beta3/compatibility.md)
 describes fresh installation and preservation limits; no Beta 2 upgrade or
 concurrent-user capacity is certified. Beta 3 acceptance issue #129 is historical;
-Beta 6 release gates are in the [Beta 6 release plan](beta6-release-plan.md).
+Beta 6 release gates are in the [Beta 6 release plan](releases/beta6/plan.md).

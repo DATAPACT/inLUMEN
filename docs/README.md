@@ -6,6 +6,10 @@
 </div>
 
 
+This page is the long project description. The short entry page, with a
+screenshot of the editor and the three ways to start, is the
+[README at the repository root](../README.md).
+
 ## **General Description**
 **inLUMEN** is a DATAPACT tool that evolves traditional AI/ML/data pipeline design tools into AI agent-driven co-design environments. The story begins with simple visions (or intents) and context provided by the user.
 
@@ -104,10 +108,12 @@ Docker Compose) and optional Argo Workflow are adapters derived from that contra
 YAML is not an internal representation and the canvas deliberately accepts
 JSON project imports only; generated YAML remains export-only.
 
-The current runtime schemas are published in
-[`contracts/v4`](../contracts/v4/README.md); earlier schemas remain available in
-[`contracts/v3`](../contracts/v3/README.md) and
-[`contracts/v2`](../contracts/v2/README.md). The architecture, format choices,
+The schemas of the current artifact contract, run spec and deployment bundle
+are published in [`contracts/v4`](../contracts/v4/README.md); earlier versions
+remain available in [`contracts/v3`](../contracts/v3/README.md) and
+[`contracts/v2`](../contracts/v2/README.md). The Project JSON schema
+(`inlumen.project@2`) is only in `contracts/v2`. The
+[format reference](./reference/formats.md) lists every format and its version. The architecture, format choices,
 compatibility rules, and current-surface inventory are recorded in [ADR
 0001](./adr/0001-export-output-contracts.md).
 
@@ -139,9 +145,6 @@ The current deployment uses a gateway architecture. Frontend and CLI/API clients
 inLUMEN's core functionality is provided by LLM-powered agents that serve as helpful assistants in pipeline design, translating high-level business-level intents to pure AI/data pipeline design choices. inLUMEN agents reason on user intents and context, draw pipeline steps, and give recommandations according to compliance insights provided by the user or via tool integrations. They can also support deployment artitfact generation, making pipelines deployable. The chat dialog window enables human-machine interactions to co-design pipelines. inLUMEN integrates with external DATAPACT tools through public workflow and artifact APIs.
 
 ![inLUMEN Architecture](./images/conceptual_diagram_datapact_lumen.png)
-
-## **Screenshots**
-![inLUMEN pipeline editor](./images/inlumen-editor.jpg)
 
 ## **Commercial Information**
 
@@ -209,9 +212,13 @@ Tool is provided as a service.
 
 ### Detailed steps
 
-Software Requirements:
-1. [Docker Desktop](https://www.docker.com/%20products/docker-desktop/) installed. 
-2. Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
+Software requirements:
+1. Docker with Docker Compose, for example [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+2. Node.js and npm are needed only to run the frontend tests or the frontend
+   outside Docker; the Compose stack builds the frontend in a container.
+
+The full list, with the versions that were checked, is in
+[requirements](./requirements.md).
 
 The custom version for DATAPACT is still under development. To try the current prerelease, follow the installation steps below:
 
@@ -219,7 +226,7 @@ Step 1: Clone this repository on your computer.
 
 Step 2: Navigate to the cloned project directory.
 
-Step 3: For local development, copy `.env.example` to `.env` and replace the service token placeholders. `AUTH_ENABLED=false` gives the browser one shared local workspace. For production, use `.env.production.example` and the separate [multi-user deployment guide](production-multi-user.md); production requires Keycloak and PostgreSQL.
+Step 3: For local development, copy `.env.example` to `.env` and replace the service token placeholders. Also set `INLUMEN_API_PUBLIC_URL=http://localhost:5000`: the value in `.env.example` (`https://api.inlumen.example.com`) is a placeholder, and the browser cannot reach the backend with it. `AUTH_ENABLED=false` gives the browser one shared local workspace. For production, use `.env.production.example` and the separate [multi-user deployment guide](production-multi-user.md); production requires Keycloak and PostgreSQL.
 
 The Docker setup derives frontend API URLs, Neo4J URI, and MinIO endpoint from the Compose service names, ports, and credential values, so you do not need separate `NEO4J_URI`, `MINIO_ENDPOINT`, or `VITE_*_API_URL` entries for normal local use. The backend sends permissive CORS headers by default.
 
@@ -271,9 +278,9 @@ Step 5: Wait for the stack to finish starting. The root compose file now:
 - mounts the frontend and backend source folders for development
 - keeps graph and object storage logic inside the backend gateway instead of exposing adapter services
 - connects the LLM agents to the OpenAI-compatible endpoint selected in the UI
-- is set up to behave consistently on macOS and Windows through Docker Desktop
+- was checked on macOS ARM64 with Docker Desktop for Beta 3 to Beta 6 (see the release records); Linux is used by the reference deployment; Windows was not checked
 
-Step 6: Configure an LLM provider from the UI only if you use the Chat workspace. Code generation and deployment export do not use that provider, model, or API key.
+Step 6: Configure an LLM provider in **Settings** if you use the chat or code generation: the design model is used by the chat, the code model by code generation. Exporting a bundle from code that is already attached uses no model. In production an administrator can provide a shared model instead.
 
 ### Code generation service
 
@@ -328,7 +335,7 @@ For the best macOS/Windows experience:
 
 Note: building the containers may take around 5 minutes, please wait until Neo4J is fully started.  
 
-Note: Once the installation is complete in dev mode, the local endpoints are localhost:8080 (frontend), localhost:5000 (inLUMEN backend gateway API), localhost:7474/7687 (Neo4J), and localhost:9000/9099 (MinIO). In production compose mode, only the frontend and backend gateway are exposed; Neo4J and MinIO stay private on the Compose network.
+Note: Once the installation is complete in dev mode, the local endpoints are localhost:8080 (frontend), localhost:5000 (inLUMEN backend gateway API), localhost:7474/7687 (Neo4J), and localhost:9000/9099 (MinIO). The production Compose file publishes no host port: the frontend and the backend gateway are reachable only on the Compose network (through Cloudflare Tunnel), and Neo4J and MinIO stay private.
 
 Note: To log into MinIO, use the configured root credentials from `.env`. For security reasons, change these values before using the stack outside local development.
 
@@ -385,9 +392,10 @@ Clearly malformed or placeholder inputs
 is generated.
 
 Node scripts must be finite, non-interactive batch programs. The generated
-Dagster runtime disables keyboard input and stops a node after 300 seconds by
-default instead of leaving a run stuck indefinitely. Set
-`INLUMEN_NODE_TIMEOUT_SECONDS` when starting the bundle to change that limit.
+Dagster runtime sets no time limit per node. A run started from the Run tab is
+stopped when the whole run takes longer than `RUNNER_DAGSTER_TIMEOUT_SECONDS`
+(default 1800 seconds, set in `.env`). A downloaded bundle started with
+`docker compose up` has no time limit.
 
 For registry-reviewed heavyweight models, exported Dagster bundles generate a
 separate model-prefetch service. It acquires the pinned revision before the code
@@ -426,7 +434,7 @@ and is admitted through a FIFO queue. The Run tab displays the selected profile,
 CPU, memory, and queue position while waiting, so a capacity wait is distinct
 from a stalled pipeline.
 
-The local runner accepts four outstanding runs. Further submissions receive a
+The runner accepts four outstanding runs per workspace (`RUNNER_MAX_OUTSTANDING_RUNS`) and 50 in total (`RUNNER_MAX_GLOBAL_OUTSTANDING_RUNS`). Further submissions receive a
 structured `429 Too Many Requests` response until a run reaches a terminal
 state; retrying the same idempotency key still returns the original run. This
 bounds durable queue growth independently from the CPU/memory scheduler.
@@ -546,4 +554,5 @@ The live OpenAPI 3 schema is available at `http://localhost:5000/openapi.json` w
 ## **Additional Links**
 
 - [Documentation index](./index.md): all pages in `docs/`, by topic
-- [Repository structure](./repository-structure.md): what each top-level folder is for
+- [Repository structure](./repository-structure.md): what each folder holds and where a new file goes
+- [Release records](./releases/README.md): release notes and verification records of each beta

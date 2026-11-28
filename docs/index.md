@@ -1,27 +1,38 @@
 # Documentation index
 
-All pages in `docs/`, by topic. The [README](./README.md) is the entry point for
-installation and use.
+All pages in `docs/`, ordered by reader. The [README at the repository
+root](../README.md) is the short entry page; the [project description](./README.md)
+is the long text on the editor, its architecture and its API.
 
-## Using and deploying
+## Install and use
 
-- [Deterministic prototype walkthrough](./prototype-quickstart.md)
-- [Production multi-user deployment](./production-multi-user.md)
-- [Hardening and operations](./hardening-and-operations.md)
-- [Deploy a candidate and test concurrent pipeline design and execution](./vm-load-test.md)
-
-## Features and formats
-
+- [Requirements](./requirements.md): Docker, platforms that were checked, browsers, host size
+- [Deterministic prototype walkthrough](./prototype-quickstart.md): a first run without an LLM key
+- [User guide](./user-guide.md): the main tasks in the order you meet them
+- [Project description, installation and use](./README.md)
 - [Plugins](./plugins.md)
 - [Portable Task packages](./task-packages.md)
 - [Design from a deployment artifact or from code](./design-from-artifact.md): import an inLUMEN bundle, an Argo workflow or a ZIP of code as a design
 - [Pipeline run outputs and lineage](./operations/run-artifacts.md)
+- [Troubleshooting](./troubleshooting.md)
+
+## Operate
+
+- [Production multi-user deployment](./production-multi-user.md)
+- [Upgrade from Beta 6](./upgrade.md)
+- [Hardening and operations](./hardening-and-operations.md)
 - [Authenticated uploads and codegen inputs](./operations/authenticated-file-inputs.md)
 - [Argo bundle release check](./operations/argo-bundle-verification.md)
+- [Deploy a candidate and test concurrent pipeline design and execution](./vm-load-test.md)
 
-## Repository
+## Formats and reference
 
-- [Repository structure](./repository-structure.md)
+- [File formats and API versions](./reference/formats.md): where each schema is, its version field, and what happens with an unknown version
+- Published JSON schemas: [`contracts/v4`](../contracts/v4/README.md) (current artifact contract), [`contracts/v3`](../contracts/v3/README.md), [`contracts/v2`](../contracts/v2/README.md) (also holds the Project JSON schema), [`contracts/task-package-v1`](../contracts/task-package-v1/README.md)
+- [Artifact contract v2 to v3](./migrations/artifact-contract-v2-to-v3.md)
+- [Artifact contract v3 to v4](./migrations/artifact-contract-v3-to-v4.md)
+- [Repository structure](./repository-structure.md): what each folder holds and where a new file goes
+- [Contribution guide](../CONTRIBUTING.md): development setup, tests, pull requests
 
 ## Architecture decisions
 
@@ -31,28 +42,10 @@ installation and use.
 - [ADR 0004: Parallel Map runs per item, closed by Collect](./adr/0004-parallel-map-and-collect.md)
 - [ADR 0005: Pipeline design and code generation as libraries](./adr/0005-design-and-codegen-libraries.md)
 
-## Contract migrations
-
-- [Artifact contract v2 to v3](./migrations/artifact-contract-v2-to-v3.md)
-- [Artifact contract v3 to v4](./migrations/artifact-contract-v3-to-v4.md)
-
 ## Releases
 
 - [Release plan and roadmap](./release-plan.md): what the next release contains and what comes after
 - [Plan for the first stable release (1.0.0)](./stable-release-plan.md): criteria, gaps, workstreams and open decisions
-- [Beta 6 release plan](./beta6-release-plan.md)
-- [Beta 6 release notes](./beta6-release-notes.md), [verification](./operations/beta6-verification.md) and [compatibility statement](./operations/beta6-compatibility.md)
-- [Beta 5 release plan](./beta5-release-plan.md)
-- [Beta 5 release notes](./beta5-release-notes.md) and [verification](./operations/beta5-verification.md)
-- [Beta 4 release notes](./beta4-release-notes.md) and [verification](./operations/beta4-verification.md)
-- [Beta 3 release plan and issue review](./beta3-release-plan.md)
-
-Beta 3 verification records:
-
-- [Compatibility and data preservation](./operations/beta3-compatibility.md)
-- [Real identity isolation and representative recovery](./operations/beta3-auth-recovery.md)
-- [Generation and execution lifecycle](./operations/beta3-generation-lifecycle.md)
-- [Local installation and supplied-code walkthrough](./operations/beta3-local-walkthrough.md)
-- [Source-package verification](./operations/beta3-source-package.md)
-
-The run output behind these records is in `operations/evidence/`.
+- [Release records](./releases/README.md): plans, release notes, verification records and evidence of each beta, one folder per release
+- [Changelog](../CHANGELOG.md): the main changes of each release
+- [Support and versioning policy](./support-policy.md): **draft, not agreed**

@@ -282,7 +282,7 @@ justify different budgets.
 
 Production isolated execution defaults to **two active
 jobs sharing 4 CPUs and 8 GiB**, with each ML worker limited to 2 CPUs/4 GiB.
-The runner accepts up to 20 outstanding jobs globally (4 per workspace); later
+The runner accepts up to 50 outstanding jobs globally (4 per workspace); later
 jobs wait for execution capacity. Configure this with
 `CODEGEN_EXECUTION_MAX_ACTIVE_RUNS`, `CODEGEN_EXECUTION_CPU_BUDGET`,
 `CODEGEN_EXECUTION_MEMORY_GIB`, and `CODEGEN_ML_CPU_THREADS`. Image builds and
@@ -343,8 +343,11 @@ mkdir -p ~/.config/inlumen-backup
 openssl rand -base64 32 > ~/.config/inlumen-backup/restic-password
 chmod 600 ~/.config/inlumen-backup/restic-password
 # Every Sunday at 03:00 (VM time)
-( crontab -l 2>/dev/null; echo '0 3 * * 0 /home/roby-avo/inLUMEN/scripts/backup_vm.sh >> /home/roby-avo/backups/inlumen-backup.log 2>&1' ) | crontab -
+( crontab -l 2>/dev/null; echo '0 3 * * 0 /path/to/inLUMEN/scripts/backup_vm.sh >> $HOME/backups/inlumen-backup.log 2>&1' ) | crontab -
 ```
+
+Replace `/path/to/inLUMEN` with the folder of the checkout on the VM. Cron
+expands `$HOME` when the job runs.
 
 Store a copy of the password outside the VM. Without it the backups cannot be
 read. The repository (`~/backups/inlumen-restic`) is on the same disk as the

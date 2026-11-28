@@ -50,10 +50,10 @@ to that commit.
 | Gap | Evidence | State |
 |---|---|---|
 | The database has no schema version and no way to change an existing table. Tables are created with `CREATE TABLE IF NOT EXISTS`; no `ALTER TABLE` exists outside tests | `backend/migrate.py:17-25`, `backend/workspaces/workspace_store.py:95-135` | In work (WS2) |
-| Six tables are created on first use, not by the migration | `docs/operations/beta6-compatibility.md:33` | In work (WS2) |
-| The Beta 5 → Beta 6 schema check was done once by hand; no test repeats it | `docs/operations/evidence/beta6-2026-11-26/compatibility.json` | In work (WS2) |
+| Six tables are created on first use, not by the migration | `docs/releases/beta6/compatibility.md:33` | In work (WS2) |
+| The Beta 5 → Beta 6 schema check was done once by hand; no test repeats it | `docs/releases/beta6/evidence/beta6-2026-11-26/compatibility.json` | In work (WS2) |
 | Stored graphs in Neo4j carry no format version; one unversioned fix-up runs without a direct test | `backend/graph/neo4j_api.py:184`, `:200-215` | In work (WS2: test only). A graph format version is proposed, not built |
-| No release certified an in-place upgrade. Not checked: attached files, node secrets, model settings, reusable pipelines, run history, an authenticated installation with several workspaces, a full stack | `docs/operations/beta6-compatibility.md:3-6`, `:45-50` | Decision 3, then Planned (WS8) |
+| No release certified an in-place upgrade. Not checked: attached files, node secrets, model settings, reusable pipelines, run history, an authenticated installation with several workspaces, a full stack | `docs/releases/beta6/compatibility.md:3-6`, `:45-50` | Decision 3, then Planned (WS8) |
 | No upgrade guide | no such file | Planned (WS6) |
 
 ### S2 Formats
@@ -109,7 +109,7 @@ marked as expected to fail. All browser tests use a stand-in API.
 | Five tests never run in CI because no job sets their variable (authenticated files and versions, artifact runtime, Dagster permissions) | `backend/tests/test_authenticated_file_workflow.py:25` and four more | In work (WS4) |
 | Coverage is not measured | no configuration | In work (WS4, report only) |
 | No automated test runs the full stack; `scripts/verify_quickstart.py` is run by hand | `docs/release-plan.md:105` | Planned (WS8): run on the candidate; a CI job is proposed after 1.0 |
-| The generated-pipeline check was never done on the deployed instance | `docs/operations/beta6-verification.md:83-85` | VM / Roberto |
+| The generated-pipeline check was never done on the deployed instance | `docs/releases/beta6/verification.md:83-85` | VM / Roberto |
 | The new features since Beta 6 were not all tried in a browser against the application | `docs/release-plan.md`, "New in Beta 7" | Planned (WS8); Decision 1 |
 
 ### S6 Accessibility and screen width
@@ -141,11 +141,11 @@ documentation names exists.
 | Statements that contradict the code: `INLUMEN_NODE_TIMEOUT_SECONDS` is documented and read nowhere; runner queue default 20 in the text, 50 in the code; `inlumen-agents` "published on PyPI"; a personal path in a cron line; a malformed link | `docs/README.md:387-390`, `:213`; `docs/hardening-and-operations.md:67`; `docs/repository-structure.md:10`; `docs/production-multi-user.md:346` | Planned (WS6) |
 | No README at the repository root | repository root | Planned (WS6) |
 | Missing: changelog, upgrade guide, requirements and supported platforms, user guide for the main flows, format reference, troubleshooting, contribution guide | no such files | Planned (WS6) |
-| Missing: support and versioning policy | `docs/beta5-release-plan.md:62-63` | Decision 2, then WS6 |
+| Missing: support and versioning policy | `docs/releases/beta5/plan.md:62-63` | Decision 2, then WS6 |
 | "Prototype", "prerelease", "controlled evaluation" in the entry pages | `docs/README.md:216,540`, `docs/prototype-quickstart.md:9-11`, `SECURITY.md:14` | Planned (WS8, with the release) |
 | Component versions differ from the product version (`0.0.0`, `0.1.0`) | `frontend/package.json:4`, `runner/pyproject.toml:3`, `codegen/pyproject.toml:3` | Planned (WS8) |
-| Every recorded check ran on ARM64; Windows was not checked | `docs/operations/beta6-verification.md:17` | Planned (WS8): one run on x86-64 Linux; Windows stated as not checked |
-| The installation was not followed by hand in a browser | `docs/operations/beta6-verification.md:91` | Roberto, or WS8 on a clean machine |
+| Every recorded check ran on ARM64; Windows was not checked | `docs/releases/beta6/verification.md:17` | Planned (WS8): one run on x86-64 Linux; Windows stated as not checked |
+| The installation was not followed by hand in a browser | `docs/releases/beta6/verification.md:91` | Roberto, or WS8 on a clean machine |
 
 ### S9 Deployment and backup
 
@@ -223,7 +223,7 @@ down instead.
 
 ### S11 Release checks
 
-The gates of [Beta 6](beta6-release-plan.md) and the new gates listed in the
+The gates of [Beta 6](releases/beta6/plan.md) and the new gates listed in the
 [release plan](release-plan.md) apply to the candidate. None was run for 1.0.
 
 ## Workstreams
