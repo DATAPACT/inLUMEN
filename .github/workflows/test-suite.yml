@@ -309,6 +309,36 @@ jobs:
       - name: Lint the shell scripts
         run: shellcheck --severity=style scripts/*.sh
 
+  # ruff with a small rule set that finds real defects: pyflakes (F: unused
+  # or undefined names, f-strings without placeholders) and syntax errors
+  # (E9). The version matches the dev pin in codegen/uv.lock.
+  python-lint:
+    name: Python lint
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install ruff
+        run: python -m pip install ruff==0.16.2
+      # Reported only: on 28 Nov 2026 it finds 15 problems (10 F401,
+      # 4 F541, 1 F841), mostly in backend/tests. Remove continue-on-error
+      # once they are fixed.
+      - name: Check the Python sources
+        continue-on-error: true
+        run: |
+          paths=(backend codegen runner packages/agents/src scripts shared)
+          {
+            echo "### ruff (F, E9)"
+            echo '```'
+            ruff check --isolated --select F,E9 --target-version py311 --statistics "${paths[@]}" || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          ruff check --isolated --select F,E9 --target-version py311 --output-format github "${paths[@]}"
+
   # The development image only changes with its Dockerfile and dependencies.
   frontend-image:
     name: Frontend development image
