@@ -1,3 +1,10 @@
+"""Filesystem store for the large payloads of pipeline runs.
+
+manager.PipelineRunManager keeps here the executable bundle of each run and the
+outputs that the code generation service returns inline; the run records in
+store.PipelineRunStore hold only paths to these files. Files live under
+``<root>/<workspace_id>/<run_id>/``. Runner replicas must share the root.
+"""
 from __future__ import annotations
 
 import base64
@@ -14,6 +21,11 @@ SAFE_RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$")
 
 
 def atomic_write(path: Path, body: bytes) -> None:
+    """Write a file so that readers see either the old file or the complete new one.
+
+    The bytes go to a temporary file in the same directory, are flushed to
+    disk, and the file is then renamed over ``path``.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, staging = tempfile.mkstemp(prefix=".pending-", dir=path.parent)
     try:
@@ -39,12 +51,22 @@ class PipelineArtifactStore:
         files: list[dict[str, Any]],
         workspace_id: str = "local-workspace",
     ) -> str:
+        """Save the bundle file list of a run and return the file path.
+
+        The run record keeps the path as ``_bundle_reference``. Raises
+        ValueError for an unsafe run or workspace id.
+        """
         path = self._run_root(run_id, workspace_id) / "bundle-files.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(path, json.dumps(files, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         return str(path)
 
     def load_bundle(self, reference: str) -> list[dict[str, Any]]:
+        """Read a bundle saved by ``store_bundle``; entries that are not objects are dropped.
+
+        Raises ValueError when the reference points outside the store and
+        TypeError when the file does not hold a list.
+        """
         path = self._safe_reference(reference)
         parsed = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(parsed, list):
@@ -57,6 +79,13 @@ class PipelineArtifactStore:
         outputs: list[dict[str, Any]],
         workspace_id: str = "local-workspace",
     ) -> list[dict[str, Any]]:
+        """Write inline run outputs to disk and return their metadata without content.
+
+        Each written file's location is recorded in ``_storage_path``. Entries
+        with ``storage == "minio"`` are already in object storage and are only
+        copied without their content. Raises ValueError for an unsafe output
+        path or invalid base64 content.
+        """
         stored = []
         output_root = self._run_root(run_id, workspace_id) / "artifacts"
         for entry in outputs:
@@ -101,7 +130,12 @@ class PipelineArtifactStore:
         return body, size
 
     def clear(self, workspace_id: str | None = None) -> int:
-        """Remove run payloads, optionally constrained to one workspace."""
+        """Remove run payloads, optionally constrained to one workspace.
+
+        Returns the number of entries removed directly under the workspace
+        directory, or under the root when no workspace is given. With a
+        workspace id, the workspace directory itself is removed as well.
+        """
         removed = 0
         target = (
             self.root if workspace_id is None else self._workspace_root(workspace_id)

@@ -1,3 +1,10 @@
+"""Summaries of finished pipeline runs, written to the Neo4j graph.
+
+manager.PipelineRunManager publishes one summary per run that reached a final
+status. The summary node is linked to its PIPELINE node (and saved version),
+whose ``last_run_*`` properties the backend shows. The connection comes from
+``NEO4J_URI`` and ``NEO4J_AUTH`` ("user/password").
+"""
 from __future__ import annotations
 
 import os
@@ -8,6 +15,8 @@ from neo4j import GraphDatabase
 
 
 class RunSummaryStore(Protocol):
+    """What the run manager needs from a summary store; tests supply their own."""
+
     @property
     def configured(self) -> bool: ...
 
@@ -59,6 +68,13 @@ class Neo4jRunSummaryStore:
         return self._driver is not None
 
     def publish(self, summary: dict[str, Any]) -> bool:
+        """Write one summary; idempotent per ``run_id``.
+
+        Returns False when Neo4j is not configured, the summary has no
+        pipeline id, or no PIPELINE node with that id exists. The pipeline's
+        ``last_run_*`` fields change only when this run finished at or after
+        the run they describe. Neo4j errors are raised to the caller.
+        """
         if self._driver is None or not str(summary.get("pipeline_id") or "").strip():
             return False
         with self._driver.session() as session:
