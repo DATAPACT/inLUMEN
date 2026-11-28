@@ -73,7 +73,9 @@ The rule, as the code follows it today:
   clients (`chatbotService.ts`, `pluginApi.ts`, `pipelineRuns.ts`), state and
   hooks (`useConversationSync.ts`, `useTutorial.ts`), validation and conversion
   (`flowValidation.ts`, `projectIr.ts`), and the generated JSON copies. Its
-  files are `.ts`; a test sits beside the module it tests.
+  modules are `.ts` files. A test sits beside the module it tests; a test is
+  `.test.tsx` when it renders a hook or a component to test it (for example
+  `useConversationSync.test.tsx`, `viewportFit.test.tsx`).
 - `components/<area>/` holds React components (`.tsx`) that draw part of the
   interface. A component gets its data from props, from a hook in `features/`
   or from a call into `features/`; it does not build API requests itself.
@@ -127,7 +129,7 @@ Some files exist in more than one place because each service image is built
 from its own folder. One file is the source; the others are copies. **Edit the
 source, then run `python scripts/sync_shared.py`.** CI runs
 `python scripts/sync_shared.py --check` and fails when a copy differs from its
-source. The list is in `scripts/sync_shared.py`, lines 12-21:
+source. The list is in `scripts/sync_shared.py`, lines 13-22:
 
 | Source | Copies |
 |---|---|
