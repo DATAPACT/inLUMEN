@@ -44,7 +44,7 @@ from workspaces.workspace_store import WORKSPACE_HEADER
 
 app = Flask(__name__)
 app.register_blueprint(create_chat_blueprint())
-from flask_setup import install_cors, install_request_observability
+from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response
 install_request_observability(app)
 
 CODEGEN_SERVICE_URL = os.getenv(
@@ -57,6 +57,7 @@ DEPLOYMENT_VALIDATION_TIMEOUT_SECONDS = int(
 
 
 install_cors(app)
+install_error_handlers(app)
 
 
 def _preflight_response():
@@ -274,7 +275,7 @@ def agentic_generate_dockerfiles():
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
         print("[analytics_api.py] Error generating dockerfiles:", exc)
-        return jsonify({"error": str(exc)}), 500
+        return internal_error_response(exc)
 
 
 @app.route("/agentic_generate_yaml", methods=["POST", "OPTIONS"])
@@ -298,7 +299,7 @@ def agentic_generate_yaml():
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
         print("[analytics_api.py] Error generating YAML:", exc)
-        return jsonify({"error": str(exc)}), 500
+        return internal_error_response(exc)
 
 
 @app.route("/agentic_generate_dagster", methods=["POST", "OPTIONS"])
@@ -331,7 +332,7 @@ def agentic_generate_dagster():
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
         print("[analytics_api.py] Error generating Dagster project:", exc)
-        return jsonify({"error": str(exc)}), 500
+        return internal_error_response(exc)
 
 
 @app.route("/agentic_generate_deployment_bundle", methods=["POST", "OPTIONS"])
@@ -499,7 +500,7 @@ def agentic_generate_deployment_bundle():
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
         print("[analytics_api.py] Error generating deployment bundle:", exc)
-        return jsonify({"error": str(exc)}), 500
+        return internal_error_response(exc)
 
 
 @app.route("/agentic_generate_version_yamls", methods=["POST", "OPTIONS"])
@@ -552,7 +553,7 @@ def agentic_generate_version_yamls():
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
         print("[analytics_api.py] Error generating version YAMLs:", exc)
-        return jsonify({"error": str(exc)}), 500
+        return internal_error_response(exc)
 
 
 @app.route("/simple_chat", methods=["POST", "OPTIONS"])

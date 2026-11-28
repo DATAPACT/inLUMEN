@@ -44,12 +44,37 @@ def env_bool_or_config(
     return default
 
 
-def add_cors_headers(response, request_origin: str | None = None):
-    configured_origins = {
+def configured_cors_origins() -> set[str]:
+    """The browser origins that may call the API, from CORS_ALLOWED_ORIGINS.
+
+    When the variable is unset or empty, local mode (AUTH_ENABLED=false)
+    allows every origin, as the development stack expects. With
+    authentication enabled it allows no cross-origin request; the gateway
+    also refuses to start in that case (see validate_cors_configuration).
+    """
+    origins = {
         item.strip()
-        for item in os.getenv("CORS_ALLOWED_ORIGINS", "*").split(",")
+        for item in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
         if item.strip()
     }
+    if origins:
+        return origins
+    auth_enabled = os.getenv("AUTH_ENABLED", "false").strip().lower() == "true"
+    return set() if auth_enabled else {"*"}
+
+
+def validate_cors_configuration() -> None:
+    """Refuse to start with authentication but no list of allowed origins."""
+    auth_enabled = os.getenv("AUTH_ENABLED", "false").strip().lower() == "true"
+    if auth_enabled and not os.getenv("CORS_ALLOWED_ORIGINS", "").strip():
+        raise RuntimeError(
+            "CORS_ALLOWED_ORIGINS must be set when AUTH_ENABLED=true: "
+            "give the browser origins of the frontend, separated by commas."
+        )
+
+
+def add_cors_headers(response, request_origin: str | None = None):
+    configured_origins = configured_cors_origins()
     if "*" in configured_origins:
         response.headers["Access-Control-Allow-Origin"] = "*"
     elif request_origin and request_origin in configured_origins:

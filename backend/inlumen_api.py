@@ -152,7 +152,7 @@ CHATBOT_CONFIGS_PATH = Path(
 )
 
 app = Flask(__name__)
-from flask_setup import install_cors, install_request_observability
+from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response, log_exception
 install_request_observability(app)
 validate_production_auth_configuration()
 validate_auth_mode_configuration()
@@ -244,6 +244,7 @@ def graph_revision_headers(response):
 
 
 install_cors(app)
+install_error_handlers(app)
 
 
 def _preflight_response():
@@ -752,7 +753,7 @@ def _codegen_route_error(exc: Exception, message: str):
 
     error = provider_error(exc)
     if error is None:
-        return _json_error(502, message, str(exc))
+        return internal_error_response(exc, message, status_code=502, code="upstream_error")
     return _json_error(error.status_code, str(error), {"code": error.code, "param": error.param})
 
 
@@ -956,7 +957,9 @@ def _clear_codegen_run_history() -> dict[str, Any]:
     try:
         remote_cleanup = _clear_codegen_pipeline_runs_request()
     except Exception as exc:
-        warning = str(exc)
+        # The exception text names the private service address; log it only.
+        log_exception(exc)
+        warning = "The code generation service could not clear its run history."
     CODEGEN_RUN_STORE.clear()
     return {
         "status": "cleared",
@@ -2197,6 +2200,15 @@ def pipeline_graph():
 
 
 def _pipeline_runner_error_response(exc: PipelineRunnerError):
+    # A 5xx error can carry the runner's address or its internal error text.
+    if exc.status_code >= 500:
+        unavailable = exc.status_code == 503
+        return internal_error_response(
+            exc,
+            "The pipeline runner is unavailable." if unavailable else "The pipeline runner failed.",
+            status_code=exc.status_code,
+            code="runner_unavailable" if unavailable else "runner_error",
+        )
     return _json_error(exc.status_code, str(exc), exc.details)
 
 
@@ -2233,7 +2245,8 @@ def pipeline_runs():
             try:
                 cleared["removed_artifact_objects"] = remove_run_artifacts(current_workspace_id())
             except Exception as exc:  # noqa: BLE001 - runs are cleared; report leftover objects.
-                cleared["artifact_cleanup_error"] = str(exc)
+                cleared["artifact_cleanup_error"] = "Some run output objects could not be removed."
+                cleared["request_id"] = log_exception(exc)
             return jsonify(cleared), 200
         if request.method == "GET":
             try:
@@ -2295,7 +2308,7 @@ def pipeline_runs():
     except ValueError as exc:
         return _json_error(422, str(exc))
     except Exception as exc:
-        return _json_error(502, "pipeline run submission failed", str(exc))
+        return internal_error_response(exc, "pipeline run submission failed", status_code=502, code="upstream_error")
 
 
 @app.route("/api/pipeline-runs/<run_id>", methods=["GET", "DELETE", "OPTIONS"])
@@ -2585,6 +2598,10 @@ def _clear_workspace_stores(payload, chat_store, connection):
             "status": exc.status_code,
             "error": str(exc),
         }
+        if exc.status_code >= 500:
+            # Same rule as _pipeline_runner_error_response: no runner text for 5xx.
+            run_cleanup["error"] = "The pipeline runner could not clear its runs."
+            run_cleanup["request_id"] = log_exception(exc, exc.status_code)
         run_cleanup_ok = False
 
     chat_reset = clear_workspace_chat_states() > 0
@@ -2960,7 +2977,7 @@ def pipeline_task_packages(action):
     except (ArtifactContractError, ValueError, UnicodeError) as exc:
         return _json_error(422, "Invalid Task package", str(exc))
     except Exception as exc:
-        return _json_error(502, "Package import failed; previous packages remain active", str(exc))
+        return internal_error_response(exc, "Package import failed; previous packages remain active", status_code=502, code="upstream_error")
 
 
 @app.route("/api/pipeline/design-from-artifact", methods=["POST", "OPTIONS"])
@@ -3063,8 +3080,12 @@ def download_task_packages():
         if len(buffer.getvalue()) > MAX_ARCHIVE:
             return _json_error(413, "Code ZIP exceeds 50 MB")
         return Response(buffer.getvalue(), mimetype="application/zip", headers={"Content-Disposition": 'attachment; filename="pipeline-code.zip"'})
-    except Exception as exc:
+    except ArtifactContractError as exc:
         return _json_error(422, "Could not export portable Task packages", str(exc))
+    except Exception as exc:
+        return internal_error_response(
+            exc, "Could not export portable Task packages", status_code=422, code="task_package_export_failed",
+        )
 
 
 @app.route("/api/task-package-template", methods=["GET"])
@@ -3127,7 +3148,7 @@ def pipeline_external_runtime_prompt():
             }
         ), 200
     except Exception as exc:
-        return _json_error(502, "external AI runtime prompt preparation failed", str(exc))
+        return internal_error_response(exc, "external AI runtime prompt preparation failed", status_code=502, code="upstream_error")
 
 
 @app.route(
