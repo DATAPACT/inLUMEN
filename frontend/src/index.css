@@ -192,7 +192,8 @@ layer(base);
     --muted: 220 25% 20%;
     --muted-foreground: 220 10% 70%;
 
-    --accent: 250 80% 70%;
+    /* Hover and focus background with white text: 4.77:1. */
+    --accent: 250 80% 64%;
     --accent-foreground: 0 0% 100%;
 
     --destructive: 0 80% 60%;
@@ -230,7 +231,8 @@ layer(base);
     --muted: 210 22% 93%;
     --muted-foreground: 218 12% 42%;
 
-    --accent: 158 58% 38%;
+    /* Hover and focus background with --accent-foreground: 5.16:1. */
+    --accent: 158 58% 30%;
     --accent-foreground: 160 45% 98%;
 
     --destructive: 0 72% 50%;

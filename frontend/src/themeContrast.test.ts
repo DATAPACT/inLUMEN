@@ -42,6 +42,7 @@ const contrast = (a: [number, number, number], b: [number, number, number]) => {
 /** [text token, background token]: text that must reach 4.5:1 (WCAG 2 AA, normal text). */
 const TEXT_PAIRINGS: Array<[string, string]> = [
   ["primary-foreground", "primary"],
+  ["accent-foreground", "accent"],
   ...["background", "card", "popover", "muted", "secondary"].map((surface): [string, string] => ["primary-text", surface]),
   ["foreground", "background"],
   ["card-foreground", "card"],
