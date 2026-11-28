@@ -69,7 +69,8 @@ def validate_cors_configuration() -> None:
     if auth_enabled and not os.getenv("CORS_ALLOWED_ORIGINS", "").strip():
         raise RuntimeError(
             "CORS_ALLOWED_ORIGINS must be set when AUTH_ENABLED=true: "
-            "give the browser origins of the frontend, separated by commas."
+            "give the browser origins of the frontend, separated by commas "
+            "(for example CORS_ALLOWED_ORIGINS=https://inlumen.example.com)."
         )
 
 

@@ -95,6 +95,17 @@ class CorsStartupCheckTest(unittest.TestCase):
         compose = (Path(__file__).resolve().parents[2] / "docker-compose.yml").read_text()
         self.assertIn("CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-*}", compose)
 
+    def test_the_example_settings_document_the_variable(self):
+        example = (Path(__file__).resolve().parents[2] / ".env.example").read_text()
+        self.assertIn("# CORS_ALLOWED_ORIGINS=", example)
+        self.assertNotIn("No other auth-mode variables are needed", example)
+
+    def test_the_start_up_message_says_what_to_set(self):
+        with patch.dict(os.environ, {"AUTH_ENABLED": "true", "CORS_ALLOWED_ORIGINS": ""}):
+            with self.assertRaises(RuntimeError) as caught:
+                validate_cors_configuration()
+        self.assertIn("CORS_ALLOWED_ORIGINS=https://", str(caught.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

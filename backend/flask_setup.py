@@ -127,24 +127,58 @@ def internal_error_response(exc: BaseException, message: str = INTERNAL_ERROR_ME
     return response
 
 
+PUBLIC_API_PREFIX = '/api/v1'
+
+
+def _is_public_api_request() -> bool:
+    path = request.path if has_request_context() else ''
+    return path == PUBLIC_API_PREFIX or path.startswith(PUBLIC_API_PREFIX + '/')
+
+
+def _public_api_error(response, code: str, message: str):
+    """Give a response the public API's documented ErrorResponse body,
+    {"error": {"code", "message"}}; the request id goes in the header."""
+    from public_api import _error_response  # Imported here: the storage app does not load the public API.
+
+    body, _status = _error_response(response.status_code, code, message)
+    response.set_data(body.get_data())
+    response.content_type = 'application/json'
+    response.headers['X-Request-ID'] = current_request_id()
+    return response
+
+
+def _http_error_code(exc: HTTPException) -> str:
+    return re.sub(r'[^a-z0-9]+', '_', exc.name.lower()).strip('_')
+
+
 def install_error_handlers(app):
     """Answer every uncaught error in JSON: {"error", "code", "request_id"}.
 
     An HTTPException keeps its status code and headers (for example Allow on
     a 405). Any other exception becomes a 500 with a fixed message; its text
     is only logged. Error handlers of a blueprint still come first.
+
+    Under /api/v1 the answer has the public API's documented ErrorResponse
+    form instead, also for unknown paths and wrong methods, which no
+    blueprint handler sees. The request id is then in the X-Request-ID header.
     """
     @app.errorhandler(HTTPException)
     def http_error(exc):
         if exc.response is not None or exc.code is None:
             return exc
+        if _is_public_api_request():
+            response = exc.get_response()
+            if exc.code >= 500:
+                log_exception(exc, exc.code)
+                return _public_api_error(response, 'internal_error', INTERNAL_ERROR_MESSAGE)
+            return _public_api_error(response, _http_error_code(exc), exc.description or exc.name)
         if exc.code >= 500:
             return internal_error_response(exc, status_code=exc.code)
         request_id = current_request_id()
         response = exc.get_response()
         response.set_data(json.dumps({
             'error': exc.name,
-            'code': re.sub(r'[^a-z0-9]+', '_', exc.name.lower()).strip('_'),
+            'code': _http_error_code(exc),
             'detail': exc.description,
             'request_id': request_id,
         }))
@@ -154,6 +188,10 @@ def install_error_handlers(app):
 
     @app.errorhandler(Exception)
     def unexpected_error(exc):
+        if _is_public_api_request():
+            log_exception(exc)
+            response = app.response_class(status=500)
+            return _public_api_error(response, 'internal_error', INTERNAL_ERROR_MESSAGE)
         return internal_error_response(exc)
 
 
