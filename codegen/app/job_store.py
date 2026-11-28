@@ -43,6 +43,12 @@ class PipelineJobStore:
     """
 
     def __init__(self, database_path: str):
+        """Connect and create the tables and index when they are missing.
+
+        ``database_path`` is a database URL (``postgresql://`` uses the
+        psycopg driver), a SQLite file path, or ``:memory:`` for one in-memory
+        SQLite database shared by all threads.
+        """
         self.database_path = database_path
         self._lock = threading.RLock()
         options = (
@@ -164,7 +170,11 @@ class PipelineJobStore:
         return self._hydrated_job(payload) if isinstance(payload, dict) else None
 
     def load_all(self) -> dict[str, dict[str, Any]]:
-        """Return the jobs of all workspaces, by run id."""
+        """Return the jobs of all workspaces, by run id.
+
+        main.py fills its in-memory job table with it at import, and recovery
+        uses it to pick up jobs saved by other replicas.
+        """
         return {
             str(job["run_id"]): job
             for job in self.list(limit=None, workspace_id=None)

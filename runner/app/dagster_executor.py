@@ -115,7 +115,7 @@ class CodegenDagsterExecutor:
         await self._client.aclose()
 
     async def workload(self) -> dict[str, Any]:
-        """Return the execution counts of the codegen worker; the request may take at most 2 seconds."""
+        """Return the execution counts of the codegen worker; the request has a 2-second timeout."""
         return await self._request("GET", "/v1/execution-workload", None, 2)
 
     async def result(self, run_id: str) -> dict[str, Any]:

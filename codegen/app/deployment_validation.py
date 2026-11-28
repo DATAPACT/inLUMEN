@@ -286,7 +286,7 @@ def cancel_deployment_execution(execution_id: str) -> None:
     phases and while it waits for capacity. A subprocess started by ``_run`` is
     terminated, and killed after 5 seconds. Containers are not stopped here;
     main.py also calls ``cancel_sandbox_run``, which removes the containers
-    labelled with the execution id.
+    labeled with the execution id.
     """
     if not execution_id:
         return
@@ -437,7 +437,7 @@ def _ensure_venv(
 
     Uses uv when it is on the PATH. ``reinstall`` deletes an existing
     virtualenv first. Returns the virtualenv path and the command steps; stops
-    after a failed creation step.
+    after a failed creation step. Nothing in the repository calls it at present.
     """
     venv_dir = project_root / ".inlumen_dagster_validation_venv"
     steps: list[dict[str, Any]] = []
@@ -956,7 +956,8 @@ def validate_dagster_project(
 ) -> dict[str, Any]:
     """Check the generated Dagster project and run it in the isolated container.
 
-    Raises FileNotFoundError when no Dagster project is found under ``path``.
+    ``reinstall`` and ``skip_install`` are accepted and ignored. Raises
+    FileNotFoundError when no Dagster project is found under ``path``.
     """
     project_root = _dagster_project_root(path)
     pyproject = (project_root / "pyproject.toml").read_text(encoding="utf-8")
@@ -1403,6 +1404,12 @@ def _write_text_if_missing(path: Path, content: str, actions: list[str]) -> None
 def _safe_node_entries(
     manifest: dict[str, Any], bundle_root: Path
 ) -> list[dict[str, Any]]:
+    """Return the node entries of the bundle manifest, or infer them from ``nodes/``.
+
+    An inferred entry is made for each directory under ``nodes/``, in sorted
+    order; its flow id is the second dash-separated part of the directory
+    name, or its position when there is none.
+    """
     raw_nodes = manifest.get("nodes") if isinstance(manifest.get("nodes"), list) else []
     nodes = [node for node in raw_nodes if isinstance(node, dict)]
     if nodes:
@@ -1889,6 +1896,7 @@ def _validate_argo_static(workflow_path: Path) -> dict[str, Any]:
 
 
 def _find_working_argo() -> str | None:
+    """Return the first ``argo`` executable on the PATH that answers ``argo version --short`` within 5 seconds, or None."""
     candidates: list[str] = []
     for directory in os.environ.get("PATH", "").split(os.pathsep):
         if not directory:
@@ -2217,6 +2225,11 @@ def _encode_artifact_bytes(
     filename: str,
     content_type: str = "",
 ) -> dict[str, Any]:
+    """Encode file bytes for a JSON response, with content type, size and checksum.
+
+    The bytes are sent as UTF-8 text unless the extension is a known binary
+    type or the bytes are not valid UTF-8; then they are sent as base64.
+    """
     resolved_content_type = _content_type_for_filename(filename, content_type)
     digest = f"sha256:{hashlib.sha256(content).hexdigest()}"
     if Path(filename).suffix.lower() not in _BINARY_EXTENSIONS:
@@ -2534,9 +2547,12 @@ def validate_deployment_bundle_files(
     ``mode`` is "fast", "validate", "repair" or "validate-and-repair";
     another value raises ValueError. Unsafe paths, duplicate paths or content
     that does not match its size or checksum raise ValueError, and file
-    entries that are not objects raise TypeError. The pipeline is executed only
-    when ``targets["dagster"]`` and ``materialize`` are set and the mode is not
-    "fast". The temporary bundle directory is deleted before returning.
+    entries that are not objects raise TypeError. In "fast" mode the step
+    cache and the output collection are skipped; the Dagster project is still
+    checked, and materialized when ``validate_dagster`` and ``materialize``
+    are set. In the other modes, the step cache and the output collection run
+    when ``targets["dagster"]`` and ``materialize`` are set. The temporary
+    bundle directory is deleted before returning.
 
     The codegen API accepts bundle contents instead of a host filesystem path,
     so the backend and codegen service can be deployed independently without a
@@ -2622,7 +2638,9 @@ def _validate_and_collect(
     """Validate (and repair, by mode) a materialized bundle and build the service response.
 
     Repaired files are returned only when a repair ran and validation passed.
-    Run outputs are collected whenever the pipeline was executed.
+    Run outputs are collected when ``execution_requested`` is set (see
+    ``validate_deployment_bundle_files``), even if ``validate_dagster`` turned
+    the Dagster run off; otherwise the output lists are empty.
     """
     repair_report = None
     if normalized_mode in {"repair", "validate-and-repair"}:

@@ -331,7 +331,10 @@ class PipelineRunManager:
     def list(
         self, *, limit: int = 20, workspace_id: str | None = None
     ) -> list[dict[str, Any]]:
-        """Return the newest public run records, at most ``limit``."""
+        """Return the most recently updated public run records, at most ``limit``.
+
+        Records whose engine is "contract-test" are left out.
+        """
         records = [
             record
             for record in self.store.list(limit=None, workspace_id=workspace_id)
@@ -876,7 +879,9 @@ class PipelineRunManager:
         Secret values are replaced by "[REDACTED]", and each step's log is cut
         to its last 12000 characters. Node events not seen during live
         progress are added. Returns "" when no failure was found, otherwise
-        the last error line, prefixed with the failing node when it is known.
+        the cause chosen by ``_root_failure`` (the last exception line that is
+        not a Dagster wrapper, or a fixed message for a full disk), prefixed
+        with the failing node when it is known.
         """
         validation = response.get("validation_report")
         dagster = validation.get("dagster") if isinstance(validation, dict) else None
@@ -1254,7 +1259,12 @@ class PipelineRunManager:
         error: dict[str, Any] | None = None,
         outputs: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        """Build the versioned result document of a finished run."""
+        """Build the ``result`` document of a finished run (schema ``inlumen.run-result@1``).
+
+        ``started_at`` is added when the run started, ``steps`` when step
+        receipts were kept, and ``error`` when one is given. The run summary
+        takes its output count and error from this document.
+        """
         result = {
             "schema_version": "inlumen.run-result@1",
             "run_id": record["run_id"],

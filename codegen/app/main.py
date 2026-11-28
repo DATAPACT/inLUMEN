@@ -276,7 +276,7 @@ def cached_pipeline_response(
     cache_key: str,
     run_id: str,
 ) -> GeneratePipelineScriptsResponse | None:
-    """Return a cached valid result relabelled for a new run, or None.
+    """Return a cached valid result relabeled for a new run, or None.
 
     Entries expire after ``CODEGEN_PIPELINE_CACHE_TTL_SECONDS`` (default
     3600; 0 turns the cache off). The copy reports zero model usage and marks
@@ -489,8 +489,8 @@ async def run_pipeline_generation_job(
     A new run may take a cached valid result. A resumed run starts at
     ``resume_from_flow_id``, reuses the nodes of ``seed_response`` and is
     never cached. An exception marks the job failed, cancellation marks it
-    cancelled. The provider key is removed from the stored request at the end
-    in every case.
+    cancelled. Whatever the outcome of the generation, the provider key is
+    then removed from the stored request.
     """
     async def update_progress(run: PipelineGenerationRun) -> None:
         update_pipeline_job(
@@ -1051,7 +1051,8 @@ def execution_workload(workspace_id: Annotated[str, Depends(workspace_context)])
             "pending_limit": DEPLOYMENT_PENDING_LIMIT}
 
 
-# The durable receipt of an execution; "interrupted" once its deadline passed.
+# The durable receipt of an execution; a receipt still running after its
+# deadline is reported as "interrupted".
 @app.get("/v1/validate/deployment-bundle/{execution_id}/result", dependencies=SERVICE_AUTH)
 def get_execution_result(execution_id: str, workspace_id: Annotated[str, Depends(workspace_context)]):
     receipt = EXECUTION_STORE.get(scoped_execution_id(execution_id, workspace_id))

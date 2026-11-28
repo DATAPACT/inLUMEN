@@ -42,6 +42,12 @@ class PipelineRunStore:
     """
 
     def __init__(self, database_path: str):
+        """Connect and create the tables and indexes when they are missing.
+
+        ``database_path`` is a database URL (``postgresql://`` uses the
+        psycopg driver), a SQLite file path, or ``:memory:`` for one in-memory
+        SQLite database shared by all threads.
+        """
         self.database_path = database_path
         self._lock = threading.RLock()
         url = _database_url(database_path)
@@ -130,10 +136,11 @@ class PipelineRunStore:
     def get(
         self, run_id: str, workspace_id: str | None = None
     ) -> dict[str, Any] | None:
-        """Return a copy of a run record, or None.
+        """Return a run record, or None.
 
         Without ``workspace_id`` a run of any workspace matches; the runner's
-        own background tasks look up runs this way.
+        own background tasks look up runs this way. The record is a new copy
+        each time; changes reach the database only through ``save``.
         """
         where = "run_id = :run_id"
         parameters: dict[str, Any] = {"run_id": run_id}

@@ -303,7 +303,7 @@ def download_pipeline_run_output(
     )
 
 
-# The executable bundle of the run as a zip, exactly as it was submitted.
+# The executable bundle of the run as a zip; files with unsafe paths are left out.
 @app.get(
     "/v1/pipeline-runs/{run_id}/bundle",
     dependencies=SERVICE_AUTH,

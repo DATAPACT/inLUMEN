@@ -71,7 +71,8 @@ class Neo4jRunSummaryStore:
         """Write one summary; idempotent per ``run_id``.
 
         Returns False when Neo4j is not configured, the summary has no
-        pipeline id, or no PIPELINE node with that id exists. The pipeline's
+        pipeline id, or no PIPELINE node with that id exists; in the last
+        case the summary node has been written all the same. The pipeline's
         ``last_run_*`` fields change only when this run finished at or after
         the run they describe. Neo4j errors are raised to the caller.
         """
@@ -102,6 +103,13 @@ class Neo4jRunSummaryStore:
 
     @staticmethod
     def _write_summary(transaction, summary: dict[str, Any]) -> bool:
+        """Write the summary in one transaction; return True when the PIPELINE node was found.
+
+        The summary node is merged by ``run_id`` before the PIPELINE node is
+        matched, so it is created even when that node is missing. It is linked
+        to the pipeline and, when it exists, to the saved version
+        ``active_version_uid``.
+        """
         record = transaction.run(
             """
             MERGE (run:PIPELINE_RUN_SUMMARY {run_id: $run_id})

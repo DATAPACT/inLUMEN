@@ -225,8 +225,9 @@ class StepCache:
     def record(self, plan: StepCachePlan, receipts: list[dict[str, Any]], *, run_id: str) -> int:
         """Store the results of steps that ran (not reused) for later runs.
 
-        Only cacheable steps that succeeded, whose receipt has an input key and
-        the planned code key, are stored. Returns the number of steps stored.
+        Only cacheable steps that succeeded and were not reused, whose receipt
+        has an input key, the planned code key and a published directory, are
+        stored. Returns the number of steps stored.
         """
         steps_by_flow = {step["flow_id"]: step for step in plan.steps.values()}
         recorded = 0

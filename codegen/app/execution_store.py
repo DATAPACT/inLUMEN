@@ -46,9 +46,10 @@ class ExecutionStore:
     def finish(self, execution_id: str, result: dict, secrets: dict) -> dict:
         """Store the result as completed and return the stored copy.
 
-        Secret values are replaced by "[REDACTED]" in every string and in
-        inline file contents (base64 content is decoded first); the size and
-        checksum of inline files are then recomputed.
+        Secret values are replaced by "[REDACTED]" in every string value
+        (keys are not changed) and in inline file entries, the objects with
+        ``content`` and ``sha256``, whose base64 content is decoded first; the
+        size and checksum of those entries are then recomputed.
         """
         # Receipts are durable. Provider/connector credentials must not enter them.
         def redact(value):

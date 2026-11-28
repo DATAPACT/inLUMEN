@@ -44,8 +44,8 @@ class PipelineExecutionOptions(BaseModel):
     rerun_from: str | None = Field(default=None, min_length=1, max_length=200)
 
 
-# ``runtime_secrets`` are passed to the execution service and never stored;
-# only their names are kept in the run record.
+# ``runtime_secrets`` are passed to the execution service; the runner does not
+# store them, and keeps only their names in the run record.
 class CreatePipelineRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
