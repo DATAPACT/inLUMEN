@@ -3,6 +3,7 @@ import type React from "react";
 /**
  * Props that make a library item usable without a mouse: it is reachable with
  * Tab, announced as a button, and Enter or Space adds it to the canvas.
+ * A held key adds the step once: repeated key events are ignored.
  */
 export function libraryItemKeyboardProps(label: string, add: (() => void) | undefined) {
   if (!add) return {};
@@ -14,6 +15,7 @@ export function libraryItemKeyboardProps(label: string, add: (() => void) | unde
       if (event.target !== event.currentTarget) return;
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
+        if (event.repeat) return;
         add();
       }
     },

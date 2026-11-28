@@ -346,6 +346,14 @@ export function Sidebar({
   const [isSavingOverview, setIsSavingOverview] = useState(false);
   const [overviewSaveError, setOverviewSaveError] = useState("");
   const graphRevision = useSyncExternalStore(subscribePersistence, getGraphRevision);
+  // Read out by screen readers after a step is added from the library.
+  const [addAnnouncement, setAddAnnouncement] = useState({ text: "", id: 0 });
+  const addFromLibrary = onAddNode
+    ? (name: string, nodeType: DragNodeType) => {
+        onAddNode(nodeType);
+        setAddAnnouncement((current) => ({ text: `${name} added to the canvas.`, id: current.id + 1 }));
+      }
+    : undefined;
   const previousOverview = useRef({ context: "", version: "", description: "" });
 
   // --- Deployment artifact state
@@ -749,6 +757,10 @@ export function Sidebar({
   return (
     <>
     <div data-tour="library" className={cn("flex w-64 min-w-0 flex-col overflow-hidden border-r border-border bg-card", className)}>
+      <div aria-live="polite" role="status" className="sr-only" data-testid="library-announcement">
+        {/* A new node on each addition, so that the same text is read again. */}
+        <span key={addAnnouncement.id}>{addAnnouncement.text}</span>
+      </div>
       <Tabs value={activeTab} onValueChange={onTabChange} className="w-full">
         <TabsList className="grid h-12 w-full grid-cols-3 rounded-none border-b border-border p-1">
           <TabsTrigger value="lab" aria-controls="library-tab-panel" className="min-w-0 gap-1 px-1.5 text-xs">
@@ -786,7 +798,7 @@ export function Sidebar({
                       return (
                         <div
                           key={definition.id}
-                          {...libraryItemKeyboardProps(definition.palette.label, onAddNode && (() => onAddNode({
+                          {...libraryItemKeyboardProps(definition.palette.label, addFromLibrary && (() => addFromLibrary(definition.palette.label, {
                             type: 'custom',
                             data: createNodeDataFromDefinition(definition),
                           })))}
@@ -843,7 +855,7 @@ export function Sidebar({
                     return (
                       <div
                         key={plugin.id}
-                        {...libraryItemKeyboardProps(`plugin ${plugin.name}`, onAddNode && (() => onAddNode({
+                        {...libraryItemKeyboardProps(`plugin ${plugin.name}`, addFromLibrary && (() => addFromLibrary(plugin.name, {
                           type: "custom",
                           data: createNodeDataFromPluginTemplate(definition, template),
                         })))}
@@ -931,12 +943,12 @@ export function Sidebar({
                           <span className="shrink-0 text-[10px] text-muted-foreground">
                             {pipeline.interface.inputs.length} in / {pipeline.interface.outputs.length} out
                           </span>
-                          {onAddNode && !pipeline.unavailable_reason && (
+                          {addFromLibrary && !pipeline.unavailable_reason && (
                             // The row holds a second button, so the keyboard path is its own button.
                             <Button type="button" variant="ghost" size="icon" className="h-6 w-6 shrink-0" draggable={false}
                               aria-label={`Add reusable pipeline ${pipeline.name} to the canvas`}
                               onDragStart={(event) => { event.preventDefault(); event.stopPropagation(); }}
-                              onClick={() => onAddNode({ type: "custom", data: definition })}>
+                              onClick={() => addFromLibrary(pipeline.name, { type: "custom", data: definition })}>
                               <Plus className="h-3.5 w-3.5" />
                             </Button>
                           )}

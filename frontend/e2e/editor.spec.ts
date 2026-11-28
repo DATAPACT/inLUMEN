@@ -485,12 +485,23 @@ test('a step can be added from the component library with the keyboard only', as
     await page.keyboard.press('Tab');
   }
   await expect(task).toBeFocused();
-  await page.keyboard.press('Enter');
+  // Holding Enter (repeated key events) adds the step once.
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
   await expect(canvasNodes).toHaveCount(2);
   await expect.poll(() => added.length).toBe(1);
+  // Assistive technology hears which step was added.
+  const announcement = page.getByTestId('library-announcement');
+  await expect(announcement).toHaveAttribute('aria-live', 'polite');
+  await expect(announcement).toHaveText('Task added to the canvas.');
   await page.keyboard.press(' ');
   await expect(canvasNodes).toHaveCount(3);
   await expect.poll(() => added.length).toBe(2);
+  await expect(announcement).toHaveText('Task added to the canvas.');
+  await page.waitForTimeout(300);
+  expect(added).toHaveLength(2);
   // Each new step gets its own place, away from the existing step.
   const places = new Set(added.map(({ x, y }) => `${Math.round(x)},${Math.round(y)}`));
   expect(places.size).toBe(2);
