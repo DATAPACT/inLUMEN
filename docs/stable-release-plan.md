@@ -18,6 +18,21 @@ merge to `main` is deployed, so each pull request below waits for Roberto.
 | Planned | Work is defined and not started |
 | Decision | Cannot start, or cannot be closed, before a decision by Roberto |
 | VM / Roberto | Needs the deployed instance, his account or his data |
+| Known limit | Not changed for 1.0.0; to be stated in the release notes |
+| Optional | Would help; 1.0.0 does not depend on it |
+
+## Words used on this page
+
+- **WS1 to WS10**: the workstreams, listed under [Workstreams](#workstreams).
+- **VM**: the virtual machine that runs the deployed instance.
+- **CORS**: the browser rule that decides which web origins may call the API.
+- **JWKS**: the address where the backend fetches Keycloak's signing keys.
+- **SBOM**: a list of the software inside a container image.
+- **restic**: the backup tool used on the VM.
+- **`ast`**: Python's syntax tree module; used to prove that a change touched only comments.
+- **KPI, SUS**: the project's target figures in the README; SUS is a usability score from a questionnaire.
+- **ServiceCraftBench**: the benchmark dataset of pipeline cases; nothing is tuned on it.
+- **#205, #92, #194, #195**: closed issues (clean-up, tour, invalid edits, cost of small edits); what is left of each is in the [release plan](release-plan.md).
 
 ## Definition of stable
 
@@ -26,7 +41,7 @@ checks that a person or CI can run.
 
 | # | Criterion | Checks |
 |---|---|---|
-| S1 | **Upgrade.** An installation of the last beta and of any 1.x can be upgraded in place and keeps its data | The database records its schema version. CI upgrades a Beta 6 schema and compares it with a fresh one. An upgrade guide exists. One upgrade of a full installation with real kinds of data is recorded |
+| S1 | **Upgrade.** An installation of the last beta and of any 1.x can be upgraded in place and keeps its data | The database records its schema version. CI upgrades a Beta 6 schema and compares it with a fresh one. An upgrade guide exists. One upgrade of a full installation with realistic data is recorded |
 | S2 | **Formats.** Files written by 1.0 are read by every 1.x | Project JSON, bundle manifest, Task package and `/api/v1` each have a version rule, a frozen example in the repository and a test that fails on an incompatible change. A file with an unknown version is refused with a clear message |
 | S3 | **Library.** `inlumen-agents` has a defined public API | Public names are declared and tested, the package is typed, has a changelog and a stability statement, is tested on every declared Python version, and 1.0.0 is on PyPI |
 | S4 | **Security.** Access is refused by default and dependencies are audited | A test proves that every route is protected. No unsafe default in production mode. No internal error text in responses. Python and JavaScript dependencies are audited in CI. The security policy names the supported versions |
@@ -35,7 +50,7 @@ checks that a person or CI can run.
 | S7 | **Error handling.** A failure is shown to the user and logged with a request id | Every API answers errors as JSON. No failed save is silent. Requests have a time limit |
 | S8 | **Documentation and installation.** A new user can install and use the release from the documentation alone | Entry page, requirements, user guide for the main flows, format reference, upgrade guide, troubleshooting, changelog, support and versioning policy. No statement that contradicts the code. No "prerelease" wording. The installation was followed once by hand |
 | S9 | **Deployment and backup.** A release can be deployed, rolled back and restored | A restore from the backup was carried out and recorded. A backup is taken before a migration. Images of a release can be identified by its version |
-| S10 | **Code base.** The repository is organised and explained | One documented folder structure; code moved to it in small pull requests without behaviour change. Modules and public functions say what they are for. No known dead code; duplication and file size reduced as far as decided |
+| S10 | **Code base.** The repository is organised and explained | One documented folder structure; code moved to it in small pull requests without behaviour change. Modules and public functions say what they are for. No known dead code; duplication and file size reduced as decided |
 | S11 | **Release checks.** The gates of the beta releases pass on the candidate | Regression suites, deterministic quickstart, Argo bundle on a local cluster, source archive, user acceptance |
 
 ## Gap for each criterion
@@ -49,9 +64,9 @@ to that commit.
 | Gap | Evidence | State |
 |---|---|---|
 | The database has no schema version and no way to change an existing table. Tables are created with `CREATE TABLE IF NOT EXISTS`; no `ALTER TABLE` exists outside tests | `backend/migrate.py:17-25`, `backend/workspaces/workspace_store.py:95-135` | PR open: #241 (`schema_version` table, numbered steps, 60 s lock limit; a database newer than the code gives a warning, so a rollback can start) |
-| Six tables are created on first use, not by the migration | `docs/releases/beta6/compatibility.md:33` | PR open: #241 |
+| Tables created on first use, not by the migration. The record lists six; #241 found that in production only `installed_plugins` is created on first use | `docs/releases/beta6/compatibility.md:33` | PR open: #241 (the migration creates all 18 tables) |
 | The Beta 5 → Beta 6 schema check was done once by hand; no test repeats it | `docs/releases/beta6/evidence/beta6-2026-11-26/compatibility.json` | PR open: #241 |
-| Stored graphs in Neo4j carry no format version; one unversioned fix-up runs without a direct test | `backend/graph/neo4j_api.py:184`, `:200-215` | PR open: #241 (test only). A graph format version is proposed in that pull request, not built |
+| Stored graphs in Neo4j carry no format version; one unversioned repair step runs without a direct test | `backend/graph/neo4j_api.py:184`, `:200-215` | PR open: #241 (test only). A graph format version is proposed in that pull request, not built |
 | The runner and the code generation service create six tables in the same database that the schema version does not cover | #241, `docs/migrations/README.md` | Known limit, written down in #241 |
 | No release certified an in-place upgrade. Not checked: attached files, node secrets, model settings, reusable pipelines, run history, an authenticated installation with several workspaces, a full stack | `docs/releases/beta6/compatibility.md:3-6`, `:45-50` | Decision 3, then Planned (WS8) |
 | No upgrade guide | no such file | PR open: #246 (`docs/upgrade.md`; it marks each step as checked or not checked) |
@@ -61,7 +76,7 @@ to that commit.
 | Gap | Evidence | State |
 |---|---|---|
 | Project JSON (`inlumen.project@2`): no test validates an exported document against `contracts/v2/project.schema.json`; no saved document is frozen as a fixture. An unknown version is refused (tested) | `frontend/src/features/flow/projectIr.ts:19`, `:183-207`; `projectIr.test.ts:14,56,73` | PR open: #241 |
-| The shipped example is in the older format without a version | `examples/order-summary/pipeline.json` | Reported in #241; unchanged, because the quickstart check depends on it |
+| The shipped example is in the older format without a version | `examples/order-summary/pipeline.json` | Known limit: reported in #241 and unchanged, because the quickstart check depends on it. To convert in WS8 |
 | Bundle import accepts any manifest version that starts with `inlumen.deployment-bundle@` | `backend/export/design_from_artifact.py:36,141` | PR open: #241 |
 | `/api/v1` has an OpenAPI document, but nothing fails when an operation changes | `backend/public_api.py:132`, `:1036` | PR open: #241 |
 | Task package v1 rejects unknown fields; the rule for adding fields in 1.x is not written | `contracts/task-package-v1/schema.json` | PR open: #241 |
@@ -71,7 +86,7 @@ to that commit.
 
 | Gap | Evidence | State |
 |---|---|---|
-| No declared public API: no `__all__`, empty package `__init__` files; no test of the public names | `packages/agents/src/inlumen/__init__.py` | PR open: #244 (`__all__` in 25 modules; a test pins the names and the entry-point signatures) |
+| No declared public API: no `__all__`, empty package `__init__` files; no test of the public names | `packages/agents/src/inlumen/__init__.py` | PR open: #244 (`__all__` in 26 modules, 23 of them new; a test pins the names and the entry-point signatures) |
 | No `py.typed`, no changelog, no stability or deprecation statement | `packages/agents/` | PR open: #244. The stability section is a proposal until Decision 2 |
 | Declared for Python 3.11 and 3.12, tested on 3.11 only | `packages/agents/pyproject.toml:13-14`, `.github/workflows/test-suite.yml:93-108` | PR open: #237 (both versions block) |
 | No lock file; `docker`, `httpx`, `pydantic` and `packaging` have no upper bound | `packages/agents/pyproject.toml:19-37` | PR open: #244 adds `pydantic<3`. No lock file for the library; its resolved environment is audited in #237 |
@@ -79,7 +94,7 @@ to that commit.
 
 ### S4 Security
 
-Found in order: authentication is enforced in production, workspaces are
+Checked and correct: authentication is enforced in production, workspaces are
 isolated, uploads and archives are limited and never extracted to disk, stored
 keys are encrypted, and generated code runs without network, with a read-only
 root and without capabilities. `npm audit` reports no advisory.
@@ -99,18 +114,20 @@ root and without capabilities. `npm audit` reports no advisory.
 
 ### S5 Tests of the main flows
 
-Counted: 550 backend, 200 library, 154 code generation, 33 runner and 270
-frontend unit tests, and 35 browser tests in 14 files. No test is skipped or
+Counted in the source on `main` (`def test_` and `it(`): 550 backend, 200
+library, 154 code generation, 33 runner and 270 frontend unit tests, and 35
+browser tests in 14 files. The test runner reports more (645 backend, 352
+library, 198 code generation), because it also counts parametrised cases. No test is skipped or
 marked as expected to fail. All browser tests use a stand-in API.
 
 | Gap | Evidence | State |
 |---|---|---|
 | No browser test for: design import (bundle, Argo, code ZIP), undo after import, bundle download, run outputs, resume, plugins, a 5xx answer | `frontend/e2e/`; undo at `FlowCanvas.tsx:1293` has no test | PR open: #245 |
-| Five tests never run in CI because no job sets their variable (authenticated files and versions, artifact runtime, Dagster permissions) | `backend/tests/test_authenticated_file_workflow.py:25` and four more | PR open: #237 (three tests now run and pass; the three Dagster permission tests stay off, they need a built image) |
+| Six tests never run in CI because no job sets their variable (authenticated files and versions, input staging, artifact runtime, deployment validation) | `backend/tests/test_authenticated_file_workflow.py:25` and four more | PR open: #237 (three now run and pass; three stay off: the artifact runtime test and two deployment-validation tests, which need a Dagster image) |
 | Coverage is not measured | no configuration | PR open: #237. Measured: backend 67%, code generation 75%, runner 88%, library 70%. The frontend needs a coverage package first |
 | No automated test runs the full stack; `scripts/verify_quickstart.py` is run by hand | `docs/release-plan.md:105` | Planned (WS8): run on the candidate; a CI job is proposed after 1.0 |
 | The generated-pipeline check was never done on the deployed instance | `docs/releases/beta6/verification.md:83-85` | VM / Roberto |
-| The new features since Beta 6 were not all tried in a browser against the application | `docs/release-plan.md`, "New in Beta 7" | Planned (WS8); Decision 1 |
+| The new features since Beta 6 — some were not tried in a browser against the application | `docs/release-plan.md`, "New in Beta 7" | Planned (WS8); Decision 1 |
 
 ### S6 Accessibility and screen width
 
@@ -120,7 +137,7 @@ marked as expected to fail. All browser tests use a stand-in API.
 | One accessibility check, on one state of the editor in the dark theme, without dialogs | `frontend/e2e/editor.spec.ts:48` | PR open: #245 |
 | No accessibility lint | `frontend/eslint.config.js` | PR open: #239 |
 | No layout below 768 px; the smallest supported width is not stated | `pages/Index.tsx:1430-1467` | #245 tests 1024 px and 768 px. At 390 px the editor is not usable. Decision 7 |
-| Not tried with a screen reader | #92 closing comment | Roberto, or a known limit |
+| Not tried with a screen reader | #92 closing comment | VM / Roberto; otherwise stated as a known limit |
 
 ### S7 Error handling
 
@@ -129,7 +146,7 @@ marked as expected to fail. All browser tests use a stand-in API.
 | The four Flask applications have no handler for uncaught errors; only two blueprints have one | `backend/public_api.py:82-98` | PR open: #240 (JSON with a request id; under `/api/v1` the documented error form) |
 | Failures written to the console only: saving node properties, loading model configurations, the chat configuration, deleting secrets | `frontend/src/features/nodes/nodePersistence.ts:30-32`, `pages/Index.tsx:374` | PR open: #239 |
 | Requests have no time limit; the error boundary has no test | `frontend/src/lib/apiFetch.ts:25-62` | PR open: #239 (30 s for reads only; a write is never stopped by the browser, because that does not stop it on the server) |
-| No error tracking or metrics | not present | Out of scope for 1.0 |
+| No error tracking or metrics | not present | Known limit; out of scope for 1.0.0 |
 
 ### S8 Documentation and installation
 
@@ -138,7 +155,7 @@ documentation names exists.
 
 | Gap | Evidence | State |
 |---|---|---|
-| Statements that contradict the code: `INLUMEN_NODE_TIMEOUT_SECONDS` is documented and read nowhere; runner queue default 20 in the text, 50 in the code; `inlumen-agents` "published on PyPI"; a personal path in a cron line; a malformed link | `docs/README.md:387-390`, `:213`; `docs/hardening-and-operations.md:67`; `docs/repository-structure.md:10`; `docs/production-multi-user.md:346` | PR open: #246 (eleven corrections, each checked against the code) |
+| Statements that contradict the code: `INLUMEN_NODE_TIMEOUT_SECONDS` is documented and read nowhere; runner queue default 20 in the text, 50 in the code; `inlumen-agents` "published on PyPI" (corrected in #243); a personal path in a cron line; a malformed link | `docs/README.md:387-390`, `:213`; `docs/hardening-and-operations.md:67`; `docs/repository-structure.md:10`; `docs/production-multi-user.md:346` | PR open: #246 (eleven corrections, each checked against the code) |
 | No README at the repository root | repository root | PR open: #243 |
 | Missing: changelog, upgrade guide, requirements and supported platforms, user guide for the main flows, format reference, troubleshooting, contribution guide | no such files | PR open: #246 |
 | Missing: support and versioning policy | `docs/releases/beta5/plan.md:62-63` | Decision 2. Draft in #246 |
@@ -149,7 +166,7 @@ documentation names exists.
 
 ### S9 Deployment and backup
 
-Found in order: the deployment pulls images first, waits for healthy
+Checked and correct: the deployment pulls images first, waits for healthy
 containers, checks the public health address and rolls back code and images on
 an error; an earlier commit can be deployed by hand.
 
@@ -166,7 +183,7 @@ an error; an earlier commit can be deployed by hand.
 Requested by Roberto on 2026-11-28: a logical folder structure, comments that
 explain the code, and clean-up of dead code, duplication and very large files.
 
-An important limit for this work: a pull request builds the container images
+A limit for this work: a pull request builds the container images
 only when a Dockerfile or a lock file changes. A move that breaks an import
 inside an image is therefore first seen by the image build on `main`, just
 before the deployment. Each move pull request must build the images locally
@@ -175,7 +192,7 @@ and say so.
 | Gap | Evidence | State |
 |---|---|---|
 | No README at the repository root; two index pages (`docs/README.md`, `docs/index.md`) | repository root | PR open: #243 |
-| Release plans, release notes and verification records of the betas lie between the guides: 7 pages in `docs/`, 9 pages and 33 evidence files in `docs/operations/`, 2 in `.github/releases/` | `docs/`, `docs/operations/` | PR open: #243 (50 files moved to `docs/releases/<version>/`, history kept, no broken link) |
+| Release plans, release notes and verification records of the betas lie between the guides: 6 pages in `docs/`, 9 pages and 33 evidence files in `docs/operations/`, 2 in `.github/releases/` | `docs/`, `docs/operations/` | PR open: #243 (50 files moved to `docs/releases/<version>/`, history kept, no broken link) |
 | Files copied by `scripts/sync_shared.py` (5 Python copies, 3 JSON files, 2 contract files) carry no note that they are copies | `scripts/sync_shared.py:13-22`, `shared/leases.py:1` | PR open: #248 (note in each source file); the list of copies is in #243 |
 | `components/` and `features/` in the frontend hold the same domain names (chat, flow, plugins, runs); the rule that separates them is not written. A test lies apart from its component; one folder holds one file | `frontend/src/components/PaletteGroup.test.tsx`, `components/versions/` | PR open: #243 writes the rule and names the 9 files that break it. Moves: Planned (WS7d) |
 | 60 backend test files in one flat folder | `backend/tests/` | Optional (WS7f), last |
@@ -214,22 +231,28 @@ down instead.
 
 | Item | Size | Risk | Recommendation |
 |---|---|---|---|
-| `deployment_artifacts.py` split along its seams (templates, step extraction, Dockerfiles, Argo workflow, Dagster project, run spec), with re-exports so that all 18 importers keep their import path | About 4,500 lines moved, in two pull requests (templates first) | Medium. One test patches the module. A byte comparison of a generated bundle before and after is the check | Do before 1.0 |
+| `deployment_artifacts.py` split into its parts (templates, step extraction, Dockerfiles, Argo workflow, Dagster project, run spec), with re-exports so that all 18 importers keep their import path | About 4,500 lines moved, in two pull requests (templates first) | Medium. One test patches the module. A byte comparison of a generated bundle before and after is the check | Do before 1.0 |
 | Frontend helper moves (table above) | About 1,100 lines moved | Low | Do before 1.0 |
 | `neo4j_api.py`: helpers only (workspace driver, version snapshots, provenance) | About 1,000 lines | Medium; tests patch module globals | After 1.0 |
 | `inlumen_api.py` into blueprints | About 2,500 lines | High: 18 test files name `inlumen_api.<name>` 106 times, mostly as patch targets that would no longer reach moved code | After 1.0 |
 | `FlowCanvas.tsx`, `pages/Index.tsx`, `PropertiesPanel.tsx` into hooks and subcomponents | Not a pure move | High for `FlowCanvas.tsx` and `Index.tsx`: no unit tests, only browser tests | After 1.0, after the browser tests of WS3 are merged |
-| `shared/` as an installed package | About 15 files: a new package, build contexts of three images, both Compose files, three lock files, four CI steps | Medium, to remove 156 copied lines | Do not do. Mark each copy as a copy and keep the `--check` step |
+| `shared/` as an installed package | About 15 files: a new package, build contexts of three images, both Compose files, three lock files, four CI steps | Medium, to remove 156 copied lines | Not advised. Mark each source file (done in #248) and keep the `--check` step |
 
 ### S11 Release checks
 
 The gates of [Beta 6](releases/beta6/plan.md) and the new gates listed in the
 [release plan](release-plan.md) apply to the candidate. None was run for 1.0.
 
+| Gap | Evidence | State |
+|---|---|---|
+| No candidate exists; the release gates were not run | `docs/release-plan.md`, "Release gates" | Planned (WS8); VM / Roberto for the deployed instance and acceptance |
+
 ## Workstreams
 
-Workers ran on Opus 5.5, each in its own worktree on a branch from
-`origin/main`. Two workers never edited the same files. Each pull request was
+Each worker had its own worktree and a branch from `origin/main`, or from the
+branch of the pull request it is stacked on. No two workers edited the same
+file, with one exception: #242 and #244 both change `codegen/uv.lock`, on
+different lines. Each pull request was
 reviewed by a separate agent that received the diff and the goal; the findings
 were fixed by the author and checked again.
 
@@ -242,7 +265,7 @@ were fixed by the author and checked again.
 | WS5 | Library API: declared names, `py.typed`, changelog, stability section | S3 | #244 | PR open |
 | WS6 | Documentation: corrections, requirements, user guide, format reference, upgrade guide, troubleshooting, contribution guide, changelog, draft support policy | S8, S2 | #246 | PR open |
 | WS7a | Code base: release records in `docs/releases/`, root README, repository structure page, one index | S10, S8 | #243 | PR open |
-| WS7b | Code base: wrong and stale comments, dead code, `print()` to logging in `backend/storage/` and `backend/graph/` | S10 | — | Planned, after #240 and #241 are merged (same files) |
+| WS7b | Code base: wrong and stale comments, dead code, `print()` to logging in `backend/storage/` and `backend/graph/` | S10 | — | Planned, after #240, #241 and #248 are merged (same files) |
 | WS7c | Code base: docstrings and comments, one area per pull request, no behaviour change (proved by an equal syntax tree) | S10 | #248 for the runner, the code generation service and `shared/` | PR open for the first area. Backend, library, frontend: Planned, each after the open pull requests of its area are merged |
 | WS7d | Code base: frontend helper moves; unused-code checks switched on | S10 | — | Planned, after #239 and #245 are merged |
 | WS7e | Code base: `deployment_artifacts.py` split with re-exports, two pull requests | S10 | — | Decision 10; after #241 is merged |
@@ -254,21 +277,27 @@ were fixed by the author and checked again.
 ### Order of merges
 
 Every merge is deployed. The order below keeps each deployment small and puts
-the changes with the least effect first. Pull requests on the same line of a
-stack must be merged in the order given.
+the changes with the least effect first.
+
+Note on stacks. Four pull requests build on another one: #246 on #243, #236
+on #246, #247 on #242, and #245 on #239. Merge the lower one first, with
+**Create a merge commit** (a squash merge breaks the pull request stacked on
+it). The repository does not delete merged branches by itself, so after each
+of these merges set the base of the next pull request to `main` (#246, #236
+and #247 have another pull request's branch as base; #245 already has `main`).
 
 | Step | Pull request | What it changes at run time | Before the merge |
 |---|---|---|---|
-| 1 | #237 CI checks | Nothing. New CI jobs; the audit reports only | — |
-| 2 | #243, then #246 (stacked) | Nothing. Documentation | After #243 is merged, set the base of #246 to `main` if GitHub does not do it |
-| 3 | #236 this plan (stacked on #246) | Nothing | Same note for the base |
-| 4 | #248 comments, runner and code generation service | Nothing; the syntax tree is equal. The images of both services are first built on `main` | — |
-| 5 | #244 library API | Nothing at run time. `pydantic<3` in the library; one lock line | — |
-| 6 | #241 schema version and format tests | The first deployment creates the table `schema_version` (and `installed_plugins` if no plugin was ever installed). Bundle manifests newer than `@3` are refused on import | — |
-| 7 | #240 backend hardening | Error answers become JSON with a request id; 5xx answers carry a fixed text; `/api/admin/` needs the admin role by rule | — |
-| 8 | #242 dependency upgrades, then #247 pillow 13 (stacked) | Flask 3.1.3, Werkzeug 3.1.9, pyjwt 2.15.0, urllib3 2.8.0 and others in the backend image | **Check first:** `curl -sI "$KEYCLOAK_JWKS_URL"` on the backend host must answer `200`. pyjwt 2.15.0 does not follow redirects when it fetches the signing keys; with a redirect every login fails. #244 and #242 both edit `codegen/uv.lock` on different lines; after the second, `uv lock --check --project codegen` must pass |
-| 9 | #239, then #245 (stacked) | Keyboard access to the library; error messages that were silent; a 30 s limit for read requests | — |
-| 10 | #238 Dependabot and CodeQL | Dependabot opens pull requests by itself | Decision 8 |
+| 1 | #237 CI checks | Nothing. New CI jobs; the audit and the lint report only, so nothing turns red | — |
+| 2 | #243, then #246 (stacked) | Nothing. Documentation | See the note on stacks below |
+| 3 | #236 this plan (stacked on #246) | Nothing | See the note on stacks below |
+| 4 | #248 comments, runner and code generation service | Nothing; the syntax tree is equal. The images of the runner, the code generation service and the backend (one regenerated copy) are first built on `main` | — |
+| 5 | #244 library API | Nothing at run time. `pydantic<3` in the library; one lock line, so the code generation image is rebuilt | — |
+| 6 | #241 schema version and format tests | The first deployment creates the table `schema_version` (and `installed_plugins` if no plugin was ever installed). Bundle manifests newer than `@3` are refused on import. If the migration waits more than 60 s for a lock, it fails and the deployment rolls back | **Run the backup by hand first** (`scripts/backup_vm.sh`): this is the first migration with a version, and no backup is taken automatically before a migration |
+| 7 | #240 backend hardening | Uncaught errors are answered as JSON with a request id. Answers with status 500 or higher carry a fixed text; the cause is in the server log. Refusals of the code generation service with status 400, 404, 409, 413, 422 or 429 keep their status and text (before: 500 or 502). Errors under `/api/v1` use the documented error form. The `/health` answers of the graph and storage applications with status 503 use `error` and `code` in place of `details`. `/api/admin/` needs the admin role by rule. With authentication on and no `CORS_ALLOWED_ORIGINS` the backend refuses to start; production is not affected, because `docker-compose-prod.yml` sets it from `INLUMEN_PUBLIC_URL` | — |
+| 8 | #242 dependency upgrades, then #247 pillow 13 (stacked) | Backend image: Flask 3.1.3, Werkzeug 3.1.9, pyjwt 2.15.0, urllib3 2.8.0, certifi, opentelemetry-api, pip, setuptools, and with #247 pillow 13.0.0. Code generation image: certifi, urllib3. Runner image: certifi. After a key rotation in Keycloak the backend can answer 401 for up to 30 s. A form body of 600 kB is now accepted | **Check first:** on the backend host, `curl -sI "$KEYCLOAK_JWKS_URL"` must answer `200`. This is the address where the backend fetches Keycloak's signing keys. pyjwt 2.15.0 does not follow redirects there; with a redirect, every request that checks a token is answered with 503. Also before merging #242: update its branch from `main` (after #244) and wait for the "Code generation service" check, because #244 and #242 both edit `codegen/uv.lock` |
+| 9 | #239, then #245 (#245 contains the commits of #239) | Keyboard access to the library; messages for failures that were silent; a 30 s limit for read requests; corrected names and roles for assistive technology; two heading colours in the graph change preview | — |
+| 10 | #238 Dependabot and CodeQL | Dependabot opens pull requests by itself; two CodeQL checks run on every pull request | Decision 8 |
 
 All thirteen branches were merged together in a scratch worktree without a
 conflict. On ten of them (all except #247, #248 and this plan) the full suite
@@ -326,8 +355,8 @@ reviewed and green on 2026-11-28. None is merged.
 ### 2. Decisions
 
 Decisions 1 to 16 above. Those that block work: 1 (a release before 1.0.0),
-2 (what 1.x promises), 3 (upgrade from Beta 6), 9 (deployment and backup) and
-10 (code base splits).
+2 (what 1.x promises), 3 (upgrade from Beta 6), 8 (the merge of #238),
+9 (deployment and backup) and 10 (code base splits).
 
 ### 3. Work that is planned and not started
 
@@ -340,7 +369,11 @@ Decisions 1 to 16 above. Those that block work: 1 (a release before 1.0.0),
 | The 15 ruff findings (12 backend, 2 library, 1 script); then the lint can block | Merges of #240, #241, #244 |
 | The frontend shows the request id of a failed request | Merges of #239, #240 |
 | The `dark:` style variant never applies (`frontend/src/index.css:10`); the primary button colour has a contrast of 3.56:1 and 3.77:1, 4.5:1 is needed | A decision on the colours; found by #239 and #245 |
-| Coverage for the frontend; the three Dagster permission tests in CI | A package change in `frontend/`; a built image in CI |
+| Coverage for the frontend; the three tests that need a Dagster image in CI | A package change in `frontend/`; a built image in CI |
+| Image scan and list of image contents (SBOM); actions pinned by commit | Proposals in #237; not started |
+| A format version for stored graphs | Proposal in #241; not started |
+| The shipped example `examples/order-summary/pipeline.json` converted to the current Project JSON version | WS8, with the quickstart check |
+| `docs/upgrade.md` names the CORS setting that #240 makes required with authentication | Merge of #240; WS8 |
 | Documentation that names open pull requests (`docs/reference/formats.md`, `docs/upgrade.md`) is brought to the merged state | WS8 |
 | WS8: release preparation and the checks on the candidate | Everything above |
 
@@ -362,13 +395,15 @@ the pull request named:
 
 - The JWKS address check before #242 (step 8 above).
 - A restore from the backup, and a copy of the backup outside the VM.
-- The upgrade of one Beta 6 installation with real kinds of data (Decision 3).
+- The upgrade of one Beta 6 installation with realistic data (Decision 3).
 - One generated pipeline designed, run and exported on the deployed instance;
   the tour on the deployed instance.
 - The installation followed once by hand; one run on x86-64 Linux.
 - A look at the interface with a screen reader, or a statement that this was
   not done.
-- Repository settings: secret scanning, push protection, branch protection.
+- Repository settings: secret scanning, push protection, branch protection,
+  and Dependabot security updates (off today).
+- The `inlumen_tools` network on the VM (Decision 11).
 - `inlumen-agents`: 1.0.0b6 is still not on PyPI; 1.0.0 is published with the
   release.
 - User acceptance, the tag, the release and the milestone.
