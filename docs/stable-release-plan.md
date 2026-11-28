@@ -3,8 +3,10 @@
 Written 2026-11-28 against `main` at `104c00f`; states last updated 2026-11-28 after two rounds of work. This page defines what
 "stable" means for inLUMEN as criteria that can be checked, records the gap
 for each criterion with its evidence, and lists the work that closes the gaps.
-It is a **proposal**: the decisions in [Decisions for Roberto](#decisions-for-roberto)
-are open. The plan for the next beta is in the [release plan](release-plan.md).
+On 2026-11-28 Roberto delegated the open decisions to the orchestrating agent
+(Claude Fable 5.2); they are recorded under [Decisions](#decisions) and can be
+changed by him at any time. The plan for the next beta is in the
+[release plan](release-plan.md).
 
 Nothing on this page was merged, tagged or published by writing it. Every
 merge to `main` is deployed, so each pull request below waits for Roberto.
@@ -16,6 +18,7 @@ merge to `main` is deployed, so each pull request below waits for Roberto.
 | Met | Checked on `main`; the evidence is named |
 | PR open | A pull request closes the gap. It was reviewed by a separate agent, the findings were fixed, and its checks pass. It is not merged |
 | Planned | Work is defined and not started |
+| In progress | A worker has started; no pull request is ready yet |
 | Decision | Cannot start, or cannot be closed, before a decision by Roberto |
 | VM / Roberto | Needs the deployed instance, his account or his data |
 | Known limit | Not changed for 1.0.0; to be stated in the release notes |
@@ -268,7 +271,7 @@ were fixed by the author and checked again.
 | WS7b | Code base: wrong and stale comments, dead code, `print()` to logging in `backend/storage/` and `backend/graph/` | S10 | — | Planned, after #240, #241 and #248 are merged (same files) |
 | WS7c | Code base: docstrings and comments, one area per pull request, no behaviour change (proved by an equal syntax tree) | S10 | #248 for the runner, the code generation service and `shared/` | PR open for the first area. Backend, library, frontend: Planned, each after the open pull requests of its area are merged |
 | WS7d | Code base: frontend helper moves; unused-code checks switched on | S10 | — | Planned, after #239 and #245 are merged |
-| WS7e | Code base: `deployment_artifacts.py` split with re-exports, two pull requests | S10 | — | Decision 10; after #241 is merged |
+| WS7e | Code base: `deployment_artifacts.py` split with re-exports, two pull requests | S10 | — | In progress (round 3) |
 | WS7f | Code base: backend tests into folders by area | S10 | — | Optional, last |
 | WS8 | Release preparation: versions, "prerelease" wording (the places are listed in #246), release notes, verification record, compatibility statement, the checks on the candidate | S1, S5, S8, S11 | — | Planned, last; Decisions 1 to 6 |
 | WS9 | Sandbox user and options; backup before a migration; release image tags | S4, S9 | — | Decision 9; needs a real-model run to confirm that generated pipelines still run |
@@ -322,28 +325,30 @@ audit steps block (the lines are named in #247).
   template (#59): reminders, not planned.
 - Tuning of prompts or code generation on ServiceCraftBench cases.
 
-## Decisions for Roberto
+## Decisions
 
-Each has a recommendation. Work that does not depend on a decision has started.
+Roberto delegated these decisions on 2026-11-28. Each was taken as recommended
+in the earlier version of this page. A decision does not merge, tag or publish
+anything: those steps stay with Roberto.
 
-| # | Question | Recommendation |
-|---|---|---|
-| 1 | Is Beta 7 released before 1.0.0, and under which name? | Yes, as a release candidate: publish what is on `main` after the round 1 and 2 pull requests as `v1.0.0-rc.1` instead of `beta.7`. It carries the features merged since Beta 6, whose browser checks are still open, and gives one release on which the upgrade and the deployed-instance checks are done before 1.0.0 |
-| 2 | What does 1.x promise? | Stable in 1.x: Project JSON `@2`, artifact contract v4 and bundle manifest `@3`, Task package v1, `/api/v1`, the declared API of `inlumen-agents`, and an in-place upgrade from every 1.x. Not promised: the internal routes used by the frontend, generated code being identical between versions, model quality. Security fixes for the latest 1.x only |
-| 3 | Is an in-place upgrade from Beta 6 certified? | Yes, once: with WS2 merged, upgrade one Beta 6 installation that holds attached files, a node secret, model settings, a reusable pipeline, run history and two workspaces, and record it. Without this, 1.0.0 states that only a fresh installation is supported, which is weak for a stable release |
-| 4 | Which KPIs of the README must be measured before 1.0.0, and on what data? | Deployment success rate only (share of generated designs that run), on `evals/pipeline-intents`, one repetition. Accuracy needs ServiceCraftBench (Decision 5); the SUS score needs users; compliance depends on #9 |
-| 5 | Is a ServiceCraftBench run needed before the tag? | One run on the candidate, one repetition, results reported and nothing tuned on it. It is the only check of new designs after #232 |
-| 6 | Is a measurement on the self-hosted model needed? | Only if the self-hosted model is named as supported in 1.0.0. Otherwise state that 1.0.0 was measured with `openai/gpt-oss-120b` only |
-| 7 | Smallest supported screen width | 1024 px, stated in the requirements; 768 px is tested and works with small defects (one label runs under a button). At 390 px the editor is not usable |
-| 8 | Dependabot and CodeQL (#238) | Merge. Dependabot then opens about 2 to 5 grouped pull requests a week and up to 4 for base images a month; each still needs a merge by Roberto, and each merge deploys. The backend lock is not covered and is upgraded by hand |
-| 9 | Deployment: an approval step before production, a backup before each migration, images tagged with the release version, a backup copy outside the VM, a restore drill | Restore drill and outside copy before 1.0.0 (they need the VM). Backup before a migration only when the schema version changes. Release image tags with the tag workflow. Approval step: not needed while Roberto merges every pull request himself |
-| 10 | Code base (reopens two items of #205): split the seven largest files, and make `shared/` an installed package | Before 1.0: split `deployment_artifacts.py` with re-exports (about 4,500 lines moved, medium risk) and move the frontend helper functions (about 1,100 lines, low risk). After 1.0: `inlumen_api.py`, `neo4j_api.py` and the three large components (high risk; tests patch these modules or do not exist). `shared/` as a package: no. Sizes and risks are in the table under S10. No worker starts on the splits before this decision |
-| 11 | Private tool network (`inlumen_tools`) on the VM | Create it; without it plugin tools on a private address are unreachable from a run on the deployed instance |
-| 12 | May stored chat messages be read to measure the share of plain edits? | No. Not needed for 1.0.0; they may hold personal data |
-| 13 | Does the tour ship as it is? | Yes, with its limits listed in the release notes |
-| 14 | Undo every turn that ends invalid after a flagged edit; may a user leave the canvas invalid on purpose? | Keep today's behaviour for 1.0.0; both change what the design agent does and need their own measurement |
-| 15 | Milestone | One milestone `v1.0.0`; Roberto creates it. The closed issues stay where they are |
-| 16 | Colours: the primary button fails the contrast check in both themes, and the `dark:` style variant never applies | Darken the primary button colour until it reaches 4.5:1, in its own pull request with screenshots. Remove the 15 unused `dark:` classes instead of switching the variant on |
+| # | Question | Decided | Follows from it |
+|---|---|---|---|
+| 1 | Is Beta 7 released before 1.0.0, and under which name? | Yes, as a release candidate `v1.0.0-rc.1`, in place of `beta.7`. The upgrade check and the checks on the deployed instance are done on it | WS8 prepares the candidate. The tag and the release are made by Roberto |
+| 2 | What does 1.x promise? | Stable in 1.x: Project JSON `@2`, artifact contract v4 and bundle manifest `@3`, Task package v1, `/api/v1`, the declared API of `inlumen-agents`, and an in-place upgrade from every 1.x. Not promised: the internal routes used by the frontend, generated code being identical between versions, model quality. Security fixes for the latest 1.x only | The support policy, the security policy and the stability section of the library lose their "proposal" mark (WS6b) |
+| 3 | Is an in-place upgrade from Beta 6 certified? | Yes, once, on a separate local installation of Beta 6 that holds attached files, a node secret, model settings, a reusable pipeline, run history and two workspaces | WS8 |
+| 4 | Which KPIs must be measured before 1.0.0? | Deployment success rate only, on `evals/pipeline-intents`, one repetition | WS8, on the candidate |
+| 5 | Is a ServiceCraftBench run needed before the tag? | One run on the candidate with three pipelines and one repetition. Results are reported; nothing is tuned on them | WS8, on the candidate |
+| 6 | Is a measurement on the self-hosted model needed? | No. 1.0.0 states that it was measured with `openai/gpt-oss-120b` only | Release notes |
+| 7 | Smallest supported screen width | 1024 px, stated in the requirements. 768 px is tested and works with small defects | WS6b |
+| 8 | Dependabot and CodeQL (#238) | Merge, last in the order | Step 10 of the merge order |
+| 9 | Deployment and backup | A backup is taken before a migration when the schema version changes. Images of a release carry its version. No approval step while Roberto merges every pull request himself. Restore drill and a backup copy outside the VM before 1.0.0 | WS9. The drill and the outside copy need the VM (Roberto) |
+| 10 | Code base (two items of #205) | Before 1.0: `deployment_artifacts.py` is split with re-exports, and the frontend helper functions are moved. After 1.0: `inlumen_api.py`, `neo4j_api.py` and the three large components. `shared/` does not become a package | WS7d, WS7e |
+| 11 | Private tool network (`inlumen_tools`) on the VM | Create it | WS9 looks at whether the deployment script can create it; otherwise Roberto, on the VM |
+| 12 | May stored chat messages be read to measure the share of plain edits? | No | — |
+| 13 | Does the tour ship as it is? | Yes, with its limits listed in the release notes | Release notes |
+| 14 | Undo every turn that ends invalid after a flagged edit; may a user leave the canvas invalid on purpose? | Today's behaviour is kept for 1.0.0 | — |
+| 15 | Milestone | One milestone `v1.0.0`; Roberto creates it | Roberto |
+| 16 | Colours | The primary button colour is darkened to a contrast of 4.5:1; the 15 unused `dark:` classes are removed | WS7d |
 
 ## What remains before the 1.0.0 tag
 
@@ -354,9 +359,7 @@ reviewed and green on 2026-11-28. None is merged.
 
 ### 2. Decisions
 
-Decisions 1 to 16 above. Those that block work: 1 (a release before 1.0.0),
-2 (what 1.x promises), 3 (upgrade from Beta 6), 8 (the merge of #238),
-9 (deployment and backup) and 10 (code base splits).
+None is open. They were delegated and are recorded under [Decisions](#decisions).
 
 ### 3. Work that is planned and not started
 
