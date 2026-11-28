@@ -199,8 +199,9 @@ async def generate_dockerfiles_with_agent(
             codegen_dockerfiles.append(dockerfile)
             continue
 
-        # Codegen runtime: the generated_artifact record first, then the
-        # attached main.py/requirements.txt/node-manifest.json trio.
+        # Codegen runtime. With require_attached_runtime only the attached
+        # main.py/requirements.txt/node-manifest.json files are used; otherwise
+        # the generated_artifact record first, then those attached files.
         codegen_artifact = (
             _codegen_artifact_from_persisted_files(step)
             if require_attached_runtime

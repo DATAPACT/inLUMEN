@@ -30,7 +30,12 @@ class WorkspaceStoreError(RuntimeError):
 
 
 class WorkspaceAccessDenied(WorkspaceStoreError):
-    """The user is not a member of the requested workspace; routes answer 404."""
+    """The user may not use the requested workspace, or owns no tenant.
+
+    require_auth answers 404 when resolve_principal raises it. create_workspace
+    raises it when the user owns no tenant; POST /api/workspaces does not catch
+    that case, so it ends in a 500.
+    """
 
     pass
 
@@ -212,12 +217,14 @@ def resolve_principal(
 ) -> Principal:
     """Map validated token claims to a Principal in the requested or default workspace.
 
-    With DATABASE_URL, upserts the user and, on first login, creates a tenant
-    and a "Personal workspace" owned by the user (under a per-user advisory
-    lock). Without DATABASE_URL (not allowed in production), ids are derived
-    from issuer and subject and the role is always owner. Raises
+    With DATABASE_URL, upserts the user and, whenever the user has no
+    workspace membership (not only on first login), creates a tenant and a
+    "Personal workspace" owned by the user (under a per-user advisory lock).
+    Without DATABASE_URL (not allowed in production), ids are derived from
+    issuer and subject and the role is always owner. Raises
     WorkspaceAccessDenied when the user is not a member of the requested
-    workspace, and WorkspaceStoreError for missing claims or database errors.
+    workspace, and WorkspaceStoreError for missing claims or when the database
+    connection fails; errors of the queries themselves are not wrapped.
     """
     issuer = str(
         claims.get("iss")

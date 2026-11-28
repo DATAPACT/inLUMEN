@@ -858,9 +858,11 @@ def _codegen_http_error(exc: HTTPError, http_request: Request):
 def _post_codegen_request(payload: dict[str, Any]) -> dict[str, Any]:
     """POST a node-script request to the codegen service and return its JSON.
 
-    Raises ProviderRequestError on an HTTP error and RuntimeError when the
-    service cannot be reached or does not answer with a JSON object. Times out
-    after ``CODEGEN_NODE_REQUEST_TIMEOUT_SECONDS``.
+    Raises ProviderRequestError on an HTTP error, RuntimeError when the
+    service cannot be reached (URLError) or answers JSON that is not an object.
+    An answer that is not JSON raises json.JSONDecodeError, and a read that
+    exceeds ``CODEGEN_NODE_REQUEST_TIMEOUT_SECONDS`` raises TimeoutError; both
+    are not converted.
     """
     encoded, headers = _codegen_request_parts(payload)
     http_request = Request(
@@ -2828,8 +2830,11 @@ def workspace_clear_all():
     """POST: clear the whole workspace while holding the chat workspace lock.
 
     A ConversationError (409 by default, for example while a chat request is
-    still pending) or an unavailable conversation store (503) stops the reset
-    before anything is cleared; see ``_clear_workspace_stores``.
+    still pending) or an unavailable conversation store (503) raised while
+    ``clear_guard`` is entered stops the reset before anything is cleared. A
+    SQLAlchemyError from ``clear_locked`` or from the commit when the guard
+    exits comes after the graph, the MinIO buckets and the runner runs were
+    cleared; the answer is still the same 503. See ``_clear_workspace_stores``.
     """
     if request.method == "OPTIONS":
         return _preflight_response()

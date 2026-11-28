@@ -164,8 +164,9 @@ def minio_remove_file():
 def minio_clear_bucket():
     """DELETE: remove the bucket of node ``bucket_id`` with all its objects.
 
-    remove_bucket logs its errors instead of raising, so the answer is 200
-    even when the bucket could not be removed.
+    remove_bucket lists only top-level objects; with nested objects the bucket
+    removal fails. remove_bucket logs its errors instead of raising, so the
+    answer is 200 even when the bucket could not be removed.
     """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
@@ -287,7 +288,11 @@ def minio_create_bucket():
 @app.route('/minio_get_object', methods=['GET'])
 @require_auth
 def minio_get_object():
-    """GET: fetch ``prefix + object_name`` from ``bucket_name`` (404 when not in the workspace)."""
+    """GET: fetch ``prefix + object_name`` from ``bucket_name`` (404 when not in the workspace).
+
+    ``jsonify`` cannot serialise the MinIO response object, so a found object
+    always ends in a server error.
+    """
     bucket_name = request.args.get('bucket_name')
     if not bucket_belongs_to_workspace(bucket_name):
         return jsonify({'status': 404, 'error': 'bucket not found'}), 404

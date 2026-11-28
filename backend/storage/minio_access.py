@@ -55,10 +55,12 @@ def create_bucket(bucket_name):
 
 def remove_bucket(bucket_name):
     '''
-        Remove every object in the bucket, then the bucket itself.
+        Remove the top-level objects of the bucket, then the bucket itself.
 
-        Errors are logged and not raised, so the caller cannot tell whether
-        the bucket is gone.
+        Objects are listed without ``recursive=True``, so objects under a
+        prefix (for example ``.generated/...``) are not removed, and the bucket
+        removal then fails. Errors are logged and not raised, so the caller
+        cannot tell whether the bucket is gone.
     '''
     global client
     try:

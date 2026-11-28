@@ -17,7 +17,8 @@ def required_permission(method: str, path: str) -> str:
     """Return the permission ("read", "run", "edit" or "admin") a request needs.
 
     Safe methods need read; clearing the workspace or all runs needs admin;
-    other writes under /api/pipeline-runs need run; any other write needs edit.
+    other writes to /api/pipeline-runs or /api/pipeline-runs/<id> (one level,
+    not deeper paths) need run; any other write needs edit.
     """
     if method in {"GET", "HEAD", "OPTIONS"}:
         return "read"
