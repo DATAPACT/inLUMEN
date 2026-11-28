@@ -17,7 +17,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(ROOT / "examples" / "plugins"))
 
-import plugins  # noqa: E402
+# Imported first for its side effect: it registers the backend plugin store
+# as the process-wide plugin source.
+import plugins  # noqa: E402, F401
 import inlumen.contracts.plugins as plugin_lookup  # noqa: E402
 from inlumen.contracts.artifact_runtime import validate_result  # noqa: E402
 from inlumen.contracts.connector_catalog import (  # noqa: E402

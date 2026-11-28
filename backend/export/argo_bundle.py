@@ -777,7 +777,7 @@ def readme_section(plan: ArgoBundlePlan) -> str:
         else ""
     )
     option_sections = [
-        f"""**CPU and memory.** Each step requests, and is limited to, the CPU and memory of its resource profile, the same profiles inLUMEN uses for local runs: `lightweight` (1 CPU, 1 GiB), `standard` (2 CPU, 2 GiB, for data-processing packages such as pandas) and `ml_cpu` (4 CPU, 4 GiB, for model steps and packages such as torch). A node can declare its own `cpu`, `memory` and `gpu` under `capabilities.resources` in its `node-manifest.json`; those values win. To change them for a cluster, edit `resources:` in the workflow files (they are plain YAML). A step stays `Pending` with `Insufficient cpu` or `Insufficient memory` when no node has that much free."""
+        """**CPU and memory.** Each step requests, and is limited to, the CPU and memory of its resource profile, the same profiles inLUMEN uses for local runs: `lightweight` (1 CPU, 1 GiB), `standard` (2 CPU, 2 GiB, for data-processing packages such as pandas) and `ml_cpu` (4 CPU, 4 GiB, for model steps and packages such as torch). A node can declare its own `cpu`, `memory` and `gpu` under `capabilities.resources` in its `node-manifest.json`; those values win. To change them for a cluster, edit `resources:` in the workflow files (they are plain YAML). A step stays `Pending` with `Insufficient cpu` or `Insufficient memory` when no node has that much free."""
     ]
     if plan.gpu:
         option_sections.append(
