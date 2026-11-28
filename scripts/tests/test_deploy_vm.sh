@@ -12,7 +12,7 @@
 # Scenarios: no pending schema step; pending step with a good backup; pending
 # step with a failed backup; database not reachable (with a failed and with a
 # good backup); a backup that does not finish in time; the weekly backup on
-# its own.
+# its own; the network for plugin tools.
 set -uo pipefail
 
 REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -106,7 +106,15 @@ case "$1" in
       *Config.Image*) image_for "${4#id-}" ;;
     esac ;;
   image) exit 0 ;;
-  network) exit 0 ;;
+  network)
+    case "$2" in
+      inspect)
+        [ -f "$STATE/network-${*: -1}" ] || { echo "Error: No such network" >&2; exit 1; }
+        echo "${*: -1}" ;;
+      create)
+        [ "${STUB_NETWORK_CREATE_FAIL:-}" = 1 ] && exit 1
+        touch "$STATE/network-${*: -1}"; echo "network-id" ;;
+    esac ;;
   ps)
     case "$*" in
       *service=postgres*) echo pg-id ;;
@@ -177,7 +185,7 @@ setup() {  # setup <name>
   make_stubs "$CASE/bin"
   export PATH="$CASE/bin:$ORIGINAL_PATH"
   export INLUMEN_HEALTH_TIMEOUT=5
-  unset STUB_PENDING_EXIT STUB_BACKUP_FAIL INLUMEN_BACKUP_TIMEOUT INLUMEN_HEALTH_URL
+  unset STUB_PENDING_EXIT STUB_BACKUP_FAIL STUB_NETWORK_CREATE_FAIL INLUMEN_BACKUP_TIMEOUT INLUMEN_HEALTH_URL
 }
 
 # Runs the deploy script and stores its exit code and output.
@@ -295,6 +303,50 @@ if [ -n "$REAL_TIMEOUT" ]; then
 else
   echo "- SKIPPED: backup time limit (no timeout command on this system)"
 fi
+
+before=$FAILURES
+setup "tool network missing: created once, before anything else changes"
+export STUB_PENDING_EXIT=0
+deploy
+expect_deployed
+assert_log "^docker network create --driver bridge inlumen_tools$" "the network is created"
+assert_before "^docker network create" "^git fetch"
+[ -f "$STATE/network-inlumen_tools" ] || fail "the network exists afterwards"
+echo "$PREV" >"$STATE/head"
+rm -f "$STATE/up"
+: >"$CALLS"
+deploy
+assert_equal "$STATUS" 0 "exit code of the second deploy"
+assert_log "^docker network inspect --format \{\{.Name\}\} inlumen_tools$" "the second deploy looks for the network"
+refute_log "^docker network create" "an existing network is left as it is"
+show_output_on_failure "$before"
+
+before=$FAILURES
+setup "tool network named in .env.production"
+export STUB_PENDING_EXIT=0
+printf 'POSTGRES_USER=inlumen\nINLUMEN_RUN_TOOL_NETWORK=team_tools\n' >"$INLUMEN_DEPLOY_DIR/.env.production"
+deploy
+expect_deployed
+assert_log "^docker network create --driver bridge team_tools$" "the configured name is used"
+refute_log "inlumen_tools" "the default name is not used"
+show_output_on_failure "$before"
+
+before=$FAILURES
+setup "tool network cannot be created: logged, deploy goes on"
+export STUB_PENDING_EXIT=0 STUB_NETWORK_CREATE_FAIL=1
+deploy
+expect_deployed
+grep -q "Could not create the Docker network inlumen_tools" "$CASE/out.log" || fail "the log says the network is missing"
+show_output_on_failure "$before"
+
+before=$FAILURES
+setup "tool network setting that is not a name: not created, deploy goes on"
+export STUB_PENDING_EXIT=0
+printf 'INLUMEN_RUN_TOOL_NETWORK=bad name;x\n' >"$INLUMEN_DEPLOY_DIR/.env.production"
+deploy
+expect_deployed
+refute_log "^docker network" "no network command runs"
+show_output_on_failure "$before"
 
 before=$FAILURES
 setup "weekly backup on its own: takes the lock, tag weekly, retention per tag"

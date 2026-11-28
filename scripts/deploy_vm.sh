@@ -23,6 +23,12 @@
 # Only the four application containers restart; the databases keep running.
 # The backup of step 2 stops Neo4j for the seconds of its copy.
 #
+# Before step 1 the script creates the Docker network for plugin tools on a
+# private address if it does not exist (INLUMEN_RUN_TOOL_NETWORK in
+# .env.production, default inlumen_tools; see docs/plugins.md). No running
+# container is attached to it; pipeline runs started later join it. A failure
+# here is logged and does not stop the deploy.
+#
 # Settings (environment):
 #   INLUMEN_DEPLOY_DIR      checkout with docker-compose-prod.yml and
 #                           .env.production (required)
@@ -120,6 +126,28 @@ record() {  # record <result>
     '{commit: $commit, previous_commit: $previous, result: $result, by: $by, run: $run}' >"$file"
   log "Recorded $file"
 }
+
+# Private network for plugin tools. The code generation service attaches each
+# pipeline run to it when it exists (codegen/app/deployment_validation.py).
+ensure_tool_network() {
+  local name
+  name=$(sed -n 's/^INLUMEN_RUN_TOOL_NETWORK=//p' .env.production | tail -1)
+  name="${name:-inlumen_tools}"
+  if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+    log "INLUMEN_RUN_TOOL_NETWORK '$name' is not a network name; not created"
+    return 0
+  fi
+  # inspect also matches an ID prefix, so compare the name it returns.
+  if [ "$(docker network inspect --format '{{.Name}}' "$name" 2>/dev/null)" = "$name" ]; then
+    return 0
+  fi
+  if docker network create --driver bridge "$name" >/dev/null; then
+    log "Created the Docker network $name for plugin tools"
+  else
+    log "Could not create the Docker network $name; pipeline runs keep Docker's default network"
+  fi
+}
+ensure_tool_network
 
 PREV_HEAD=$(git rev-parse HEAD)
 PREV_ENV=$(mktemp)
