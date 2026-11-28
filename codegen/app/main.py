@@ -1,3 +1,13 @@
+"""FastAPI app of the code generation service.
+
+The backend calls it to generate and validate node and pipeline scripts
+(inlumen.codegen in packages/agents), and the backend and the runner call it to
+validate and execute deployment bundles (deployment_validation). Generation
+jobs are kept in memory and in job_store, with worker leases (leases) for
+recovery across restarts and replicas; executions get durable receipts
+(execution_store). Routes that had no docstring get comments instead, because
+FastAPI copies a route docstring into the served OpenAPI document.
+"""
 import asyncio
 import hashlib
 import json
@@ -70,6 +80,7 @@ GENERATION_LEASES = WorkerLeases(PIPELINE_JOB_STORE._engine, "codegen")
 PIPELINE_GENERATION_JOBS: dict[str, dict[str, Any]] = PIPELINE_JOB_STORE.load_all()
 PIPELINE_GENERATION_TASKS: dict[str, asyncio.Task[None]] = {}
 PIPELINE_GENERATION_PURGED_RUN_IDS: set[str] = set()
+# Valid pipeline results of this process: cache key -> (monotonic time, response).
 PIPELINE_GENERATION_CACHE: OrderedDict[str, tuple[float, dict[str, Any]]] = (
     OrderedDict()
 )
@@ -77,6 +88,7 @@ PIPELINE_CACHE_SCHEMA_VERSION = "pipeline-first-v9-ai-runtime-artifacts"
 
 @asynccontextmanager
 async def lifespan(_app):
+    """Recover generation jobs every 20 seconds; cancel pending executions at shutdown."""
     async def reconcile():
         while True:
             await asyncio.sleep(20)
@@ -116,6 +128,7 @@ def llm_config_with_request_key(
     config: LLMConfig | None,
     api_key: str | None,
 ) -> LLMConfig | None:
+    """Put the key from the ``X-LLM-API-Key`` header into the model settings, when the header was sent."""
     if config is None:
         return None
     key = str(api_key or "").strip()
@@ -127,6 +140,10 @@ def require_generation_model(
     *,
     allow_deterministic_fallback: bool,
 ) -> None:
+    """Raise HTTP 422 unless model settings and an API key are given.
+
+    Requests that allow the deterministic fallback need neither.
+    """
     if allow_deterministic_fallback:
         return
     if config is None:
@@ -156,6 +173,13 @@ def timestamp_duration_ms(start: str | None, finish: str) -> int | None:
 
 
 def update_pipeline_job(run_id: str, **updates: Any) -> None:
+    """Apply changes to a job in memory and save it; an unknown run id creates a queued job.
+
+    ``started_at`` and the queue time are set when the job first moves from
+    queued to running; ``finished_at`` and the duration when it first reaches
+    a final status (valid, invalid, failed, cancelled). Does nothing for a job
+    of a cleared workspace.
+    """
     if run_id in PIPELINE_GENERATION_PURGED_RUN_IDS:
         return
     now = utc_now_iso()
@@ -196,6 +220,7 @@ def update_pipeline_job(run_id: str, **updates: Any) -> None:
 
 
 def pipeline_job_for_workspace(run_id: str, workspace_id: str) -> dict[str, Any] | None:
+    """Return a job from the store only when it belongs to the workspace."""
     job = PIPELINE_JOB_STORE.get(run_id, workspace_id)
     if job is None:
         return None
@@ -233,6 +258,7 @@ def pipeline_cache_key(
     request: GeneratePipelineScriptsRequest,
     workspace_id: str = "local-workspace",
 ) -> str:
+    """Hash the request with the workspace and the cache schema version, so a cached result never crosses workspaces."""
     canonical = json.dumps(
         {
             "cache_schema": PIPELINE_CACHE_SCHEMA_VERSION,
@@ -250,6 +276,12 @@ def cached_pipeline_response(
     cache_key: str,
     run_id: str,
 ) -> GeneratePipelineScriptsResponse | None:
+    """Return a cached valid result relabelled for a new run, or None.
+
+    Entries expire after ``CODEGEN_PIPELINE_CACHE_TTL_SECONDS`` (default
+    3600; 0 turns the cache off). The copy reports zero model usage and marks
+    every step as a cache hit.
+    """
     cached = PIPELINE_GENERATION_CACHE.get(cache_key)
     if cached is None:
         return None
@@ -289,6 +321,11 @@ def cache_pipeline_response(
     cache_key: str,
     response: GeneratePipelineScriptsResponse,
 ) -> None:
+    """Keep a result in the cache when the pipeline and its generation run are valid.
+
+    Beyond ``CODEGEN_PIPELINE_CACHE_MAX_ENTRIES`` (default 32) entries, the
+    least recently used ones are dropped.
+    """
     if (
         response.integration_validation.status != "valid"
         or response.generation_run is None
@@ -306,6 +343,7 @@ def cache_pipeline_response(
 
 
 def mark_pipeline_job_cancelled(run_id: str) -> None:
+    """Mark a job cancelled; its pending, running and failed steps become skipped."""
     job = PIPELINE_GENERATION_JOBS.get(run_id)
     if job is None:
         return
@@ -365,7 +403,12 @@ def mark_pipeline_job_failed(run_id: str, error: str) -> None:
 
 
 def recover_interrupted_pipeline_jobs(*, refresh: bool = False) -> None:
-    """Turn process-local work left by a restart into resumable failed jobs."""
+    """Turn process-local work left by a restart into resumable failed jobs.
+
+    With ``refresh``, jobs saved by other replicas are loaded first. A job is
+    taken only when no worker holds its lease. Called at import and every 20
+    seconds.
+    """
     if refresh:
         for run_id, job in PIPELINE_JOB_STORE.load_all().items():
             if run_id not in PIPELINE_GENERATION_TASKS:
@@ -394,6 +437,11 @@ recover_interrupted_pipeline_jobs()
 
 
 def admit_generation(run_id: str, workspace_id: str) -> None:
+    """Claim the lease of a new generation job, or raise HTTP 429 when the limits are reached.
+
+    The limits are ``CODEGEN_MAX_OUTSTANDING_RUNS`` per workspace (default 4)
+    and ``CODEGEN_MAX_GLOBAL_OUTSTANDING_RUNS`` (default 12).
+    """
     if not GENERATION_LEASES.claim(run_id, workspace_id,
             int(os.getenv("CODEGEN_MAX_OUTSTANDING_RUNS", "4")),
             int(os.getenv("CODEGEN_MAX_GLOBAL_OUTSTANDING_RUNS", "12"))):
@@ -401,6 +449,12 @@ def admit_generation(run_id: str, workspace_id: str) -> None:
 
 
 def track_pipeline_task(run_id: str, task: asyncio.Task[None]) -> None:
+    """Register a generation task and renew its lease every 15 seconds until it ends.
+
+    The task is cancelled when the lease cannot be renewed, or when the stored
+    job is gone or cancelled (for example by another replica). The lease is
+    released when the task ends.
+    """
     PIPELINE_GENERATION_TASKS[run_id] = task
 
     workspace = str(PIPELINE_GENERATION_JOBS.get(run_id, {}).get("workspace_id") or "local-workspace")
@@ -430,6 +484,14 @@ async def run_pipeline_generation_job(
     resume_from_flow_id: str | None = None,
     seed_response: GeneratePipelineScriptsResponse | None = None,
 ) -> None:
+    """Run one generation job and record its outcome.
+
+    A new run may take a cached valid result. A resumed run starts at
+    ``resume_from_flow_id``, reuses the nodes of ``seed_response`` and is
+    never cached. An exception marks the job failed, cancellation marks it
+    cancelled. The provider key is removed from the stored request at the end
+    in every case.
+    """
     async def update_progress(run: PipelineGenerationRun) -> None:
         update_pipeline_job(
             run_id,
@@ -486,6 +548,7 @@ async def run_pipeline_generation_job(
     clear_pipeline_job_llm_key(run_id)
 
 
+# Liveness only; /ready also checks the service authentication settings.
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -838,6 +901,7 @@ async def cancel_pipeline_generation_run(
 
 
 def failed_flow_id_from_job(job: dict[str, Any]) -> str:
+    """Return the flow id of the first invalid or failed step of a job, or ""."""
     generation_run = job.get("generation_run")
     if not isinstance(generation_run, dict):
         return ""
@@ -853,6 +917,11 @@ def failed_flow_id_from_job(job: dict[str, Any]) -> str:
 
 
 def scoped_execution_id(execution_id: str, workspace_id: str) -> str:
+    """Return the receipt id of an execution id within a workspace.
+
+    Outside the local workspace it is a SHA-256 of workspace and id, so the
+    same id sent by two workspaces names two different receipts.
+    """
     if workspace_id == "local-workspace":
         return execution_id
     return hashlib.sha256(f"{workspace_id}\0{execution_id}".encode()).hexdigest()
@@ -893,6 +962,8 @@ async def validate_deployment_bundle_endpoint(
         fresh = EXECUTION_STORE.start(request.execution_id, request.model_dump(), request.timeout_seconds)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+    # A repeated execution id returns the stored result; a repeat that is still
+    # running is refused, so that a bundle is never executed twice.
     if not fresh:
         receipt = EXECUTION_STORE.get(request.execution_id)
         if receipt and receipt.get("result") is not None:
@@ -914,6 +985,12 @@ async def validate_deployment_bundle_endpoint(
 
 
 async def _execute_registered_deployment(request: DeploymentBundleValidationRequest) -> dict[str, Any]:
+    """Run a registered execution in the execution thread pool and store its receipt.
+
+    Invalid bundles (TypeError, ValueError) give a failed receipt and HTTP
+    422; other errors give a failed receipt and are raised. The admission slot
+    is released and the runtime secrets are cleared in every case.
+    """
     try:
         worker = partial(
             validate_deployment_bundle_files,
@@ -965,6 +1042,8 @@ async def _execute_registered_deployment(request: DeploymentBundleValidationRequ
         request.runtime_secrets.clear()
 
 
+# Counts of active and queued executions and the limits; no run ids. The
+# runner shows them in its workload view.
 @app.get("/v1/execution-workload", dependencies=SERVICE_AUTH)
 def execution_workload(workspace_id: Annotated[str, Depends(workspace_context)]) -> dict[str, Any]:
     observe_host_capacity()
@@ -972,6 +1051,7 @@ def execution_workload(workspace_id: Annotated[str, Depends(workspace_context)])
             "pending_limit": DEPLOYMENT_PENDING_LIMIT}
 
 
+# The durable receipt of an execution; "interrupted" once its deadline passed.
 @app.get("/v1/validate/deployment-bundle/{execution_id}/result", dependencies=SERVICE_AUTH)
 def get_execution_result(execution_id: str, workspace_id: Annotated[str, Depends(workspace_context)]):
     receipt = EXECUTION_STORE.get(scoped_execution_id(execution_id, workspace_id))

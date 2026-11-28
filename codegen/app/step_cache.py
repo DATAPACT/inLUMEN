@@ -12,6 +12,11 @@ Results live in the workspace's run-artifacts bucket under
 ``cache/<code key>/<input key>/`` and are kept for the newest few input keys
 per code key. Steps with side effects, secrets, external connectors or
 destinations are never reused.
+
+deployment_validation plans and stages the cache before an execution and
+records the new results after it; the generated runtime
+(backend/export/filesystem_handoff.py) computes the input key and picks a
+staged result.
 """
 
 from __future__ import annotations
@@ -54,6 +59,7 @@ class StepCachePlan:
     steps: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def keys_document(self) -> dict[str, Any]:
+        """Return the content of ``keys.json``, which the steps read from the staged cache directory."""
         return {
             node_dir: {key: step[key] for key in ("flow_id", "static_key", "cacheable", "lookup")}
             for node_dir, step in self.steps.items()
@@ -124,6 +130,12 @@ def _descendants(nodes: list[dict[str, Any]], start: str) -> set[str]:
 def plan_step_cache(
     bundle_root: Path, *, mode: CacheMode = "reuse", rerun_from: str | None = None
 ) -> StepCachePlan:
+    """Compute the code key of every step of a bundle and whether it may reuse a result.
+
+    A step is looked up only in "reuse" mode, when it is cacheable, and when it
+    is neither ``rerun_from`` nor downstream of it. Steps whose output path
+    does not have exactly two parts (``outputs/<dir>``) are left out.
+    """
     run_spec = _load_json(bundle_root / "run-spec.json")
     manifest = _load_json(bundle_root / "bundle-manifest.json")
     manifest_nodes = {
@@ -160,6 +172,13 @@ def plan_step_cache(
 
 
 class StepCache:
+    """Read and write cached step results in a workspace's run-artifacts bucket.
+
+    ``INLUMEN_STEP_CACHE_KEEP`` (default 3) input keys are kept per code key;
+    ``INLUMEN_STEP_CACHE_MAX_STAGE_BYTES`` (default 2 GiB) limits the bytes
+    staged for one run.
+    """
+
     def __init__(self, client: Any, workspace_id: str) -> None:
         self.client = client
         self.bucket = run_artifacts_bucket(workspace_id)
@@ -204,7 +223,11 @@ class StepCache:
         return staged
 
     def record(self, plan: StepCachePlan, receipts: list[dict[str, Any]], *, run_id: str) -> int:
-        """Store the results of steps that ran (not reused) for later runs."""
+        """Store the results of steps that ran (not reused) for later runs.
+
+        Only cacheable steps that succeeded, whose receipt has an input key and
+        the planned code key, are stored. Returns the number of steps stored.
+        """
         steps_by_flow = {step["flow_id"]: step for step in plan.steps.values()}
         recorded = 0
         for receipt in receipts:
@@ -237,6 +260,7 @@ class StepCache:
         return recorded
 
     def prune(self, static_key: str) -> None:
+        """Delete all but the newest ``keep`` input keys of a code key."""
         from minio.deleteobjects import DeleteObject
 
         for input_key, _modified in self._entries(static_key)[self.keep:]:

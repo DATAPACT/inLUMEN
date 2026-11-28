@@ -39,7 +39,8 @@ NODE_EVENT_PATTERN = re.compile(
     r"-\s+(?P<node>node_[A-Za-z0-9_]+)\s+-\s+"
     r"STEP_(?P<outcome>START|SUCCESS|FAILURE)\b"
 )
-# Any exception class a step raises, including its own (e.g. PluginCallError).
+# "Name: message" lines of exceptions whose class name ends in Error or
+# Exception, including a step's own classes (e.g. PluginCallError).
 PYTHON_ERROR_PATTERN = re.compile(
     r"^(?P<kind>[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception))"
     r":\s*(?P<message>.+)$",

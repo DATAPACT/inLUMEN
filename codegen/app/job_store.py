@@ -1,3 +1,10 @@
+"""Durable store of pipeline script generation jobs for the codegen service.
+
+main.py keeps the jobs in memory and saves every change here, so that a
+restarted process or another replica can read them back. Writes go through
+``leases.durable_write``; deletion markers keep cleared jobs from being saved
+again by a worker that is still running.
+"""
 from __future__ import annotations
 
 import json
@@ -29,7 +36,11 @@ def _database_url(value: str) -> str:
 
 
 class PipelineJobStore:
-    """PostgreSQL-backed generation jobs, scoped by workspace."""
+    """PostgreSQL-backed generation jobs, scoped by workspace.
+
+    SQLite is used when ``DATABASE_URL`` is not set (a single local process
+    and tests). The provider API key in a job's request is never stored.
+    """
 
     def __init__(self, database_path: str):
         self.database_path = database_path
@@ -89,6 +100,12 @@ class PipelineJobStore:
         return job
 
     def save(self, job: dict[str, Any]) -> None:
+        """Insert or replace a job; does nothing for a job that ``clear`` deleted.
+
+        The request's ``llm_config.api_key`` is stored empty, and
+        ``workspace_id`` is filled in on the given dict. Raises ValueError when
+        the job has no ``run_id``.
+        """
         run_id = str(job.get("run_id") or "").strip()
         if not run_id:
             raise ValueError("A pipeline generation job requires run_id.")
@@ -127,6 +144,12 @@ class PipelineJobStore:
     def get(
         self, run_id: str, workspace_id: str = LOCAL_WORKSPACE_ID
     ) -> dict[str, Any] | None:
+        """Return a job of the workspace, or None.
+
+        The stored request becomes a ``GeneratePipelineScriptsRequest`` again;
+        a request that no longer validates becomes None, and the job can then
+        not be resumed.
+        """
         with self._lock, self._engine.connect() as connection:
             row = connection.execute(
                 text("""
@@ -141,6 +164,7 @@ class PipelineJobStore:
         return self._hydrated_job(payload) if isinstance(payload, dict) else None
 
     def load_all(self) -> dict[str, dict[str, Any]]:
+        """Return the jobs of all workspaces, by run id."""
         return {
             str(job["run_id"]): job
             for job in self.list(limit=None, workspace_id=None)
@@ -154,6 +178,11 @@ class PipelineJobStore:
         statuses: set[str] | None = None,
         workspace_id: str | None = LOCAL_WORKSPACE_ID,
     ) -> list[dict[str, Any]]:
+        """Return jobs, most recently updated first.
+
+        ``workspace_id`` None means all workspaces; ``statuses`` are compared
+        without regard to case; ``limit`` None returns all jobs.
+        """
         clauses: list[str] = []
         parameters: dict[str, Any] = {}
         if workspace_id is not None:
@@ -190,6 +219,11 @@ class PipelineJobStore:
         return jobs
 
     def clear(self, workspace_id: str | None = LOCAL_WORKSPACE_ID, *, protect_inflight: bool = True) -> None:
+        """Delete the jobs of one workspace, or of all with None.
+
+        With ``protect_inflight`` a deletion marker is written for each deleted
+        job, so later saves of it are ignored.
+        """
         parameters: dict[str, Any] = {}
         where = ""
         if workspace_id is not None:
