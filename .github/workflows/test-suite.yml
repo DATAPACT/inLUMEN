@@ -107,6 +107,19 @@ jobs:
           uv pip install --python packages/agents/.venv -e "packages/agents[design,codegen,dev]"
       - name: Run agents library tests
         run: python scripts/run_tests.py --component agents
+      # The library has no lock file, so this audits the versions resolved
+      # for this run. Reported only: a new advisory without a fixed release
+      # would otherwise block every pull request.
+      - name: Audit the resolved agents library environment
+        continue-on-error: true
+        run: |
+          python -m pip install pip-audit==2.10.1
+          uv pip freeze --python packages/agents/.venv --exclude-editable \
+            > "$RUNNER_TEMP/agents-requirements.txt"
+          echo "### Agents library (resolved environment)" >> "$GITHUB_STEP_SUMMARY"
+          pip-audit --requirement "$RUNNER_TEMP/agents-requirements.txt" --no-deps \
+            --disable-pip --progress-spinner off --format markdown \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
   codegen:
     name: Code generation service
@@ -190,6 +203,68 @@ jobs:
       - name: Report advisories in frontend development dependencies
         continue-on-error: true
         run: npm audit --prefix frontend --audit-level=moderate
+
+  # Checks the locked Python dependencies of the three services against the
+  # PyPI advisory database. Needs only the lock files, so it runs beside the
+  # tests. The agents library has no lock file; its resolved environment is
+  # audited in the "Agents library" job.
+  python-audit:
+    name: Python dependency audit
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install the audit tools
+        run: python -m pip install uv==0.11.32 pip-audit==2.10.1
+      # The images install codegen and runner with `uv sync --frozen --no-dev`,
+      # so the export leaves out the dev extra. The agents library is a local
+      # path dependency and is left out here.
+      - name: Export the codegen and runner lock files
+        run: |
+          for project in codegen runner; do
+            uv export --project "$project" --frozen --no-dev --no-emit-project \
+              --no-emit-local --format requirements-txt --quiet \
+              -o "$RUNNER_TEMP/$project-requirements.txt"
+          done
+      # Reported only until the lock files are upgraded in their own pull
+      # request (a lock upgrade changes what is deployed). Findings on
+      # 28 Nov 2026 (all but one pyjwt advisory have a fixed release):
+      # - backend/requirements.lock: certifi (PYSEC-2026-4320), flask
+      #   (PYSEC-2026-2151), opentelemetry-api (CVE-2026-114603,
+      #   CVE-2026-126360), pillow (42 advisories, fixed in 13.0.0), pip
+      #   (6 advisories, fixed in 26.2), pyjwt (17 advisories, fixed in
+      #   2.15.0; PYSEC-2025-183 lists no fix), setuptools
+      #   (GHSA-xmj3-9gf7-h52w), urllib3 (PYSEC-2026-4175/4176/4177),
+      #   werkzeug (PYSEC-2026-4312).
+      # - codegen/uv.lock: certifi (PYSEC-2026-4320), urllib3
+      #   (PYSEC-2026-4175/4176/4177).
+      # - runner/uv.lock: certifi (PYSEC-2026-4320).
+      # Remove continue-on-error from these steps once the locks are clean.
+      - name: Audit backend/requirements.lock
+        continue-on-error: true
+        run: |
+          echo "### backend/requirements.lock" >> "$GITHUB_STEP_SUMMARY"
+          pip-audit --requirement backend/requirements.lock --require-hashes \
+            --disable-pip --progress-spinner off --format markdown \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Audit codegen/uv.lock
+        continue-on-error: true
+        run: |
+          echo "### codegen/uv.lock" >> "$GITHUB_STEP_SUMMARY"
+          pip-audit --requirement "$RUNNER_TEMP/codegen-requirements.txt" --require-hashes \
+            --disable-pip --progress-spinner off --format markdown \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Audit runner/uv.lock
+        continue-on-error: true
+        run: |
+          echo "### runner/uv.lock" >> "$GITHUB_STEP_SUMMARY"
+          pip-audit --requirement "$RUNNER_TEMP/runner-requirements.txt" --require-hashes \
+            --disable-pip --progress-spinner off --format markdown \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The development image only changes with its Dockerfile and dependencies.
   frontend-image:
