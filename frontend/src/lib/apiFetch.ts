@@ -1,5 +1,6 @@
 import { graphWrite, resetPersistence } from '@/features/flow/persistenceState';
 import { AUTH_ENABLED } from '@/config/auth';
+import { appendErrorReference, splitErrorReference } from '@/lib/errorReference';
 
 /**
  * Module-level token store.
@@ -96,24 +97,24 @@ const fetchWithTimeout = (url: string | URL, init: RequestInit | undefined, time
     .finally(() => clearTimeout(timer));
 };
 
-/** Characters of the request id that an error message shows. */
-export const ERROR_REFERENCE_LENGTH = 8;
-
 /**
- * Add a short reference to the request id to a failed JSON answer.
+ * Add a short reference to the request id to a failed JSON answer of the server.
  *
  * The backend answers an error with `{"error", "code", "request_id"}` and
  * the header `X-Request-ID` (see `backend/flask_setup.py`). It logs the full
  * request id with the error. The callers build the message they show from the
- * `error` field, so this function appends " (Reference: <first 8 characters>)"
- * to that field once, here, for every caller. A user can copy the reference,
- * and an administrator finds the log entry by searching for it as a prefix.
+ * `error` field, so this function rewrites that field once, here, for every
+ * caller, as "<error as a sentence> (Reference: <first 8 characters>)". A user
+ * can copy the reference, and an administrator finds the log entry by
+ * searching for it as a prefix.
  *
- * Answers that succeed, are not JSON, have no string `error` or carry no
- * request id are returned unchanged.
+ * Only server errors (status 500 or higher) get the reference; a validation
+ * answer (400, 404, 409, 422 ...) keeps its message as it is. A network failure
+ * has no answer and so no request id. Answers that are not JSON, have no string
+ * `error` or carry no request id are returned unchanged.
  */
 export const withErrorReference = async (response: Response): Promise<Response> => {
-  if (response.ok) return response;
+  if (response.status < 500) return response;
   if (!(response.headers.get('Content-Type') || '').toLowerCase().includes('application/json')) return response;
   let payload: unknown;
   try {
@@ -127,13 +128,12 @@ export const withErrorReference = async (response: Response): Promise<Response> 
     ? body.request_id
     : response.headers.get('X-Request-ID');
   if (!requestId || typeof body.error !== 'string') return response;
-  const reference = `Reference: ${requestId.slice(0, ERROR_REFERENCE_LENGTH)}`;
-  if (body.error.includes(reference)) return response;
+  if (splitErrorReference(body.error).reference) return response;
   const headers = new Headers(response.headers);
   // The new body has another length; the old values would be wrong.
   headers.delete('Content-Length');
   headers.delete('Content-Encoding');
-  return new Response(JSON.stringify({ ...body, error: `${body.error} (${reference})` }), {
+  return new Response(JSON.stringify({ ...body, error: appendErrorReference(body.error, requestId) }), {
     status: response.status,
     statusText: response.statusText,
     headers,
@@ -144,7 +144,7 @@ export const withErrorReference = async (response: Response): Promise<Response> 
  * Drop-in replacement for `fetch` that injects `Authorization: Bearer <token>`
  * when AUTH_ENABLED is true and a token is available, and applies a time
  * limit to reads (see REQUEST_TIMEOUT_MS and LONG_READ_RULES). `timeoutMs` in the
- * options overrides the limit for one call; `null` removes it. A failed JSON
+ * options overrides the limit for one call; `null` removes it. A server error
  * answer gets a reference to its request id (see withErrorReference).
  */
 export const apiFetch = (
