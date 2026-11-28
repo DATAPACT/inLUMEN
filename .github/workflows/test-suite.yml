@@ -90,20 +90,28 @@ jobs:
       - name: Run backend tests
         run: python scripts/run_tests.py --component backend
 
+  # packages/agents/pyproject.toml declares Python 3.11 and 3.12; both are
+  # tested.
   agents:
-    name: Agents library
+    name: Agents library (Python ${{ matrix.python }})
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
       - name: Install the agents library
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
         run: |
           python -m pip install uv==0.11.32
-          uv venv packages/agents/.venv --python 3.11
+          uv venv packages/agents/.venv --python "$PYTHON_VERSION"
           uv pip install --python packages/agents/.venv -e "packages/agents[design,codegen,dev]"
       - name: Run agents library tests
         run: python scripts/run_tests.py --component agents
@@ -111,6 +119,7 @@ jobs:
       # for this run. Reported only: a new advisory without a fixed release
       # would otherwise block every pull request.
       - name: Audit the resolved agents library environment
+        if: matrix.python == '3.11'
         continue-on-error: true
         run: |
           python -m pip install pip-audit==2.10.1
