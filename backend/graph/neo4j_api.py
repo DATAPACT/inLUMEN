@@ -1912,7 +1912,7 @@ def neo4j_delete_node(flow_id):
 @app.route('/neo4j_add_edge', methods=['POST'])
 @require_auth
 def neo4j_add_edge():
-    LOGGER.debug("[neo4j_api.py] Received request to remove relation FLOWS_TO.")
+    LOGGER.debug("[neo4j_api.py] Received request to add relation FLOWS_TO.")
     data = request.json
     properties = data.get("properties", {})
     from_flow_id = properties.get("flow_id_source")
@@ -1976,7 +1976,7 @@ def neo4j_add_edge():
 def neo4j_delete_edge():
     if request.method == 'OPTIONS':
         return jsonify({}), 200
-    LOGGER.debug("[neo4j_api.py] Received request to add relation FLOWS_TO.")
+    LOGGER.debug("[neo4j_api.py] Received request to remove relation FLOWS_TO.")
     data = request.json
     properties = data.get("properties", {})
     from_flow_id = properties.get("flow_id_source")
