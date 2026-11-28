@@ -29,6 +29,10 @@ class ModelReply:
 
     ``usage`` uses the chat-completions keys (``prompt_tokens``,
     ``completion_tokens``, ``total_tokens`` and, when known, ``cost`` in USD).
+    ``content`` is the reply text, or a list of parts whose ``text`` values
+    are joined. ``finish_reason`` is the provider's (``"length"`` or
+    ``"max_tokens"`` marks a cut-off reply); ``raw`` is the whole provider
+    response, which the generator does not read.
     """
 
     content: Any
@@ -39,7 +43,13 @@ class ModelReply:
 
 @runtime_checkable
 class ModelClient(Protocol):
-    """Answers one system + user prompt; the generator parses the JSON reply."""
+    """Answers one system + user prompt; the generator parses the reply.
+
+    Any object with a ``name`` and an async ``complete`` method fits; pass it
+    to :func:`inlumen.codegen.run.generate` or install it with
+    :func:`use_model`. ``name`` is reported as the model in each request
+    event.
+    """
 
     name: str
 
@@ -50,9 +60,25 @@ class ModelClient(Protocol):
         user_prompt: str,
         json_output: bool,
         max_tokens: int,
-    ) -> ModelReply: ...
+    ) -> ModelReply:
+        """Send one request and return the reply.
+
+        ``json_output`` asks for a JSON object (JSON mode) when the client
+        supports it; ``max_tokens`` limits the length of the reply. Set
+        ``finish_reason`` to ``"length"`` or ``"max_tokens"`` for a reply cut
+        off at that limit, so that the generator asks once more (with a
+        higher limit, or for a shorter reply). An exception raised here is
+        passed on without a retry, except an
+        :class:`inlumen.codegen.llm.LLMGenerationError` with code
+        ``"incomplete_response"`` and param ``"max_output_tokens"``. A
+        ``usage`` block in the reply is counted against the run's cost
+        budget and reported to the event sink.
+        """
+        ...
 
 
+# Set by use_model and use_events; read by llm.generate_json. None means the
+# LLMConfig endpoint and no event sink.
 CURRENT_MODEL: ContextVar[ModelClient | None] = ContextVar("codegen_model", default=None)
 CURRENT_EVENTS: ContextVar[EventSink | None] = ContextVar("codegen_events", default=None)
 

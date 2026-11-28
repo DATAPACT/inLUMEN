@@ -100,7 +100,10 @@ class GraphStore(Protocol):
 
     # Reads
     async def overview(self) -> Rows:
-        """Pipeline, step and connection rows of the design pipeline."""
+        """Pipeline, step and connection rows of every stored pipeline.
+
+        Reusable pipelines are included, not only the design pipeline.
+        """
 
     async def get_graph(self) -> dict:
         """The design pipeline as a canvas graph (nodes, edges, pipeline)."""
@@ -112,9 +115,13 @@ class GraphStore(Protocol):
     async def connection_context(self, source_flow_id: str, target_flow_id: str) -> Rows:
         """Port context of a valid source → target pair, as ``connection_context``."""
 
-    async def list_reusable_pipelines(self) -> Rows: ...
+    async def list_reusable_pipelines(self) -> Rows:
+        """Every saved reusable pipeline, sorted by name, as ``reusable_pipeline`` rows."""
+        ...
 
-    async def find_reusable_pipeline_by_name(self, name: str) -> Rows: ...
+    async def find_reusable_pipeline_by_name(self, name: str) -> Rows:
+        """At most one saved pipeline whose name equals ``name`` (trimmed, any case)."""
+        ...
 
     async def find_reusable_pipelines(
         self,
@@ -126,13 +133,26 @@ class GraphStore(Protocol):
     ) -> Rows:
         """Up to two saved pipelines matching a uid, or a name (exact or contained)."""
 
-    async def get_reusable_pipeline(self, pipeline_uid: str, version_uid: str) -> Rows: ...
+    async def get_reusable_pipeline(self, pipeline_uid: str, version_uid: str) -> Rows:
+        """The saved pipeline ``pipeline_uid`` with its graph, interface and public ports.
+
+        An empty ``version_uid`` selects the active version of a pipeline that
+        has legacy versions.
+        """
+        ...
 
     async def inspect_subpipeline_step(self, flow_id: str) -> Rows:
         """Current ports and connected handles of a Subpipeline step."""
 
     # Writes
-    async def upsert_pipeline(self, name: str, description: str, version: str) -> Rows: ...
+    async def upsert_pipeline(self, name: str, description: str, version: str) -> Rows:
+        """Create the design pipeline, or update the active one, as a ``pipeline`` row.
+
+        An empty string keeps the stored value. While the active version is the
+        main one (``active_version_uid`` ``"main"``, the default), the stored
+        version name stays ``"Main"`` whatever ``version`` says.
+        """
+        ...
 
     async def create_step(
         self,
@@ -154,7 +174,18 @@ class GraphStore(Protocol):
         source_port: str,
         target_port: str,
         allow_fan_out: bool,
-    ) -> Rows: ...
+    ) -> Rows:
+        """Connect two steps of a design pipeline, as ``connection`` rows.
+
+        No row when the source is a Destination or the target is a Source, or
+        when the source already has another outgoing connection and is not a
+        Flow step and ``allow_fan_out`` is false. An existing connection between
+        the two steps gets the new ports. When both branches of a Condition are
+        connected, the ``when_true`` target moves 180 units above it and the
+        ``when_false`` target 180 units below it (level with it when the true
+        branch leads to it).
+        """
+        ...
 
     async def disconnect_steps(
         self,
@@ -162,9 +193,22 @@ class GraphStore(Protocol):
         target_flow_id: str,
         source_port: str,
         target_port: str,
-    ) -> Rows: ...
+    ) -> Rows:
+        """Remove the connections from source to target with these ports.
 
-    async def configure_flow_step(self, configuration: FlowConfiguration) -> Rows: ...
+        A connection stored without port ids matches the default ports of its
+        two steps. Returns one ``disconnected`` row with the number deleted.
+        """
+        ...
+
+    async def configure_flow_step(self, configuration: FlowConfiguration) -> Rows:
+        """Set a Flow step's behavior, parameters and ports, as a ``flow_step`` row.
+
+        Incoming connections move to ``input_port`` and outgoing ones to
+        ``default_output_port``; a Condition keeps its ``when_true`` and
+        ``when_false`` connections.
+        """
+        ...
 
     async def create_reusable_pipeline(
         self,
@@ -173,9 +217,22 @@ class GraphStore(Protocol):
         graph: dict,
         interface: dict,
         public_ports: dict,
-    ) -> Rows: ...
+    ) -> Rows:
+        """Save a new reusable pipeline in the catalog, as a ``reusable_pipeline`` row.
 
-    async def configure_subpipeline_step(self, configuration: SubpipelineConfiguration) -> Rows: ...
+        The store does not check the name: the tool looks for an existing
+        pipeline of that name first.
+        """
+        ...
+
+    async def configure_subpipeline_step(self, configuration: SubpipelineConfiguration) -> Rows:
+        """Point a Subpipeline step at a saved pipeline, as a ``subpipeline_step`` row.
+
+        The first input and output ids become the step's primary ports, and
+        connection handles are renamed through ``input_mapping`` and
+        ``output_mapping``.
+        """
+        ...
 
     async def insert_step(
         self,
@@ -188,9 +245,19 @@ class GraphStore(Protocol):
     ) -> Rows:
         """Insert before a step: between two connected steps, or as a new root."""
 
-    async def delete_step(self, step_uid: str) -> Rows: ...
+    async def delete_step(self, step_uid: str) -> Rows:
+        """Delete a step by uid (not flow id), as a ``deleted_step`` row.
 
-    async def delete_all_steps(self) -> Rows: ...
+        When the step had exactly one incoming and one outgoing connection, the
+        steps before and after it are connected. When it had at most one incoming
+        and exactly one outgoing connection, the steps after it move 300 units
+        left.
+        """
+        ...
+
+    async def delete_all_steps(self) -> Rows:
+        """Delete every step of the active design pipeline, as a ``pipeline`` row with the count."""
+        ...
 
     async def restore_graph(self, graph: dict) -> None:
         """Replace the design pipeline with ``graph`` (rollback of a turn)."""

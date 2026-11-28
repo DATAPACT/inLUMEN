@@ -1,4 +1,15 @@
-"""Public Task package v1: shared authoring, validation and normalization."""
+"""Public Task package v1: shared authoring, validation and normalization.
+
+A Task package is a set of files with ``main.py``, ``inlumen.task.json`` (the
+metadata: declared inputs, outputs, models and so on) and optionally
+``requirements.txt``. The schema, the example and the authoring guide come
+from ``task_package_spec.json``. This module checks a package and turns its
+metadata into the internal data contract of :mod:`.artifact_runtime`
+(``inlumen.generic-node@2``), and back. Errors raise ``ArtifactContractError``.
+The codegen agent (context, generator, validation) and the backend (API,
+Task package export, deployment export) use it. Unlike the other contract
+modules it needs ``jsonschema`` and ``packaging``.
+"""
 import ast
 import json
 import posixpath
@@ -32,6 +43,12 @@ TASK_SCHEMA, EXAMPLE, AUTHORING_GUIDE = _SPEC['schema'], _SPEC['example'], _SPEC
 
 
 class PackageValidationError(ArtifactContractError):
+    """One problem in a Task package file, with structured ``details`` for the author.
+
+    ``details`` holds the file name, the field path, the supplied and expected
+    values, the package example and an optional hint.
+    """
+
     def __init__(self, *, filename, field, supplied, expected, message, hint=None):
         self.details = dict(filename=filename, field=field, supplied=supplied, expected=expected, example=EXAMPLE)
         if hint:
@@ -48,6 +65,12 @@ class PackageValidationErrors(PackageValidationError):
 
 
 def manifest_errors(metadata):
+    """Return a :class:`PackageValidationError` for every schema violation in the metadata.
+
+    The metadata is checked against ``TASK_SCHEMA``. Errors are sorted by field
+    path; an invalid ``model_revision`` or ``kind`` gets a more specific
+    message or hint. Returns an empty list for valid metadata.
+    """
     errors = []
     for error in sorted(Draft202012Validator(TASK_SCHEMA).iter_errors(metadata), key=lambda e: str(list(e.path))):
         field = '/'.join(map(str, error.path)) or '$'
@@ -64,6 +87,13 @@ def manifest_errors(metadata):
 
 
 def safe_path(value):
+    """Return ``value`` when it is a safe package-relative POSIX path.
+
+    Raises ``ArtifactContractError`` for a non-string or empty value, a
+    backslash, a control character, an empty, ``.`` or ``..`` segment (so also
+    a leading or trailing ``/``), a ``:`` in the first segment, or a glob
+    character (``*?[]``).
+    """
     if not isinstance(value, str) or not value or '\\' in value or any(ord(c) < 32 for c in value):
         raise ArtifactContractError(f'Unsafe package-relative path: {value!r}')
     parts = value.split('/')
@@ -94,6 +124,17 @@ def _content_schema(spec):
 
 
 def task_data_contract(metadata):
+    """Return the internal data contract for parsed Task metadata.
+
+    Two forms are accepted. The legacy form holds a ``data_contract`` that
+    must already be ``inlumen.generic-node@2``, version 2; its declarations
+    are checked and returned. The public form is checked against
+    ``TASK_SCHEMA`` (all problems are raised together as
+    ``PackageValidationErrors``) and converted: ``output`` or ``outputs``
+    become output declarations, and ``inputs`` become ``input_requirements``
+    keyed by port. Raises ``ArtifactContractError`` for any other problem,
+    for example mixed forms, repeated ports or overlapping output paths.
+    """
     if not isinstance(metadata, dict):
         raise ArtifactContractError(f'{TASK_METADATA_FILENAME} must contain an object')
     if 'data_contract' in metadata:
@@ -121,6 +162,7 @@ def task_data_contract(metadata):
         outputs = [legacy(x) for x in contract['outputs']]
         _check_output_set(outputs)
         return {**contract, 'version': '2', 'inputs': [legacy(x) for x in contract['inputs']], 'outputs': outputs}
+    # Public form.
     errors = manifest_errors(metadata)
     if errors:
         raise PackageValidationErrors(errors)
@@ -183,6 +225,11 @@ def _output_declaration(out, name):
 
 
 def parse_task_metadata(content):
+    """Parse ``inlumen.task.json`` content (text or bytes) and check it.
+
+    Returns the parsed metadata unchanged; the check is
+    :func:`task_data_contract`, whose errors propagate.
+    """
     try:
         metadata = json.loads(content)
     except (ValueError, UnicodeError) as exc:
@@ -192,7 +239,14 @@ def parse_task_metadata(content):
 
 
 def public_manifest(contract, *, models=None):
-    """Serialize the internal declaration without exporting runtime identities."""
+    """Serialize the internal declaration without exporting runtime identities.
+
+    This is the reverse of :func:`task_data_contract`: it builds public
+    metadata (``version: 1``, ``output`` or ``outputs``, ``inputs``, and
+    ``models`` when given) from an internal contract, then checks the result.
+    Several outputs must each name a port. Raises ``ArtifactContractError``
+    when there is no output or two inputs on one port disagree.
+    """
     outputs = contract.get('outputs', [])
     if not outputs:
         raise ArtifactContractError('Task must declare at least one output artifact')
@@ -233,7 +287,18 @@ def public_manifest(contract, *, models=None):
 
 
 def resolve_requirements(files, *, with_constraints=False):
-    """Flatten package-local includes and preserve standard PEP 508 semantics."""
+    """Flatten package-local includes and preserve standard PEP 508 semantics.
+
+    ``files`` maps package paths to text or bytes; reading starts at
+    ``requirements.txt`` (no such file gives no requirements). ``-r`` and
+    ``-c`` includes must be package-local files and must not form a cycle.
+    Direct URLs must use ``http``, ``https`` or ``git+https``; a bare wheel
+    URL is turned into a ``name @ url`` requirement. Constraints may not have extras
+    or URLs. Exact pins (``==``) of one package that disagree raise, as do two
+    different URLs for one package; requirements with an environment marker
+    are left out of that check. Returns the de-duplicated requirement strings,
+    or ``(requirements, constraints)`` with ``with_constraints=True``.
+    """
     dependencies, constraints = [], []
     def read(filename, constraint=False, parents=()):
         safe_path(filename)
@@ -299,6 +364,17 @@ def resolve_requirements(files, *, with_constraints=False):
 
 
 def validate_package(files):
+    """Check a whole Task package and return what the platform needs from it.
+
+    ``files`` maps package-relative paths to their content. Every path must
+    be safe, ``main.py`` and ``inlumen.task.json`` must exist, the metadata
+    must be valid and every ``.py`` file must parse as Python 3.11 syntax; the
+    code is not run. Returns ``metadata``, ``data_contract``,
+    ``requirements``, ``constraints`` and ``warnings``. The warnings always
+    say that models and execution were not tested, and add a note when an
+    output has no content schema. Raises ``ArtifactContractError`` on the
+    first problem found.
+    """
     for name in files:
         safe_path(name)
     for required in ('main.py', TASK_METADATA_FILENAME):

@@ -1,3 +1,10 @@
+"""Image and audio samples as parts of an OpenAI-compatible user message.
+
+:func:`build_multimodal_user_content` turns a prompt payload and the input
+file descriptors into message content with image and audio parts. Nothing in
+the library calls it at present (only a codegen service test does); the
+generator's own requests send text only (see :mod:`inlumen.codegen.llm`).
+"""
 from __future__ import annotations
 
 import base64
@@ -7,6 +14,7 @@ from urllib.parse import urlsplit
 
 from .schemas import FileDescriptor
 
+# At most 6 media parts per message; a data: URI may decode to at most 2 MiB.
 MAX_MEDIA_PARTS = 6
 MAX_DATA_URI_BYTES = 2 * 1024 * 1024
 
@@ -15,10 +23,16 @@ def build_multimodal_user_content(
     payload: dict[str, Any],
     files: list[FileDescriptor],
 ) -> str | list[dict[str, Any]]:
-    """Build a bounded OpenAI-compatible content payload.
+    """Message content for ``payload`` plus the media samples of ``files``.
 
-    Text metadata is always present. Image/audio parts are additive and callers
-    without media samples continue to receive the legacy string content.
+    The payload is always included as indented JSON text. When no file has a
+    usable media sample the result is that string; otherwise it is a list of
+    a text part followed by at most :data:`MAX_MEDIA_PARTS` media parts. A
+    sample's ``media_url``, ``data_uri`` and ``preview_data_uris`` are taken
+    in that order; only https URLs and data: URIs of at most
+    :data:`MAX_DATA_URI_BYTES` decoded bytes are used. Image files (and PDF)
+    become ``image_url`` parts with low detail; audio files become
+    ``input_audio`` parts, from data: URIs only.
     """
     text = json.dumps(payload, indent=2)
     media_parts: list[dict[str, Any]] = []
@@ -37,6 +51,14 @@ def build_multimodal_user_content(
 
 
 def multimodal_file_summary(files: list[FileDescriptor]) -> list[dict[str, Any]]:
+    """A short JSON-ready description of each file, without its contents.
+
+    One dict per descriptor, in order: filename, kind, format, content type,
+    size, columns and semantic role, and under ``sample`` the number of sample
+    rows, whether there is sample text or media (``has_text``,
+    ``has_media``), and the media type, duration, width, height and metadata.
+    No caller uses it at present.
+    """
     summaries: list[dict[str, Any]] = []
     for descriptor in files:
         sample = descriptor.sample
@@ -76,6 +98,7 @@ def _parts_for_descriptor(
     *,
     remaining: int,
 ) -> list[dict[str, Any]]:
+    """Up to ``remaining`` image or audio parts from one descriptor's sample."""
     sample = descriptor.sample
     if sample is None or remaining <= 0:
         return []
@@ -118,6 +141,8 @@ def _parts_for_descriptor(
 
 
 def _safe_media_reference(value: str) -> bool:
+    # A data: URI must hold valid base64 of at most MAX_DATA_URI_BYTES; any
+    # other reference must be an https URL with a host.
     if value.startswith("data:"):
         try:
             _, encoded = value.split(",", 1)

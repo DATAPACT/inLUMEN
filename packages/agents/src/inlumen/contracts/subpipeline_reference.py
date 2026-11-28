@@ -1,3 +1,15 @@
+"""Reusable pipelines used as Subpipeline components.
+
+A reusable pipeline is a saved graph that another pipeline embeds through a
+Subpipeline node. That node stores only a reference (pipeline uid and
+optional version); the referenced graph is loaded when the graph is read.
+This module normalizes such graphs to the canvas shape, derives their public
+interface from their source and destination components, checks that they do
+not nest another Subpipeline, and plans how existing connections follow when
+the interface changes. ``graph_records``, graph validation, the design tools
+and stores, the backend Neo4j API and the deployment export use it.
+"""
+
 from __future__ import annotations
 
 import json
@@ -98,7 +110,13 @@ def _public_id(value: Any, fallback: str) -> str:
 
 
 def missing_explicit_port_contracts(graph: Any) -> list[str]:
-    """Return component ids whose reusable-pipeline contract was left implicit."""
+    """Return component ids whose reusable-pipeline contract was left implicit.
+
+    A node is listed when its ports (``ports`` or ``ports_json``) lack an
+    ``inputs`` or ``outputs`` list, or when a port has no id or a wildcard type
+    (empty, ``any``, ``unknown`` or ``*``). A node without an id is listed as
+    ``component-<position>``, counted from 1.
+    """
     nodes = graph.get("nodes") if isinstance(graph, dict) and isinstance(graph.get("nodes"), list) else []
     missing: list[str] = []
     for index, node in enumerate(nodes, start=1):
@@ -221,6 +239,15 @@ def _resolved_port_type(
     descriptors: list[dict[str, Any]],
     fallback: str,
 ) -> tuple[str, dict[str, Any] | None]:
+    """Return a concrete type for a port and the artifact descriptor it was taken from.
+
+    A port that already has a specific type keeps it. A generic port takes the
+    type of the one descriptor whose name or semantic role matches the port id
+    or name (or of the only descriptor). Otherwise: the single type all
+    descriptors share, ``Artifact`` when they disagree, then ``fallback``, then
+    ``Artifact`` (``Artifact[]`` for a list port). The descriptor is None when
+    none was matched.
+    """
     current = str(port.get("type") or "").strip()
     if current.lower() not in _GENERIC_PORT_TYPES:
         return current, None
@@ -256,6 +283,15 @@ def _resolved_port_type(
 
 
 def _infer_normalized_port_contracts(graph: dict[str, Any]) -> dict[str, Any]:
+    """Replace generic port types with inferred ones, in place, and return the graph.
+
+    Types come from each node's generated data contract, the sample files of a
+    source, or words in the node's label and description. A port that keeps
+    the generic ``Artifact`` type then takes the type of the port it is
+    connected to; this is repeated until nothing changes (at most once per
+    node). The declared ``format`` and ``schema`` of a matched descriptor are
+    copied onto the port when the port has none.
+    """
     nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
     ports_by_node: dict[str, dict[str, list[dict[str, Any]]]] = {}
     for node in nodes:
@@ -333,7 +369,17 @@ def _infer_normalized_port_contracts(graph: dict[str, Any]) -> dict[str, Any]:
 
 
 def normalize_reusable_pipeline_graph(graph: Any) -> dict[str, Any]:
-    """Normalize React Flow graphs and compact agent snapshots to one UI shape."""
+    """Normalize React Flow graphs and compact agent snapshots to one UI shape.
+
+    Nodes without an id are dropped; every node gets ``type``, ``label``,
+    ``description`` and normalized ``ports`` in ``data``, and a position
+    (default: 280 px apart on one row). Edges to unknown nodes, self-loops and
+    duplicates are dropped; a missing or legacy ``output``/``input`` handle is
+    replaced by the node's first port. ``updated_at`` and ``settings`` are
+    kept. Generic port types are then inferred, see
+    :func:`_infer_normalized_port_contracts`. Returns a new graph; the input is
+    not changed.
+    """
     candidate = graph if isinstance(graph, dict) else {}
     raw_nodes = candidate.get("nodes") if isinstance(candidate.get("nodes"), list) else []
     nodes: list[dict[str, Any]] = []
@@ -438,7 +484,13 @@ SUBPIPELINE_DEPTH_ERROR = (
 
 
 def hydrate_reusable_file_references(graph: dict) -> dict:
-    """Recover snapshot pointers lost by the old filename-only agent export."""
+    """Recover snapshot pointers lost by the old filename-only agent export.
+
+    For each node whose generated artifact is current and not edited by the
+    user, entries of ``files`` and ``file_buckets`` that have no
+    ``snapshot_object`` are completed from the artifact's file record with the
+    same filename. The graph is changed in place and returned.
+    """
     for node in graph.get("nodes", []):
         data = _node_data(node)
         artifact = data.get("generated_artifact")
@@ -461,7 +513,11 @@ def hydrate_reusable_file_references(graph: dict) -> dict:
 
 
 def reusable_pipeline_nesting_error(graph: Any) -> str:
-    """Check the reusable body without following references or recursive graphs."""
+    """Check the reusable body without following references or recursive graphs.
+
+    Returns ``SUBPIPELINE_DEPTH_ERROR`` when any node of ``graph`` is a
+    Subpipeline, and an empty string otherwise.
+    """
     nodes = graph.get("nodes", []) if isinstance(graph, dict) else []
     return SUBPIPELINE_DEPTH_ERROR if isinstance(nodes, list) and any(
         normalize_step_type(_node_data(node).get("type"), default="task") == "subpipeline"
@@ -470,7 +526,14 @@ def reusable_pipeline_nesting_error(graph: Any) -> str:
 
 
 def derive_subpipeline_interface(graph: Any) -> dict[str, list[dict[str, Any]]]:
-    """Derive a reusable pipeline's public contract from boundary components."""
+    """Derive a reusable pipeline's public contract from boundary components.
+
+    Each output port of a source component becomes a public input, and each
+    input port of a destination component a public output. A public port keeps
+    the internal port id, prefixed with the component label when several
+    boundary ports share that id, and records the internal node and port under
+    ``internal``.
+    """
     nodes = graph.get("nodes") if isinstance(graph, dict) and isinstance(graph.get("nodes"), list) else []
 
     def bindings(
@@ -517,6 +580,7 @@ def derive_subpipeline_interface(graph: Any) -> dict[str, list[dict[str, Any]]]:
 
 
 def public_ports_for_interface(interface: Any) -> dict[str, list[dict[str, Any]]]:
+    """Return the interface's ports without their ``internal`` binding, for the outer graph."""
     candidate = interface if isinstance(interface, dict) else {}
 
     def ports(direction: str) -> list[dict[str, Any]]:
@@ -541,7 +605,20 @@ def plan_subpipeline_port_migration(
     requested_inputs: Any = None,
     requested_outputs: Any = None,
 ) -> dict[str, Any]:
-    """Plan a safe contract migration using ids first, then unambiguous semantics."""
+    """Plan a safe contract migration using ids first, then unambiguous semantics.
+
+    ``previous_ports`` and ``next_ports`` are public port sets
+    (``{"inputs": [...], "outputs": [...]}``) before and after a change of the
+    reusable pipeline. ``connected_inputs`` and ``connected_outputs`` are the
+    old port ids that the outer graph connects. ``requested_inputs`` and
+    ``requested_outputs`` optionally map an old id to the new id the user
+    chose. For each connected port, in order: the requested id, the same id,
+    the one port with the same name, or the one compatible port when only one
+    port is connected; types are compatible when equal or when either is a
+    wildcard. Ports that cannot be mapped become conflicts. Returns
+    ``compatible`` (no conflicts), ``input_mapping``, ``output_mapping`` and
+    ``conflicts``.
+    """
     previous = previous_ports if isinstance(previous_ports, dict) else {}
     following = next_ports if isinstance(next_ports, dict) else {}
 
@@ -632,6 +709,7 @@ def plan_subpipeline_port_migration(
 
 
 def subpipeline_reference(value: Any) -> dict[str, str]:
+    """Return the stripped reference fields of a subpipeline definition (empty strings when absent)."""
     candidate = value if isinstance(value, dict) else {}
     reference = candidate.get("reference")
     reference = reference if isinstance(reference, dict) else {}
@@ -644,7 +722,12 @@ def subpipeline_reference(value: Any) -> dict[str, str]:
 
 
 def persisted_subpipeline_definition(value: Any) -> dict[str, Any]:
-    """Persist only a reference for v2 nodes while keeping v1 graphs migratable."""
+    """Persist only a reference for v2 nodes while keeping v1 graphs migratable.
+
+    Returns a copy without ``resolved_graph``. With a ``pipeline_uid`` the
+    embedded ``graph`` is dropped and ``version`` is 2; without one an embedded
+    graph is kept with ``version`` 1; otherwise ``version`` is 2.
+    """
     candidate = dict(value) if isinstance(value, dict) else {}
     candidate.pop("resolved_graph", None)
     reference = subpipeline_reference(candidate)

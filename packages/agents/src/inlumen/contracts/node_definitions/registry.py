@@ -1,3 +1,9 @@
+"""The registry of node definitions, loaded from the JSON manifests in ``manifests/``.
+
+The backend serves the registry at ``/api/node-definitions``
+(``backend/node_definitions``).
+"""
+
 from __future__ import annotations
 
 import json
@@ -12,7 +18,14 @@ DEFAULT_MANIFEST_DIR = Path(__file__).resolve().parent / "manifests"
 
 
 class NodeDefinitionRegistry:
-    """Loads and validates versioned node definitions from JSON manifests."""
+    """Loads and validates versioned node definitions from JSON manifests.
+
+    Every ``*.json`` file in ``manifest_dir`` must hold a ``definitions``
+    array. The constructor reads them all and raises
+    :class:`NodeDefinitionValidationError` when the directory is missing or
+    has no manifest, a file is not valid JSON, a definition is invalid, or an
+    id repeats. The files are not read again later.
+    """
 
     def __init__(self, manifest_dir: Path | str = DEFAULT_MANIFEST_DIR):
         self.manifest_dir = Path(manifest_dir)
@@ -65,9 +78,15 @@ class NodeDefinitionRegistry:
         return definitions
 
     def get(self, definition_id: str) -> NodeDefinition | None:
+        """The definition with this id (surrounding spaces ignored), or None."""
         return self._definitions.get(str(definition_id or "").strip())
 
     def list(self, *, include_disabled: bool = False) -> list[NodeDefinition]:
+        """The enabled definitions (all with ``include_disabled``) in palette order.
+
+        Sorted by palette order, then family, then palette label (case
+        ignored).
+        """
         definitions: Iterable[NodeDefinition] = self._definitions.values()
         if not include_disabled:
             definitions = (definition for definition in definitions if definition.enabled)
@@ -81,6 +100,7 @@ class NodeDefinitionRegistry:
         )
 
     def response_payload(self, *, include_disabled: bool = False) -> dict:
+        """The API response: ``schema_version`` 1 and the definitions of :meth:`list` as dicts."""
         return {
             "schema_version": 1,
             "definitions": [
@@ -95,6 +115,10 @@ _registry_lock = Lock()
 
 
 def get_node_definition_registry() -> NodeDefinitionRegistry:
+    """Return the process-wide registry of the bundled manifests, loading it on first use.
+
+    Loading is guarded by a lock, so concurrent first calls load once.
+    """
     global _registry
     if _registry is None:
         with _registry_lock:

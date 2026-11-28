@@ -1,3 +1,23 @@
+"""Checks, splits and assembles the generated ``pipeline.py`` module.
+
+The code model writes one ``pipeline.py`` that holds one function per pipeline node,
+with signature ``(inputs, output_dir, context)``, plus shared imports, constants and
+helpers. This module:
+
+- checks that source against the pipeline contract (``validate_pipeline_source``);
+- compiles one standalone program per node, holding only the shared statements that
+  node needs (``compile_pipeline_nodes``, ``validate_compiled_equivalence``);
+- keeps only selected nodes (``isolate_pipeline_nodes``);
+- adds the runner that executes the whole plan (``compose_pipeline_program``);
+- replaces single node functions during repair (``split_node_functions``,
+  ``replace_node_functions``, ``outline_module``);
+- writes a model-free module (``deterministic_pipeline_source``).
+
+It is used by ``generator.py`` and ``llm.py``. The runner and helper sources returned
+by the private ``_..._runner``, ``_..._adapter`` and ``_fallback_helpers`` functions
+are code that runs inside the generated programs.
+"""
+
 from __future__ import annotations
 
 import ast
@@ -22,17 +42,28 @@ BANNED_IMPORTS = {"subprocess", "socket", "ftplib", "paramiko"}
 
 
 class PipelineCompilerError(ValueError):
+    """Raised when pipeline source breaks the contract or cannot be edited as asked."""
+
     pass
 
 
 @dataclass(frozen=True)
 class CompiledNode:
+    """The standalone ``main.py`` source compiled for one pipeline node."""
+
     flow_id: str
     function_name: str
     source: str
 
 
 def function_name_for_flow_id(flow_id: str) -> str:
+    """Return the Python function name used for a node: ``node_<flow id fragment>``.
+
+    Runs of non-word characters become ``_`` and the fragment is lower-cased; an
+    empty fragment becomes ``node``, and one that starts with a digit or is a
+    keyword gets the prefix ``n_``. Distinct flow IDs can map to the same name (for
+    example ``a-b`` and ``a_b``).
+    """
     fragment = re.sub(r"\W+", "_", str(flow_id or "")).strip("_").lower()
     if not fragment:
         fragment = "node"
@@ -45,6 +76,16 @@ def validate_pipeline_source(
     source: str,
     node_functions: dict[str, str],
 ) -> ValidationReport:
+    """Check ``pipeline.py`` statically against the pipeline contract.
+
+    ``node_functions`` maps flow IDs to function names. Errors are reported, never
+    raised. The source must parse; its top level may hold only imports, function
+    and class definitions, and assignments of literal values; it may not import
+    ``BANNED_IMPORTS`` or call ``eval``, ``exec``, ``__import__`` or ``os.system``
+    anywhere. Every node function must exist at top level, be synchronous, take the
+    positional arguments ``(inputs, output_dir, context)``, and not refer to another
+    node function by name.
+    """
     checks = [
         "pipeline_python_syntax",
         "pipeline_top_level_purity",
@@ -161,6 +202,15 @@ def compile_pipeline_nodes(
     source: str,
     node_functions: dict[str, str],
 ) -> list[CompiledNode]:
+    """Build one standalone program per node, in the order of ``node_functions``.
+
+    Each program holds the top-level statements the node function needs
+    (``transitive_shared_statements``), the function itself, and a ``__main__``
+    entry point that reads inputs and parameters from the environment, calls the
+    function in a work directory, validates its outputs against the data contract
+    and writes an output receipt. Raises ``PipelineCompilerError`` when
+    ``validate_pipeline_source`` reports errors.
+    """
     report = validate_pipeline_source(source, node_functions)
     if report.status == "invalid":
         raise PipelineCompilerError("; ".join(report.errors))
@@ -203,7 +253,13 @@ def isolate_pipeline_nodes(
     node_functions: dict[str, str],
     selected_flow_ids: set[str],
 ) -> str:
-    """Return the canonical source needed to execute only selected nodes."""
+    """Return the canonical source needed to execute only selected nodes.
+
+    Keeps the selected node functions and the top-level statements they need, in
+    their original order; the result is regenerated with ``ast.unparse``, so
+    comments are lost. Raises ``PipelineCompilerError`` when the source is invalid
+    or a selected flow ID is not in ``node_functions``.
+    """
     report = validate_pipeline_source(source, node_functions)
     if report.status == "invalid":
         raise PipelineCompilerError("; ".join(report.errors))
@@ -261,7 +317,12 @@ def split_node_functions(
     functions_py: str,
     function_names: list[str],
 ) -> tuple[dict[str, str], str]:
-    """Split one source into the named function definitions and the rest."""
+    """Split one source into the named function definitions and the rest.
+
+    Returns a map from function name to its source text (with decorators) and the
+    other top-level statements joined by blank lines. Raises
+    ``PipelineCompilerError`` when the source does not parse.
+    """
     try:
         body = ast.parse(functions_py).body
     except SyntaxError as exc:
@@ -432,7 +493,13 @@ def transitive_shared_statements(
     target: ast.stmt,
     node_names: set[str],
 ) -> list[ast.stmt]:
-    """Select only top-level definitions needed by one node function."""
+    """Select only top-level definitions needed by one node function.
+
+    Starts from the names ``target`` loads and follows the statements that define
+    them, then the names those statements load, and so on. Node functions are never
+    selected, and ``from __future__`` imports always are. Returns the statements in
+    their original order, without ``target``.
+    """
     providers: dict[str, int] = {}
     always_include: set[int] = set()
     for index, statement in enumerate(body):
@@ -467,6 +534,11 @@ def transitive_shared_statements(
 
 
 def provided_names(statement: ast.stmt) -> set[str]:
+    """Return the module-level names a top-level statement binds.
+
+    Covers imports (``*`` imports bind nothing here), function and class
+    definitions, and assignments; other statements bind nothing.
+    """
     if isinstance(statement, ast.Import):
         return {
             alias.asname or alias.name.split(".", 1)[0] for alias in statement.names
@@ -492,6 +564,7 @@ def provided_names(statement: ast.stmt) -> set[str]:
 
 
 def loaded_names(node: ast.AST) -> set[str]:
+    """Return every bare name read anywhere inside ``node``, local names included."""
     return {
         item.id
         for item in ast.walk(node)
@@ -504,6 +577,12 @@ def validate_compiled_equivalence(
     compiled_nodes: list[CompiledNode],
     node_functions: dict[str, str],
 ) -> ValidationReport:
+    """Check that compiled node programs kept the canonical node functions.
+
+    For each compiled node, its function must have the same AST as in
+    ``canonical_source`` (positions ignored), and no other node function may appear
+    in its program. Errors are reported, not raised.
+    """
     checks = [
         "compiled_node_ast_equivalence",
         "compiled_node_excludes_other_nodes",
@@ -553,6 +632,15 @@ def compose_pipeline_program(
     source: str,
     plan: dict[str, Any],
 ) -> str:
+    """Return one executable program that runs every node of ``plan``.
+
+    ``plan["nodes"]`` gives each node's ``flow_id`` and ``function_name``. For a plan
+    with ``schema_version`` ``inlumen.pipeline-plan@2``, the program embeds the
+    compiled node programs and runs each one as a separate Python subprocess,
+    independent nodes in parallel. For other plans, the source is kept and a runner
+    is appended that calls the node functions in-process, one after another, in
+    plan order. Raises ``PipelineCompilerError`` when the source is invalid.
+    """
     report = validate_pipeline_source(
         source,
         {str(node["flow_id"]): str(node["function_name"]) for node in plan["nodes"]},
@@ -572,6 +660,14 @@ def compose_pipeline_program(
 
 
 def _compiled_pipeline_runner() -> str:
+    """Return the runner source for ``inlumen.pipeline-plan@2`` programs.
+
+    The runner writes each node's compiled program to ``.runtime/<flow_id>`` under
+    the output directory and runs it in a subprocess, at most
+    ``INLUMEN_MAX_PARALLEL_STEPS`` at a time (default: the smaller of 4 and the CPU
+    count). It relies on names defined by the artifact runtime source placed before
+    it.
+    """
     return r'''
 import subprocess
 import sys
@@ -685,6 +781,15 @@ if __name__ == "__main__":
 
 
 def deterministic_pipeline_source(plan: dict[str, Any]) -> str:
+    """Return a ``pipeline.py`` written without a model.
+
+    Each node function calls a fixed helper. A ``model_training`` node with a
+    ``classical_ml`` plan trains a random forest on its first CSV/TSV input; every
+    other node copies a matching input of the same kind and format, or else writes
+    a default file of the declared format (with the schema's required JSON keys).
+    Apart from classical ML training, these outputs do not do the described task.
+    Each plan node needs ``function_name`` and ``outputs``.
+    """
     functions = []
     for node in plan["nodes"]:
         task_profile = node.get("task_profile") or {}
@@ -714,6 +819,7 @@ def _artifact_runtime_source() -> str:
 
 
 def _node_runtime_adapter(function_name: str) -> str:
+    """Return the artifact runtime and the ``__main__`` entry point of one node program."""
     return _artifact_runtime_source() + f'''
 
 def _inlumen_node_main():
@@ -764,6 +870,12 @@ if __name__ == "__main__":
 
 
 def _pipeline_runtime_adapter() -> str:
+    """Return the in-process runner for plans that are not ``inlumen.pipeline-plan@2``.
+
+    The runner calls the node functions in plan order, passes parent outputs on,
+    and writes one receipt per node under ``.runtime`` and an output manifest that
+    lists the outputs of nodes no other node names as parent.
+    """
     return _artifact_runtime_source() + "\n" + """
 def _inlumen_pipeline_load(path):
     import json as _json
@@ -925,6 +1037,7 @@ if __name__ == "__main__":
 
 
 def _fallback_helpers() -> str:
+    """Return the helper source used by ``deterministic_pipeline_source``."""
     return """
 import csv
 import json

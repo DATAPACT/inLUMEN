@@ -42,7 +42,10 @@ class RecordingModelClient(ChatCompletionClient):
     """Wraps a model client and reports every request to an event sink.
 
     Each event is :func:`inlumen.contracts.events.model_request_event`'s
-    dict; the cost is None (autogen clients do not report one).
+    dict; the cost is None (autogen clients do not report one). A failed
+    request is reported too, with its error, and the error is raised again.
+    ``purpose`` is copied into each event. Every other method passes through
+    to the wrapped client.
     """
 
     def __init__(self, inner: ChatCompletionClient, sink: EventSink, *, purpose: str = "design"):
@@ -52,6 +55,7 @@ class RecordingModelClient(ChatCompletionClient):
 
     @property
     def model_name(self) -> str:
+        """The wrapped client's ``model`` create argument, or "" when it has none."""
         create_args = getattr(self._inner, "_create_args", None)
         return str(create_args.get("model") or "") if isinstance(create_args, dict) else ""
 
@@ -70,6 +74,7 @@ class RecordingModelClient(ChatCompletionClient):
         ))
 
     async def create(self, messages: Sequence[Any], **kwargs: Any) -> CreateResult:
+        """Call the wrapped client and report the request, also when it fails."""
         started = time.monotonic()
         try:
             result = await self._inner.create(messages, **kwargs)
@@ -80,6 +85,11 @@ class RecordingModelClient(ChatCompletionClient):
         return result
 
     async def create_stream(self, messages: Sequence[Any], **kwargs: Any) -> AsyncGenerator[str | CreateResult, None]:
+        """Stream from the wrapped client and report the request once it ends.
+
+        When the consumer stops reading early, the request counts as failed
+        unless the final result had already arrived.
+        """
         started = time.monotonic()
         result: CreateResult | None = None
         try:
@@ -97,26 +107,33 @@ class RecordingModelClient(ChatCompletionClient):
         self._emit(started, result, None)
 
     async def close(self) -> None:
+        """Close the wrapped client."""
         await self._inner.close()
 
     def actual_usage(self):
+        """The wrapped client's ``actual_usage()``."""
         return self._inner.actual_usage()
 
     def total_usage(self):
+        """The wrapped client's ``total_usage()``."""
         return self._inner.total_usage()
 
     def count_tokens(self, messages: Sequence[Any], **kwargs: Any) -> int:
+        """The wrapped client's ``count_tokens()``."""
         return self._inner.count_tokens(messages, **kwargs)
 
     def remaining_tokens(self, messages: Sequence[Any], **kwargs: Any) -> int:
+        """The wrapped client's ``remaining_tokens()``."""
         return self._inner.remaining_tokens(messages, **kwargs)
 
     @property
     def capabilities(self):  # deprecated in autogen, still abstract
+        """The wrapped client's ``capabilities``."""
         return self._inner.capabilities
 
     @property
     def model_info(self) -> ModelInfo:
+        """The wrapped client's ``model_info``."""
         return self._inner.model_info
 
 
@@ -132,6 +149,14 @@ def openai_model_client(
 
     ``model_info`` defaults to a tool-calling model of unknown family. Parallel
     tool calls are off: the agent's graph edits must run one at a time.
+
+    ``base_url`` defaults to ``OPENAI_BASE_URL``, then to the OpenAI API.
+    ``api_format`` (``"auto"``, ``"chat_completions"`` or ``"responses"``) in
+    ``kwargs`` picks the API; ``"auto"`` uses the Responses API only for the
+    OpenAI models that need it (see ``inlumen.llm_requests.request_policy``).
+    ``max_output_tokens`` is accepted as an alias of ``max_completion_tokens``.
+    Other ``kwargs`` go to the autogen client. Raises ``ValueError`` when the
+    model, API and ``reasoning_effort`` do not fit together.
     """
     from inlumen.llm_autogen import OpenAIResponsesClient, ProviderAwareChatClient as OpenAIChatCompletionClient
     from inlumen.llm_requests import request_policy
@@ -186,6 +211,10 @@ class DesignResult:
 
     @property
     def usage(self) -> dict[str, int]:
+        """Totals over ``requests``: request count, prompt and completion tokens.
+
+        A request that reported no token count adds 0.
+        """
         return {
             "requests": len(self.requests),
             "prompt_tokens": sum(r.get("prompt_tokens") or 0 for r in self.requests),
@@ -205,9 +234,16 @@ async def design(
 ) -> DesignResult:
     """Design (or edit) a pipeline for ``request`` on an in-memory graph.
 
-    ``graph`` is the starting canvas graph (default: empty). When the agent's
-    result fails validation even after one repair round, it is rejected: the
-    store is rolled back and ``accepted`` is False, as in inLUMEN.
+    ``graph`` is the starting canvas graph (default: empty). When the turn does
+    not pass the guardrail (``sync["guardrail_passed"]`` is False, for example
+    still invalid after the repair round), the result is rejected: the store is rolled back and
+    ``accepted`` is False, as in inLUMEN.
+
+    ``catalog`` defaults to :meth:`Catalog.default`. ``name`` is the name of
+    the Project JSON. ``events`` receives each model request event as it
+    happens; the same events are in ``DesignResult.requests``.
+    ``max_tool_iterations`` is passed to the autogen ``AssistantAgent``: the
+    most tool-call rounds in one agent run (the repair round is a second run).
     """
     catalog = catalog or Catalog.default()
     requests: list[dict[str, Any]] = []

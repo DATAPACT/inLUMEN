@@ -1,3 +1,14 @@
+"""Model requests of the code generator: prompts, reply parsing and retries.
+
+:func:`generate_json` sends one request and turns the reply into a payload
+dict. The ``generate_*`` and ``repair_*`` functions build the prompt for one
+operation (draft or repair, one node or the whole pipeline) and call it;
+:mod:`inlumen.codegen.generator` calls them. :class:`HttpModelClient` is the
+default model client, also returned by :func:`inlumen.codegen.run.http_model`.
+
+The system prompts in this module are sent to the model as they are. Not part
+of the declared public API (see "Stability" in the package README).
+"""
 from __future__ import annotations
 
 import inspect
@@ -26,7 +37,15 @@ from .schemas import (
 
 
 class LLMGenerationError(RuntimeError):
-    """Raised when the configured coding model cannot return a JSON artifact."""
+    """Raised when the configured coding model cannot return a usable payload.
+
+    ``status_code`` is the HTTP status the codegen service answers with (422
+    by default; for example 400 for a refused configuration, 502 or 504 for a
+    provider failure). ``code`` and ``param`` carry the provider's error code
+    and parameter, or ``"incomplete_response"`` and ``"max_output_tokens"``
+    for a reply cut off at the output limit. ``usage`` is the raw usage block
+    when the provider reported one with the error.
+    """
 
     def __init__(self, message: str, *, status_code: int = 422, code=None, param=None, usage=None):
         super().__init__(message)
@@ -38,8 +57,10 @@ class LLMGenerationError(RuntimeError):
 
 UsageCallback = Callable[[GenerationUsage], Awaitable[None] | None]
 
-# One retry when a reply is cut off or is not a JSON object.
+# One retry when a reply is cut off or cannot be parsed.
 REPLY_ATTEMPTS = 2
+# Upper bound for the doubled output limit of a retry (LLMConfig allows
+# max_output_tokens up to the same value).
 MAX_OUTPUT_TOKENS = 32768
 CUT_OFF_FINISH_REASONS = {"length", "max_tokens"}
 
@@ -171,6 +192,7 @@ def _node_batch_from_code_reply(content: Any) -> dict[str, Any]:
 
 
 def _json_from_model_content(content: Any) -> dict[str, Any]:
+    """Parse a JSON-mode reply, ignoring a code fence and text outside the outer braces."""
     text = _reply_text(content)
     text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
     text = re.sub(r"\s*```$", "", text)
@@ -194,7 +216,12 @@ def _is_openrouter(provider: str) -> bool:
 
 
 class HttpModelClient:
-    """The default model client: an OpenAI-compatible chat-completions endpoint."""
+    """The default model client: an OpenAI-compatible endpoint from an ``LLMConfig``.
+
+    The request goes to the chat-completions or the Responses API, as
+    :func:`inlumen.llm_requests.request_policy` selects for the model, base URL
+    and ``api_format``. ``name`` is the model name.
+    """
 
     def __init__(self, config: LLMConfig):
         self.config = config
@@ -208,6 +235,19 @@ class HttpModelClient:
         json_output: bool,
         max_tokens: int,
     ) -> ModelReply:
+        """Send one request over HTTP and return the reply.
+
+        ``json_output`` asks for JSON mode (``response_format`` of type
+        ``json_object``). The usage block keeps ``cost`` only for OpenRouter,
+        the one provider whose reported cost is taken as USD. Raises
+        :class:`LLMGenerationError` for a refused configuration (400), an HTTP
+        error (the provider's status), a timeout (504), a connection failure
+        (502), a reply that cannot be read, and a Responses API reply that is
+        incomplete or has no text or has tool calls. A cut-off
+        chat-completions reply is returned with its ``finish_reason``; a
+        Responses API reply cut off at the limit raises with code
+        ``"incomplete_response"``. :func:`generate_json` retries both.
+        """
         config = self.config
         try:
             policy = request_policy(
@@ -356,10 +396,17 @@ async def generate_json(
 
     The request goes to the client installed with
     :func:`inlumen.codegen.model.use_model`, else to ``config``'s endpoint.
-    Every request counts against the run's budget and is reported to the
-    usage callback and the event sink. A reply that was cut off at the output
-    limit, or that is not a JSON object, is requested once more: with a
-    doubled output limit, or with the parse error added to the system prompt.
+    Every request counts against the run's budget, when one is set (see
+    :mod:`inlumen.codegen.generation_budget`), and is reported to the usage
+    callback and the event sink. A reply that was cut off at the output limit,
+    or that cannot be parsed, is requested once more: with a doubled output
+    limit (at most :data:`MAX_OUTPUT_TOKENS`; when it cannot grow, with a note
+    asking for a shorter reply), or with the parse error added to the system
+    prompt. The output limit is ``config.max_output_tokens``, or 16384
+    without a config. Raises :class:`LLMGenerationError` when the endpoint is
+    not configured or the second reply fails too, and ``ValueError`` when the
+    budget is spent. Any other error of the client is raised at once, without
+    a retry.
     """
     client = CURRENT_MODEL.get()
     if client is None:
@@ -456,6 +503,8 @@ def _request_event(
     finish_reason: str | None = None,
     error: BaseException | None = None,
 ) -> dict[str, Any]:
+    # One model_request event for the event sink; latency counts from
+    # `started` (time.monotonic) to now.
     usage = raw_usage or {}
     return model_request_event(
         purpose="codegen",
@@ -633,11 +682,18 @@ _NODE_BATCH_INSTRUCTIONS = {
         "shares no code with the others."
     ),
 }
+# A repair prompt shows at most the last 3 earlier attempts; an error longer
+# than 1500 characters keeps only its last 1500.
 MAX_HISTORY_ATTEMPTS = 3
 MAX_HISTORY_ERROR_CHARS = 1500
 
 
 def without_validation_bytes(value: Any) -> Any:
+    """A copy of ``value`` with every ``content_base64`` key removed, at any depth.
+
+    Whole input files travel in the request for the sample run; this keeps
+    them out of the prompt.
+    """
     if isinstance(value, dict):
         return {key: without_validation_bytes(item) for key, item in value.items()
                 if key != "content_base64"}
@@ -712,6 +768,13 @@ async def generate_node_payload(
     request: GenerateNodeScriptRequest,
     usage_callback: UsageCallback | None = None,
 ) -> dict[str, Any]:
+    """The first draft of one node's ``main.py`` and its metadata.
+
+    The prompt asks for ``main_py``, ``requirements``, ``outputs``,
+    ``implementation_plan`` and ``notes``; the payload is returned as parsed,
+    without a check of these keys. The reply format follows
+    ``request.options.reply_format``.
+    """
     prompt = {
         "context": request.context.model_dump(mode="json"),
         "user_instruction": request.options.user_instruction,
@@ -806,6 +869,14 @@ async def repair_node_payload(
     usage_callback: UsageCallback | None = None,
     earlier_attempts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """A new draft of one node, given the failed ``payload`` and its validation.
+
+    The prompt carries the validation errors and warnings, what the sample
+    run observed (``validation.evidence``) and up to the last
+    :data:`MAX_HISTORY_ATTEMPTS` of ``earlier_attempts`` (see
+    :func:`attempt_record`). Returns a full payload, like
+    :func:`generate_node_payload`.
+    """
     prompt = {
         "context": request.context.model_dump(mode="json"),
         "user_instruction": request.options.user_instruction,
@@ -826,6 +897,12 @@ async def generate_pipeline_payload(
     usage_callback: UsageCallback | None = None,
     reply_format: str = "json",
 ) -> dict[str, Any]:
+    """The first draft of the whole pipeline as one module, from ``plan``.
+
+    The prompt asks for ``pipeline_py``, ``requirements`` and ``notes``; the
+    payload is returned as parsed, without a check of these keys.
+    ``reply_format`` is ``"json"`` or ``"code_block"``.
+    """
     prompt = {
         "pipeline_plan": plan,
         "user_instruction": user_instruction,
@@ -844,6 +921,13 @@ async def repair_pipeline_payload(
     reply_format: str = "json",
     earlier_attempts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """A new version of the whole pipeline module, given the failed ``payload``.
+
+    The prompt carries the full plan and module, the validation errors and
+    warnings, what the sample run observed and the earlier attempts. Returns a
+    full payload, like :func:`generate_pipeline_payload`. See
+    :func:`repair_pipeline_nodes_payload` for a repair of only some nodes.
+    """
     prompt = {
         "pipeline_plan": plan,
         "user_instruction": user_instruction,

@@ -53,6 +53,8 @@ __all__ = [
 
 
 class PluginNotInstalled(ValueError):
+    """A ``plugin:<id>`` template names a plugin that the active source does not have."""
+
     pass
 
 
@@ -67,21 +69,31 @@ class PluginSource(Protocol):
 
 
 class StaticPluginSource:
-    """A fixed set of manifests, validated once (for snapshots and tests)."""
+    """A fixed set of manifests, validated once (for snapshots and tests).
+
+    The constructor raises :class:`PluginManifestError` for an invalid
+    manifest. With two manifests of the same id, the last one wins.
+    """
 
     def __init__(self, manifests: Iterable[Mapping[str, Any]] = ()):
         validated = [validate_plugin_manifest(dict(manifest)) for manifest in manifests]
         self._by_id = {manifest["id"]: manifest for manifest in validated}
 
     def get(self, plugin_id: str) -> dict[str, Any] | None:
+        """The validated manifest with this id, or None."""
         return self._by_id.get(plugin_id)
 
     def manifests(self) -> list[dict[str, Any]]:
+        """Every manifest, sorted by plugin id."""
         return [self._by_id[key] for key in sorted(self._by_id)]
 
 
 class CallablePluginSource:
-    """Adapts two lookup functions, e.g. a database-backed plugin store."""
+    """Adapts two lookup functions, e.g. a database-backed plugin store.
+
+    The functions are called on every lookup; their results are not
+    validated or cached here.
+    """
 
     def __init__(
         self,
@@ -92,9 +104,11 @@ class CallablePluginSource:
         self._manifests = manifests
 
     def get(self, plugin_id: str) -> dict[str, Any] | None:
+        """Call the ``get`` function given to the constructor."""
         return self._get(plugin_id)
 
     def manifests(self) -> list[dict[str, Any]]:
+        """Call the ``manifests`` function given to the constructor."""
         return self._manifests()
 
 
@@ -119,6 +133,7 @@ def use_plugin_source(source: PluginSource) -> Iterator[PluginSource]:
 
 
 def active_plugin_source() -> PluginSource:
+    """Return the source set by :func:`use_plugin_source` in this context, else the process-wide one."""
     return _scoped_source.get() or _default_source
 
 
@@ -133,6 +148,12 @@ def installed_plugin_manifests() -> list[dict[str, Any]]:
 
 
 def plugin_manifest_for_template(template: object, *, required: bool = True) -> dict[str, Any] | None:
+    """Return the installed manifest for a ``plugin:<id>`` template.
+
+    Returns None when the template is not a plugin template. When the plugin
+    is not installed, raises :class:`PluginNotInstalled` if ``required`` is
+    true and returns None otherwise.
+    """
     plugin_id = plugin_id_from_template(template)
     if plugin_id is None:
         return None

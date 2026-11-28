@@ -1,3 +1,12 @@
+"""Artifact kinds, file formats and output-to-input bindings between pipeline nodes.
+
+The module maps a file name or a declared format to one of the canonical artifact
+kinds (``table``, ``json``, ``text`` and so on), and turns graph edges into a
+sorted list of :class:`ArtifactBinding` records. The codegen context
+(``inlumen.codegen.context``), the backend API and the deployment export
+(``backend/export``) and the codegen service's deployment validation use it.
+"""
+
 import re
 from dataclasses import asdict, dataclass
 from pathlib import PurePath
@@ -62,11 +71,19 @@ class ArtifactBinding:
     target_port: str
 
     def as_dict(self) -> dict[str, str]:
+        """Return the four fields as a plain dict."""
         return asdict(self)
 
 
 def artifact_bindings(edges: Iterable[dict[str, Any]]) -> list[ArtifactBinding]:
-    """Normalize and deterministically order graph artifact bindings."""
+    """Normalize and deterministically order graph artifact bindings.
+
+    Each edge is a dict with ``source``, ``target`` and optional ``source_port``
+    and ``target_port``. Edges without a source or target, and self-loops, are
+    dropped. Missing ports default to ``output`` and ``input``. Duplicates are
+    removed, and the result is sorted by target node, target port, source node
+    and source port.
+    """
     bindings: set[ArtifactBinding] = set()
     for edge in edges:
         source_node = str(edge.get("source") or "").strip()
@@ -93,6 +110,11 @@ def artifact_bindings(edges: Iterable[dict[str, Any]]) -> list[ArtifactBinding]:
 
 
 def normalize_artifact_format(filename: Any, file_format: Any = "") -> str:
+    """Return the lower-case format without a leading dot.
+
+    A declared ``file_format`` wins; otherwise the file name suffix is used, and
+    ``binary`` when the name has no suffix.
+    """
     declared = str(file_format or "").strip().lower().lstrip(".")
     if declared:
         return declared
@@ -101,6 +123,12 @@ def normalize_artifact_format(filename: Any, file_format: Any = "") -> str:
 
 
 def artifact_kind_for_format(file_format: Any) -> str:
+    """Map a format such as ``csv`` or ``.PNG`` to its artifact kind.
+
+    Unknown formats map to ``binary``. The kinds ``model`` and ``directory`` are
+    never returned here; they come only from a declared kind (see
+    :func:`classify_artifact`).
+    """
     normalized = str(file_format or "").strip().lower().lstrip(".")
     if normalized in TABLE_FORMATS:
         return "table"
@@ -125,6 +153,12 @@ def classify_artifact(
     kind: Any = "",
     file_format: Any = "",
 ) -> dict[str, str]:
+    """Return ``{"kind": ..., "format": ...}`` for an artifact file.
+
+    The format comes from :func:`normalize_artifact_format`. A declared ``kind``
+    is kept when it is one of ``CANONICAL_ARTIFACT_KINDS``; otherwise the kind is
+    derived from the format.
+    """
     normalized_format = normalize_artifact_format(filename, file_format)
     declared_kind = str(kind or "").strip().lower()
     normalized_kind = (

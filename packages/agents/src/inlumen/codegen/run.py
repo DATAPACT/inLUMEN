@@ -80,11 +80,13 @@ def http_model(
     provider: str = "openai",
     **config: Any,
 ) -> HttpModelClient:
-    """A model behind an OpenAI-compatible chat-completions endpoint.
+    """A model behind an OpenAI-compatible endpoint (chat completions or Responses API).
 
     ``provider="openrouter"`` adds OpenRouter's headers and records its
     reported cost. Other ``LLMConfig`` fields (``timeout_seconds``,
-    ``max_output_tokens``, ``openrouter_provider_only``, …) pass through.
+    ``max_output_tokens``, ``api_format``, ``openrouter_provider_only``, …)
+    pass through. Raises ``pydantic.ValidationError`` for a configuration
+    that ``LLMConfig`` rejects. No request is made until generation starts.
     """
     return HttpModelClient(LLMConfig(
         provider=provider, model=model, base_url=base_url, api_key=api_key, **config,
@@ -93,7 +95,12 @@ def http_model(
 
 @dataclass
 class CodegenResult:
-    """The outcome of one generation run."""
+    """The outcome of one generation run.
+
+    ``requests`` holds one ``model_request`` event per model request, in
+    order; ``package_version`` is the version of ``inlumen-agents`` that
+    produced the result.
+    """
 
     response: GeneratePipelineScriptsResponse  # everything the service returns
     requests: list[dict[str, Any]] = field(default_factory=list)
@@ -106,6 +113,7 @@ class CodegenResult:
 
     @property
     def validation(self) -> dict[str, Any]:
+        """The integration validation report as JSON: status, checks, errors, warnings."""
         return self.response.integration_validation.model_dump(mode="json")
 
     @property
@@ -118,6 +126,10 @@ class CodegenResult:
 
     @property
     def usage(self) -> dict[str, Any]:
+        """Totals over ``requests``: count, prompt and completion tokens, cost in USD.
+
+        A value a provider did not report counts as 0.
+        """
         return {
             "requests": len(self.requests),
             "prompt_tokens": sum(r.get("prompt_tokens") or 0 for r in self.requests),
@@ -126,7 +138,11 @@ class CodegenResult:
         }
 
     def write_packages(self, directory: str | Path) -> list[Path]:
-        """Write each step's package to ``directory/<flow_id>/``; returns the files written."""
+        """Write each step's package to ``directory/<flow_id>/``; returns the files written.
+
+        Creates folders as needed and overwrites existing files. Raises
+        ``ValueError`` when a filename would land outside ``directory``.
+        """
         root = Path(directory)
         written = []
         for flow_id, files in self.packages.items():
@@ -164,7 +180,14 @@ async def generate(
 
     ``options`` default to what the inLUMEN app sends (:data:`APP_DEFAULTS`:
     sample-run validation, no deterministic fallback, so results measure the
-    model); fields set in ``options`` take precedence.
+    model); fields set in ``options`` take precedence. A non-empty
+    ``instruction`` replaces ``options.user_instruction``.
+
+    ``events`` receives each model request event as it happens (the same
+    events end up in :attr:`CodegenResult.requests`); ``progress`` receives
+    the run record as it changes. Raises ``RuntimeError`` on a Python whose
+    ``ast.unparse`` writes f-strings Python 3.11 cannot parse (see
+    :func:`unparse_is_portable`).
     """
     if not unparse_is_portable():
         raise RuntimeError(
@@ -183,6 +206,9 @@ async def generate(
         resolved_options.user_instruction = instruction
     resolved_options.persist = False
 
+    # A client that is not an HttpModelClient has no LLMConfig; a placeholder
+    # config carries its name, and the client installed with use_model below
+    # receives the requests.
     if isinstance(model, LLMConfig):
         client: ModelClient = HttpModelClient(model)
         llm_config = model
@@ -197,6 +223,7 @@ async def generate(
     )
     requests: list[dict[str, Any]] = []
 
+    # Keep every request event for the result and pass it on to `events`.
     def record(event: dict[str, Any]) -> None:
         requests.append(event)
         if events is not None:

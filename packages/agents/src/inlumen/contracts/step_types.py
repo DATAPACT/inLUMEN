@@ -1,3 +1,11 @@
+"""The five structural step kinds of a pipeline graph, and their aliases.
+
+Every STEP has one kind: ``source``, ``task``, ``destination``, ``flow`` or
+``subpipeline``. :func:`normalize_step_type` maps older type names and free
+wording to one of them. The graph records, port defaults, graph validation,
+the design tools and the backend use it.
+"""
+
 # The public names of this module, see the Stability section of the README.
 __all__ = [
     "normalize_step_type",
@@ -99,6 +107,13 @@ STEP_TYPE_ALIASES = {
 
 
 def normalize_step_type(raw_type: object, default: str = "task") -> str:
+    """Map a step type, alias or free wording to one of ``CANONICAL_STEP_TYPES``.
+
+    The value is lower-cased and spaces become underscores. An exact kind or
+    alias wins; then keywords in the value decide, in this order: subpipeline,
+    flow, source, destination. Otherwise ``default`` is returned, or ``task``
+    when ``default`` is not a canonical kind.
+    """
     normalized = str(raw_type or "").strip().lower().replace(" ", "_")
     if normalized in CANONICAL_STEP_TYPES:
         return normalized
