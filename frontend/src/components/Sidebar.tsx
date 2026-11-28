@@ -4,6 +4,7 @@ import { normalizeGraph } from '@/features/flow/flowGraph';
 import { readNodeFile } from '@/features/nodes/nodePersistence';
 
 import { apiFetch } from '@/lib/apiFetch';
+import { libraryItemKeyboardProps } from '@/components/libraryItemKeyboard';
 import {
   buildDeploymentZip,
   safeZipPath,
@@ -152,6 +153,8 @@ export function PaletteGroup({
 interface SidebarProps {
   className?: string;
   onDragStart: (event: React.DragEvent, nodeType: DragNodeType) => void;
+  /** Keyboard path: add the item to the canvas at a free position. */
+  onAddNode?: (nodeType: DragNodeType) => void;
   activeTab: string;
   onTabChange: (value: string) => void;
   onBlankPipeline?: () => void;
@@ -317,6 +320,7 @@ const FAMILY_LABELS: Record<string, string> = {
 export function Sidebar({
   className,
   onDragStart,
+  onAddNode,
   activeTab,
   onTabChange,
   onBlankPipeline,
@@ -781,6 +785,10 @@ export function Sidebar({
                       return (
                         <div
                           key={definition.id}
+                          {...libraryItemKeyboardProps(definition.palette.label, onAddNode && (() => onAddNode({
+                            type: 'custom',
+                            data: createNodeDataFromDefinition(definition),
+                          })))}
                           draggable
                           onDragStart={(event) =>
                             onDragStart(event, {
@@ -788,7 +796,7 @@ export function Sidebar({
                               data: createNodeDataFromDefinition(definition),
                             })
                           }
-                          className="flex items-start gap-3 p-2.5 rounded-md border border-border cursor-move hover:bg-muted/50 transition-colors"
+                          className="flex items-start gap-3 p-2.5 rounded-md border border-border cursor-move hover:bg-muted/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <div className={cn("p-1.5 rounded-md", colorClasses.split(' ')[0])}>
                             {getNodeDefinitionIcon(definition.palette.icon)}
@@ -834,6 +842,10 @@ export function Sidebar({
                     return (
                       <div
                         key={plugin.id}
+                        {...libraryItemKeyboardProps(`plugin ${plugin.name}`, onAddNode && (() => onAddNode({
+                          type: "custom",
+                          data: createNodeDataFromPluginTemplate(definition, template),
+                        })))}
                         draggable
                         title={plugin.description}
                         onDragStart={(event) =>
@@ -842,7 +854,7 @@ export function Sidebar({
                             data: createNodeDataFromPluginTemplate(definition, template),
                           })
                         }
-                        className="flex items-center gap-2 rounded-md border border-violet-400/25 px-2 py-1.5 cursor-move transition-colors hover:bg-muted/50"
+                        className="flex items-center gap-2 rounded-md border border-violet-400/25 px-2 py-1.5 cursor-move transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <Puzzle className="h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-violet-300" />
                         <h4 className="min-w-0 flex-1 truncate text-sm font-normal">{plugin.name}</h4>
@@ -918,6 +930,15 @@ export function Sidebar({
                           <span className="shrink-0 text-[10px] text-muted-foreground">
                             {pipeline.interface.inputs.length} in / {pipeline.interface.outputs.length} out
                           </span>
+                          {onAddNode && !pipeline.unavailable_reason && (
+                            // The row holds a second button, so the keyboard path is its own button.
+                            <Button type="button" variant="ghost" size="icon" className="h-6 w-6 shrink-0" draggable={false}
+                              aria-label={`Add reusable pipeline ${pipeline.name} to the canvas`}
+                              onDragStart={(event) => { event.preventDefault(); event.stopPropagation(); }}
+                              onClick={() => onAddNode({ type: "custom", data: definition })}>
+                              <Plus className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
                           <Button type="button" variant="ghost" size="icon" className="h-6 w-6 shrink-0" draggable={false}
                             aria-label="View pipeline"
                             onDragStart={(event) => { event.preventDefault(); event.stopPropagation(); }}

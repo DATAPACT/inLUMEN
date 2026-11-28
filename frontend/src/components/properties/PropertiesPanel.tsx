@@ -31,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from "sonner";
+import { reportNodePropertySaveError, reportSecretRemovalError } from "@/components/properties/propertyErrors";
 import { FilePreviewDialog, PreviewType } from '@/components/properties/FilePreviewDialog';
 import { TaskOutputsEditor } from '@/components/properties/TaskOutputsEditor';
 import { OUTPUT_ARTIFACTS_PARAMETER, type OutputArtifactDeclaration } from '@/features/nodes/outputArtifacts';
@@ -373,7 +374,7 @@ export function PropertiesPanel({
   const debouncedUpdatePropertyToBackend = useCallback((nodeId: string, properties: Record<string, unknown>) => {
     if (backendDebounceRef.current) window.clearTimeout(backendDebounceRef.current);
     backendDebounceRef.current = window.setTimeout(() => {
-      updateNodePropertiesInBackend(nodeId, properties);
+      void updateNodePropertiesInBackend(nodeId, properties).catch(reportNodePropertySaveError);
     }, 300);
   }, []);
 
@@ -479,7 +480,7 @@ export function PropertiesPanel({
         void updateNodePropertiesInBackend(
           selectedNode.id,
           pickBackendUpdatableProps(selectedNode.id, sanitizedData, nodeType),
-        );
+        ).catch(reportNodePropertySaveError);
         void Promise.all(Object.entries(legacySecretDrafts).map(async ([key, value]) => {
           await storeNodeSecret(selectedNode.id, key, value);
           setConfiguredSecretParams((current) => new Set([...current, key]));
@@ -612,7 +613,7 @@ export function PropertiesPanel({
       // Stored credentials are keyed by node + name. Never let a credential
       // entered for one tool be sent to another tool with a same-named secret.
       for (const key of new Set([...secretParamKeys, ...configuredSecretParams])) {
-        if (selectedNode?.id) void deleteNodeSecret(selectedNode.id, key).catch(() => undefined);
+        if (selectedNode?.id) void deleteNodeSecret(selectedNode.id, key).catch(reportSecretRemovalError);
       }
       setConfiguredSecretParams(new Set());
       setSecretDrafts({});
@@ -1074,7 +1075,7 @@ export function PropertiesPanel({
     });
     pushNodeUpdate({ param: next, secret_params: nextSecrets });
     if (selectedNode?.id) {
-      void deleteNodeSecret(selectedNode.id, key).catch(() => undefined);
+      void deleteNodeSecret(selectedNode.id, key).catch(reportSecretRemovalError);
     }
   };
 
@@ -1116,7 +1117,7 @@ export function PropertiesPanel({
     });
     pushNodeUpdate({ param: next, secret_params: nextSecrets });
     if (wasSecret && selectedNode?.id) {
-      void deleteNodeSecret(selectedNode.id, key).catch(() => undefined);
+      void deleteNodeSecret(selectedNode.id, key).catch(reportSecretRemovalError);
     }
   };
 
@@ -1283,8 +1284,9 @@ export function PropertiesPanel({
               </Button>
             </div>
             <div className="flex items-center justify-between gap-3">
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+              <label htmlFor={`parameter-sensitive-${key}`} className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
                 <Checkbox
+                  id={`parameter-sensitive-${key}`}
                   checked={isSecret}
                   onCheckedChange={(checked) => {
                     void setParameterSensitive(key, checked === true);

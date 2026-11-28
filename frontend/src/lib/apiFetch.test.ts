@@ -23,7 +23,9 @@ describe("apiFetch", () => {
     setAuthToken("token-that-must-not-be-sent");
     await apiFetch("https://example.test/health", init);
 
-    expect(fetchMock).toHaveBeenCalledWith("https://example.test/health", init);
+    // Only the time limit signal is added; headers are passed through as given.
+    expect(fetchMock).toHaveBeenCalledWith("https://example.test/health", { ...init, signal: expect.any(AbortSignal) });
+    expect(fetchMock.mock.calls[0][1].headers).toBe(init.headers);
   });
 
   it("injects the bearer token without discarding existing headers", async () => {
@@ -172,4 +174,77 @@ it.each([false, true])('keeps authenticated saves and uploads synchronized throu
     expect(serverRevision).toBe(17);
     expect(getPersistenceState().error).toBeNull();
   } finally { mock.mockRestore(); vi.unstubAllEnvs(); }
+});
+
+describe('request time limits', () => {
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+  // A fetch that never answers until its signal aborts.
+  const hangingFetch = () => vi.spyOn(globalThis, 'fetch').mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+  }));
+
+  it('stops a request that gets no answer and says so in plain words', async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    const { apiFetch, REQUEST_TIMEOUT_MS, RequestTimeoutError } = await import('@/lib/apiFetch');
+    hangingFetch();
+    const request = apiFetch('/api/pipeline-runs/capabilities');
+    const outcome = expect(request).rejects.toThrow('The server did not answer within 30 seconds. Check your connection and try again.');
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS);
+    await outcome;
+    await expect(request).rejects.toBeInstanceOf(RequestTimeoutError);
+  });
+
+  it('keeps the AbortError when the caller stops the request', async () => {
+    vi.resetModules();
+    const { apiFetch } = await import('@/lib/apiFetch');
+    hangingFetch();
+    const controller = new AbortController();
+    const request = apiFetch('/api/plugins', { signal: controller.signal });
+    controller.abort();
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('clears the timer once the server answers', async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    const { apiFetch } = await import('@/lib/apiFetch');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'));
+    await expect(apiFetch('/api/plugins')).resolves.toBeInstanceOf(Response);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('gives long calls a longer limit or none', async () => {
+    vi.resetModules();
+    const { requestTimeoutFor, REQUEST_TIMEOUT_MS, LONG_REQUEST_TIMEOUT_MS } = await import('@/lib/apiFetch');
+    expect(requestTimeoutFor('/simple_chat', 'POST')).toBeNull();
+    expect(requestTimeoutFor('/simple_chat/cancel', 'POST')).toBe(REQUEST_TIMEOUT_MS);
+    expect(requestTimeoutFor('/agentic_generate_deployment_bundle', 'POST')).toBeNull();
+    expect(requestTimeoutFor('/api/pipeline/generate-scripts', 'POST')).toBeNull();
+    expect(requestTimeoutFor('/api/nodes/7/generate-script', 'POST')).toBeNull();
+    expect(requestTimeoutFor('/api/pipeline/design-from-artifact', 'POST')).toBeNull();
+    expect(requestTimeoutFor('/api/nodes/7/files', 'POST')).toBe(LONG_REQUEST_TIMEOUT_MS);
+    expect(requestTimeoutFor('/api/nodes/7/files', 'DELETE')).toBe(REQUEST_TIMEOUT_MS);
+    expect(requestTimeoutFor('/api/pipeline/task-packages/import', 'POST')).toBe(LONG_REQUEST_TIMEOUT_MS);
+    expect(requestTimeoutFor('/api/pipeline-runs/run-1/outputs/a/b.csv')).toBe(LONG_REQUEST_TIMEOUT_MS);
+    expect(requestTimeoutFor('/api/pipeline-runs/run-1/events')).toBe(REQUEST_TIMEOUT_MS);
+    expect(requestTimeoutFor('/api/chat/conversation')).toBe(REQUEST_TIMEOUT_MS);
+  });
+
+  it('does not limit a call without a time limit, and honours a per-call override', async () => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    const { apiFetch, REQUEST_TIMEOUT_MS } = await import('@/lib/apiFetch');
+    const fetchMock = hangingFetch();
+    let settled = false;
+    void apiFetch('/simple_chat', { method: 'POST' }).catch(() => undefined).finally(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS * 20);
+    expect(settled).toBe(false);
+    expect(fetchMock.mock.calls[0][1]?.signal).toBeUndefined();
+    const short = apiFetch('/simple_chat', { method: 'POST' }, { timeoutMs: 2000 });
+    const outcome = expect(short).rejects.toThrow('within 2 seconds');
+    await vi.advanceTimersByTimeAsync(2000);
+    await outcome;
+  });
 });
