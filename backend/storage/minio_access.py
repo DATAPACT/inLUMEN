@@ -1,7 +1,13 @@
+import logging
+import os
+
 from minio import Minio
 from minio.error import S3Error
-import os
+
+from flask_setup import mask_credentials
 from runtime_config import get_minio_settings
+
+LOGGER = logging.getLogger(__name__)
 
 
 client = None
@@ -27,16 +33,16 @@ def create_bucket(bucket_name):
     try:
         main()
     except S3Error as exc:
-        print("[minio_access.py] Error occurred.", exc)
+        LOGGER.error("[minio_access.py] Error occurred: %s", mask_credentials(str(exc)))
     # Create 'bucket_name' bucket if it does not exist.
     found = client.bucket_exists(bucket_name)
     if not found:
         client.make_bucket(bucket_name)
         buckets = client.list_buckets()
         creation_date = next((bucket.creation_date for bucket in buckets if bucket_name == bucket.name), None)
-        print(f"[minio_access.py] Bucket {bucket_name} has been created: {creation_date}.")
+        LOGGER.info("[minio_access.py] Bucket %s has been created: %s.", bucket_name, creation_date)
     else:
-        print(f"[minio_access.py] Bucket {bucket_name} already exists.")
+        LOGGER.debug("[minio_access.py] Bucket %s already exists.", bucket_name)
 
 def remove_bucket(bucket_name):
     '''
@@ -46,7 +52,7 @@ def remove_bucket(bucket_name):
     try:
         main()
     except S3Error as exc:
-        print("[minio_access.py] Error occurred.", exc)
+        LOGGER.error("[minio_access.py] Error occurred: %s", mask_credentials(str(exc)))
     try:
         objects = client.list_objects(bucket_name)
         object_list = list(objects)
@@ -57,9 +63,9 @@ def remove_bucket(bucket_name):
                 remove_object(bucket_name, obj_name)
         # After all objects have been removed, delete the empty bucket
         client.remove_bucket(bucket_name)
-        print(f"[minio_access.py] Bucket '{bucket_name}' has been deleted, along with its content.")
+        LOGGER.info("[minio_access.py] Bucket '%s' has been deleted, along with its content.", bucket_name)
     except Exception as e:
-        print(f"[minio_access.py] An error occurred: {str(e)}")
+        LOGGER.error("[minio_access.py] An error occurred: %s", mask_credentials(str(e)))
 
 def list_objects(bucket_name, prefix = None, recursive = False):
     '''
@@ -69,10 +75,10 @@ def list_objects(bucket_name, prefix = None, recursive = False):
     try:
         main()
     except S3Error as exc:
-        print("[minio_access.py] Error occurred.", exc)
+        LOGGER.error("[minio_access.py] Error occurred: %s", mask_credentials(str(exc)))
     found = client.bucket_exists(bucket_name)
     if not found:
-        print(f"[minio_access.py] Bucket {bucket_name} does not exist.")
+        LOGGER.warning("[minio_access.py] Bucket %s does not exist.", bucket_name)
         return []
     else:
         objects = client.list_objects(bucket_name, prefix=prefix, recursive=recursive)
@@ -89,7 +95,7 @@ def get_object(bucket_name, object_name, prefix = None, version_id=None):
     try:
         main()
     except S3Error as exc:
-        print("[minio_access.py] Error occurred.", exc)
+        LOGGER.error("[minio_access.py] Error occurred: %s", mask_credentials(str(exc)))
     if prefix is not None:
         object_name = prefix + object_name
     # TODO: Provide the correct SSE-C key if encrypted object
@@ -120,7 +126,7 @@ def download_last_object(bucket_name, file_path, prefix = None, version_id=None)
     try:
         main()
     except S3Error as exc:
-        print("[minio_access.py] Error occurred.", exc)
+        LOGGER.error("[minio_access.py] Error occurred: %s", mask_credentials(str(exc)))
     try:
         # List objects in the bucket
         objects = client.list_objects(bucket_name, prefix=prefix, recursive=True)
@@ -131,9 +137,9 @@ def download_last_object(bucket_name, file_path, prefix = None, version_id=None)
         file_path = os.path.join(file_path, latest_object.object_name)
         # TODO: Provide the correct SSE-C key if encrypted object
         client.fget_object(bucket_name, latest_object.object_name, file_path, version_id = version_id)
-        print("[minio_access.py] Local download complete.")
+        LOGGER.info("[minio_access.py] Local download complete.")
     except S3Error as exc:
-        print("[minio_access.py] Error occurred:", exc)
+        LOGGER.error("[minio_access.py] Error occurred: %s", mask_credentials(str(exc)))
 
 def download_inlumen_object(bucket_name, file_path, prefix = None, version_id=None):
     '''
@@ -143,7 +149,7 @@ def download_inlumen_object(bucket_name, file_path, prefix = None, version_id=No
     try:
         main()
     except S3Error as exc:
-        print("[minio_access.py] Error occurred.", exc)
+        LOGGER.error("[minio_access.py] Error occurred: %s", mask_credentials(str(exc)))
     try:
         # List objects in the bucket
         objects = client.list_objects(bucket_name, prefix=prefix, recursive=True)
@@ -154,10 +160,10 @@ def download_inlumen_object(bucket_name, file_path, prefix = None, version_id=No
         file_path = os.path.join(file_path, latest_object.object_name)
         # TODO: Provide the correct SSE-C key if encrypted object
         client.fget_object(bucket_name, latest_object.object_name, file_path, version_id = version_id)
-        print("[minio_access.py] Local download complete.")
+        LOGGER.info("[minio_access.py] Local download complete.")
         return latest_object.object_name
     except S3Error as exc:
-        print("[minio_access.py] Error occurred:", exc)
+        LOGGER.error("[minio_access.py] Error occurred: %s", mask_credentials(str(exc)))
         return ""
    
 
@@ -170,12 +176,12 @@ def upload_object(bucket_name, object_name, file_path, prefix = None, metadata =
     try:
         main()
     except S3Error as exc:
-        print("[minio_access.py] Error occurred.", exc)
+        LOGGER.error("[minio_access.py] Error occurred: %s", mask_credentials(str(exc)))
     if prefix is not None:
         object_name = prefix + object_name
     # TODO: Upload with customer key/KMS/S3 type of server-side encryption.
     result = client.fput_object(bucket_name, object_name, file_path, metadata = metadata)
-    print("[minio_access.py] Uploaded {0} object with version-id: {1} to {2} bucket. ".format(result.object_name, result.version_id, bucket_name),)
+    LOGGER.info("[minio_access.py] Uploaded %s object with version-id: %s to %s bucket.", result.object_name, result.version_id, bucket_name)
 
 def remove_object(bucket_name, object_name, prefix = None, version_id=None):
     '''
@@ -185,9 +191,9 @@ def remove_object(bucket_name, object_name, prefix = None, version_id=None):
     try:
         main()
     except S3Error as exc:
-        print("[minio_access.py] Error occurred.", exc)
+        LOGGER.error("[minio_access.py] Error occurred: %s", mask_credentials(str(exc)))
     if prefix is not None:
         object_name = prefix + object_name
     client.remove_object(bucket_name, object_name, version_id = version_id)
-    print("[minio_access.py] Removed {0} object with version-id: {1} from {2} bucket. ".format(object_name, version_id, bucket_name),)
+    LOGGER.info("[minio_access.py] Removed %s object with version-id: %s from %s bucket.", object_name, version_id, bucket_name)
 

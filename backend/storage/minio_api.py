@@ -1,3 +1,5 @@
+import logging
+
 from flask import Flask, request, jsonify, Response
 from storage.minio_access import remove_bucket, remove_object, download_last_object, list_objects, upload_object, create_bucket, get_object, download_inlumen_object, read_object_bytes
 from auth.auth_middleware import require_auth
@@ -13,6 +15,8 @@ from workspaces.workspace_storage import (
     version_snapshot_bucket,
     workspace_bucket_prefix,
 )
+
+LOGGER = logging.getLogger(__name__)
 
 app = Flask(__name__)
 
@@ -43,10 +47,10 @@ def minio_upload_file():
     file.save(file_path)
     try:
         # First, make sure bucket exists
-        print(f"[minio_api.py] Check if bucket with ID: {bucket_id} exists. If not, creates this bucket.")
+        LOGGER.debug("[minio_api.py] Check if bucket with ID: %s exists. If not, creates this bucket.", bucket_id)
         create_bucket(bucket_name=bucket_id)
         # Second, upload file to MinIO
-        print(f"[minio_api.py] Received request to load file {file.filename} to bucket {bucket_id}")
+        LOGGER.debug("[minio_api.py] Received request to load file %s to bucket %s", file.filename, bucket_id)
         upload_object(bucket_id, file_name, file_path)
         now = datetime.datetime.now()
     except Exception as e:
@@ -115,14 +119,14 @@ def minio_remove_file():
     bucket_id = node_bucket_name(request.form.get('bucket_id'))
     try:
         # Remove file to MinIO
-        print(f"[minio_api.py] Received request to remove file {filename} from bucket {bucket_id}")
+        LOGGER.debug("[minio_api.py] Received request to remove file %s from bucket %s", filename, bucket_id)
         remove_object(bucket_id, filename)
         # List objects left in bucket, if empty --> remove bucket
         objects_in_bucket = list_objects(bucket_name=bucket_id)
         bucket_size = len(list(objects_in_bucket))
         if bucket_size == 0:
             remove_bucket(bucket_id)
-            print(f"[minio_api.py] Removed bucket {bucket_id} due to empty state.")
+            LOGGER.info("[minio_api.py] Removed bucket %s due to empty state.", bucket_id)
         now = datetime.datetime.now()
     except Exception as e:
         return internal_error_response(e, 'Failed to remove file from MinIO', status=500)
@@ -137,7 +141,7 @@ def minio_clear_bucket():
     bucket_id = node_bucket_name(request.args.get('bucket_id'))
     try:
         # Remove file to MinIO
-        print(f"[minio_api.py] Received request to remove bucket content from bucket {bucket_id}")
+        LOGGER.debug("[minio_api.py] Received request to remove bucket content from bucket %s", bucket_id)
         remove_bucket(bucket_id)
         now = datetime.datetime.now()
     except Exception as e:
@@ -196,7 +200,7 @@ def minio_local_download():
     download_dir = "./downloads"
     if not os.path.exists(download_dir):
         os.makedirs(download_dir)
-    print(f"[minio_api.py] Received request to locally download MinIO data for latest file in bucket: ", bucket_name, " and save on path: ", download_dir)
+    LOGGER.debug("[minio_api.py] Received request to locally download MinIO data for latest file in bucket: %s and save on path: %s", bucket_name, download_dir)
     download_last_object(bucket_name=bucket_name, file_path=download_dir) 
     return jsonify({'status': 200})
 
@@ -210,7 +214,7 @@ def minio_inlumen_download():
     download_dir = "./downloads"
     if not os.path.exists(download_dir):
         os.makedirs(download_dir)
-    print(f"[minio_api.py] Received request to locally download MinIO data for latest file in bucket: ", bucket_name, " and save on path: ", download_dir)
+    LOGGER.debug("[minio_api.py] Received request to locally download MinIO data for latest file in bucket: %s and save on path: %s", bucket_name, download_dir)
     file_path = download_inlumen_object(bucket_name=bucket_name, file_path=download_dir) 
     return jsonify({'status': 200, 'file_path': file_path})
 
@@ -223,7 +227,7 @@ def minio_list_objects():
     objects = list_objects(bucket_name=bucket_name)
     object_list = list(objects)
     object_list = [object.object_name for object in object_list]
-    print(object_list)
+    LOGGER.debug("[minio_api.py] Listed %d objects in bucket %s.", len(object_list), bucket_name)
     return jsonify({'objects': object_list})
     
 @app.route('/minio_create_bucket', methods=['GET'])
@@ -233,7 +237,7 @@ def minio_create_bucket():
     if not bucket_belongs_to_workspace(bucket_name):
         return jsonify({'status': 404, 'error': 'bucket not found'}), 404
     create_bucket(bucket_name=bucket_name)
-    print("[minio_api.py] Bucket "+ bucket_name + " created.")
+    LOGGER.info("[minio_api.py] Bucket %s created.", bucket_name)
     return jsonify({'status': 200})
 
 @app.route('/minio_get_object', methods=['GET'])
@@ -245,5 +249,5 @@ def minio_get_object():
     object_name = request.args.get('object_name') 
     prefix = request.args.get('prefix') 
     object_response = get_object(bucket_name=bucket_name, object_name = object_name, prefix=prefix)
-    print("[minio_api.py] Object returned.")
+    LOGGER.debug("[minio_api.py] Object returned.")
     return jsonify({'object': object_response})
