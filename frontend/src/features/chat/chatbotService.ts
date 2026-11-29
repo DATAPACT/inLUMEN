@@ -256,10 +256,13 @@ const writeCachedRemoteConfigs = (configs: ChatbotConfig[]) => {
 };
 
 const makeLocalConfigId = () => {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+  if (typeof crypto.randomUUID === "function") {
     return `local:${crypto.randomUUID()}`;
   }
-  return `local:${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  // randomUUID exists only in secure contexts (HTTPS, localhost);
+  // getRandomValues exists in every context, unlike Math.random it is not predictable.
+  const random = crypto.getRandomValues(new Uint32Array(2));
+  return `local:${Date.now()}-${random[0].toString(36)}${random[1].toString(36)}`;
 };
 
 const isLocalConfigId = (id?: string) => Boolean(id?.startsWith("local:"));
