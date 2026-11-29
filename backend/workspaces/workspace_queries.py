@@ -55,10 +55,12 @@ def scope_cypher(query: str, workspace_id: str) -> str:
 
 
 def parameterize_literals(query: str) -> tuple[str, dict]:
-    """Lift literals from trusted templates into driver parameters.
+    """Lift the fixed string literals of a server-owned query into driver parameters.
 
-    This is not an input sanitizer: templates must be server-owned and all
-    interpolated strings must first use escape_literal_content.
+    This is not an input sanitizer. The query text must hold only fixed code
+    written by the server; values from requests or agent tool arguments are
+    passed as query parameters (``parameters`` of
+    graph.graph_client.run_neo4j_query) and are never put into the text.
     """
     pieces = TOKENS.split(query)
     parameters = {}
@@ -72,5 +74,9 @@ def parameterize_literals(query: str) -> tuple[str, dict]:
 
 
 def escape_literal_content(value: object) -> str:
-    """Escape a value for use inside a single-quoted Cypher string literal."""
+    """Escape a value for use inside a single-quoted Cypher string literal.
+
+    No server query uses it: values go to Neo4j as query parameters. Only the
+    literal round-trip test in tests/test_security_boundaries.py calls it.
+    """
     return str(value or "").replace("\\", "\\\\").replace("'", "\\'").replace("\r", "\\r").replace("\n", "\\n")
