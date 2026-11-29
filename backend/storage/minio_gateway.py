@@ -1,3 +1,9 @@
+"""Shared MinIO client built from runtime_config.get_minio_settings.
+
+storage.minio_api uses the client for its health check and workspace clear;
+public_api uses it too. The async read helpers run the blocking MinIO call
+in the default thread pool executor.
+"""
 import asyncio
 from typing import Optional
 
@@ -10,7 +16,7 @@ MINIO_CLIENT: Optional[Minio] = None
 
 
 def get_minio_client() -> Minio:
-    """Lazily load a MinIO client using local config."""
+    """Return the process-wide MinIO client, creating it on first call."""
     global MINIO_CLIENT
     if MINIO_CLIENT is not None:
         return MINIO_CLIENT
@@ -25,7 +31,10 @@ def get_minio_client() -> Minio:
 
 
 async def read_minio_object_bytes(bucket_name: str, object_name: str) -> bytes:
-    """Return a MinIO object without interpreting its bytes as text."""
+    """Return a MinIO object's full content as bytes.
+
+    The read runs in a worker thread; MinIO errors (S3Error) propagate.
+    """
     def _sync_read() -> bytes:
         client = get_minio_client()
         response = client.get_object(bucket_name, object_name)
@@ -40,6 +49,6 @@ async def read_minio_object_bytes(bucket_name: str, object_name: str) -> bytes:
 
 
 async def read_minio_object(bucket_name: str, object_name: str) -> str:
-    """Return the text content of a MinIO object for existing text-only callers."""
+    """Return a MinIO object decoded as UTF-8; bytes that do not decode are dropped."""
     data = await read_minio_object_bytes(bucket_name, object_name)
     return data.decode("utf-8", errors="ignore")

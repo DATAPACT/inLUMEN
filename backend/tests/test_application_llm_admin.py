@@ -1,4 +1,3 @@
-import json
 import os
 import tempfile
 import unittest
@@ -7,7 +6,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import inlumen_api
-from llm import application_llm_store
 from llm.application_llm import load_application_llm
 from llm.application_llm_store import read_application_llm
 from auth.auth_middleware import AuthValidationError

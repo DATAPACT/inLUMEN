@@ -10,6 +10,11 @@ Two artifacts are read, both without a model:
 The result is a Project JSON document, which the canvas already imports, and
 a list of plain-language notes on what the artifact did not say. Nothing is
 executed and no file of the artifact is written anywhere.
+
+A ZIP of plain code is the one case that needs a model: design_from_artifact
+only lists the files that would be sent, and design_from_code_zip sends them
+to the model (inlumen.design.from_code) once the user agreed. inlumen_api
+calls both.
 """
 from __future__ import annotations
 
@@ -659,6 +664,8 @@ def _design_from_inlumen_argo(tasks: list[dict], templates: dict[str, dict], not
         ports = ports_for_template(None, step["kind"], step["behavior"])[side]
         return str(ports[0]["id"]) if ports else ("input" if side == "inputs" else "output")
 
+    # Connections: artifact arguments that name an output give exact ports;
+    # dependencies without such an argument get default or guessed ports.
     edges: list[dict] = []
     guessed_branches: list[str] = []
     branch_count: dict[str, int] = defaultdict(int)
@@ -1036,7 +1043,8 @@ async def design_from_code_zip(data: bytes, *, model: Any, filename: str = "") -
     """Let the model infer the design of a ZIP of code, in one call.
 
     Sends the files that :func:`code_files_from_zip` selects to ``model``.
-    Call it only after the user agreed to that.
+    Call it only after the user agreed to that. Raises ArtifactError when the
+    ZIP is too large, holds no code, or the model builds no design.
     """
     from inlumen.design.from_code import CodeFile, design_from_code
 

@@ -1,3 +1,9 @@
+"""Data types shared by the deterministic node generators.
+
+A generator turns one pipeline step into runtime files (a Dockerfile and its
+build context) plus a manifest. registry.py looks generators up and routes.py
+and export/deployment_agents.py consume the result types defined here.
+"""
 from __future__ import annotations
 
 import os
@@ -10,6 +16,13 @@ DEFAULT_IMAGE_REGISTRY = "ghcr.io"
 
 
 def node_image_reference(flow_id: str, configuration_hash: str, *, prefix: str) -> str:
+    """Build the container image reference for a generated node.
+
+    The registry comes from ``INLUMEN_IMAGE_REGISTRY`` (default ``ghcr.io``);
+    the tag is the first 12 hex digits of the SHA-256 configuration hash.
+    Raises ValueError for a registry with a URL scheme, an empty normalized
+    flow id or prefix, or a hash that is not 64 hex digits.
+    """
     registry = (
         os.getenv("INLUMEN_IMAGE_REGISTRY", "").strip().rstrip("/")
         or DEFAULT_IMAGE_REGISTRY
@@ -36,16 +49,21 @@ def node_image_reference(flow_id: str, configuration_hash: str, *, prefix: str) 
 
 @dataclass(frozen=True)
 class GeneratedFile:
+    """One generated text file of a node's build context."""
+
     filename: str
     content: str
     content_type: str = "text/plain"
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the fields as a plain dictionary."""
         return asdict(self)
 
 
 @dataclass(frozen=True)
 class GeneratedRuntimeArtifacts:
+    """The files, image reference and manifest generated for one step."""
+
     flow_id: str
     definition_id: str
     definition_version: int
@@ -58,6 +76,7 @@ class GeneratedRuntimeArtifacts:
     manifest: dict[str, Any]
 
     def to_dict(self, *, include_content: bool = True) -> dict[str, Any]:
+        """Return a JSON-ready dictionary; without content, files keep only name and type."""
         files = [generated_file.to_dict() for generated_file in self.files]
         if not include_content:
             files = [
@@ -82,6 +101,11 @@ class GeneratedRuntimeArtifacts:
         }
 
     def dockerfile_artifact(self) -> dict[str, Any]:
+        """Return the Dockerfile entry in the shape used by deployment export.
+
+        Raises StopIteration when no file name starts with ``Dockerfile.`` and
+        KeyError when the manifest has no ``build`` section.
+        """
         dockerfile = next(
             generated_file
             for generated_file in self.files
@@ -101,6 +125,8 @@ class GeneratedRuntimeArtifacts:
 
 
 class NodeGenerator(Protocol):
+    """Interface of a deterministic generator for one node definition."""
+
     name: str
     version: str
 
@@ -109,4 +135,5 @@ class NodeGenerator(Protocol):
         step: dict[str, Any],
         graph: dict[str, Any] | None = None,
     ) -> GeneratedRuntimeArtifacts:
+        """Generate the runtime artifacts for ``step`` within ``graph``."""
         ...

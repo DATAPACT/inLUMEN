@@ -86,5 +86,20 @@ class LLMConfigTest(unittest.TestCase):
         )
 
 
+class LLMSelectionLogTest(unittest.TestCase):
+    def test_selection_log_masks_credentials_in_the_base_url(self):
+        from llm.llm_config import LLMConfig, log_llm_selection
+
+        config = LLMConfig(
+            provider="openai-compatible", model="m",
+            base_url="https://user:url-secret@llm.internal/v1", api_key="k",
+        )
+        with self.assertLogs("llm.llm_config", level="INFO") as logs:
+            log_llm_selection("chat", config)
+        text = "\n".join(logs.output)
+        self.assertIn("llm.internal/v1", text)
+        self.assertNotIn("url-secret", text)
+
+
 if __name__ == "__main__":
     unittest.main()

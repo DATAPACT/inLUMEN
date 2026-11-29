@@ -20,6 +20,11 @@ from schema_migrations import SchemaVersionError, latest_version, migrate
 
 
 def main() -> None:
+    """Apply the missing schema steps to ``DATABASE_URL`` and print the result.
+
+    Raises KeyError when ``DATABASE_URL`` is not set. Exits with code 1 on
+    SchemaVersionError; other exceptions propagate.
+    """
     database_url = os.environ["DATABASE_URL"].replace("postgresql://", "postgresql+psycopg://", 1)
     engine = create_engine(database_url)
     try:

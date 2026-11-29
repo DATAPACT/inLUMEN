@@ -1,4 +1,11 @@
-"""Thread-safe cancellation for in-flight pipeline editor turns."""
+"""Thread-safe cancellation for in-flight pipeline editor turns.
+
+A turn runs on its own event loop in one Flask request thread; a cancel
+request from another thread finds it here by turn id and cancels its task.
+A cancel that arrives before the turn registers is kept and applied at
+registration. State is in process memory only. Used by pipeline_agent.service
+and the pipeline editor routes.
+"""
 
 from __future__ import annotations
 
@@ -46,6 +53,7 @@ class PipelineTurnRegistry:
         loop: asyncio.AbstractEventLoop,
         task: asyncio.Task[Any],
     ) -> None:
+        """Record the running task of a turn; cancel it at once if a cancel is queued."""
         with self._lock:
             now = time.monotonic()
             self._prune_locked(now)
@@ -81,6 +89,11 @@ class PipelineTurnRegistry:
         )
 
     def request_cancel(self, turn_id: str) -> dict[str, Any]:
+        """Cancel the turn, or queue the cancel if it is not running; does not wait.
+
+        The returned ``status`` is ``cancelling`` for a running turn and
+        ``cancel_queued`` otherwise.
+        """
         result, _control = self._request_cancel(turn_id)
         return result
 
@@ -90,6 +103,11 @@ class PipelineTurnRegistry:
         *,
         timeout: float = 30.0,
     ) -> dict[str, Any]:
+        """Cancel the turn and block until it finishes or ``timeout`` seconds pass.
+
+        On time-out the result has ``completed: False``. Otherwise it adds the
+        outcome passed to ``finish`` (for example ``rollback_applied``).
+        """
         result, control = self._request_cancel(turn_id)
         finished = control.finished
         if finished is None or not finished.wait(timeout=max(0.0, timeout)):
@@ -103,6 +121,7 @@ class PipelineTurnRegistry:
         }
 
     def finish(self, turn_id: str, *, outcome: dict[str, Any] | None = None) -> None:
+        """Store the outcome, wake waiting cancel requests and forget the turn."""
         with self._lock:
             control = self._turns.get(turn_id)
             if control is None:
@@ -117,6 +136,7 @@ PIPELINE_TURN_REGISTRY = PipelineTurnRegistry()
 
 
 def request_pipeline_turn_cancel(turn_id: str) -> dict[str, Any]:
+    """Cancel a turn in the process-wide registry without waiting."""
     return PIPELINE_TURN_REGISTRY.request_cancel(turn_id)
 
 
@@ -133,7 +153,12 @@ def run_cancellable_pipeline_turn(
     turn_id: str,
     coroutine: Coroutine[Any, Any, Any],
 ) -> Any:
-    """Run one turn on a dedicated loop that another request thread can cancel."""
+    """Run one turn on a dedicated loop that another request thread can cancel.
+
+    Blocks the calling thread and sets, then clears, its current event loop.
+    Exceptions propagate; their ``rollback_applied`` and ``detail``
+    attributes are passed to waiting cancel requests.
+    """
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     task = loop.create_task(coroutine)

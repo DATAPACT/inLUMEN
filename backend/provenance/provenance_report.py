@@ -1,3 +1,10 @@
+"""Render the provenance of a pipeline version as a PDF report (ReportLab).
+
+The report has a metadata table, the modification log of all events and
+diagrams of distinct graph snapshots (at most 20 diagrams of at most 24
+nodes each). Pure function over the payload that inlumen_api builds; no I/O
+other than the in-memory PDF.
+"""
 from __future__ import annotations
 
 import json
@@ -54,6 +61,7 @@ def _paragraph_text(value: Any, fallback: str = "") -> str:
 
 
 def provenance_report_filename(version_name: str | None, version_uid: str | None) -> str:
+    """Return a download file name (``.pdf``) from the version name, uid or ``main``."""
     label = _safe_text(version_name, _safe_text(version_uid, "main")).lower()
     safe = "".join(ch if ch.isalnum() else "-" for ch in label).strip("-")
     return f"inlumen-provenance-{safe or 'main'}.pdf"
@@ -71,6 +79,7 @@ def _compact_detail(value: Any) -> str:
 
 
 def _snapshot_signature(snapshot: dict[str, Any]) -> str:
+    """Return a canonical JSON string of a snapshot's nodes, positions and edges."""
     nodes = snapshot.get("nodes") if isinstance(snapshot.get("nodes"), list) else []
     edges = snapshot.get("edges") if isinstance(snapshot.get("edges"), list) else []
     normalized = {
@@ -115,6 +124,12 @@ def _representative_snapshot_events(
     current_snapshot: dict[str, Any] | None = None,
     current_timestamp: str = "",
 ) -> tuple[list[dict[str, Any]], int]:
+    """Pick the graph snapshots to draw and return them with the count of distinct ones.
+
+    Skips consecutive events with the same structure and appends the current
+    graph if it differs from the last one. Above MAX_EVOLUTION_SNAPSHOTS,
+    evenly spaced snapshots are kept, always with the first and the last.
+    """
     distinct: list[dict[str, Any]] = []
     previous_signature = None
     for index, raw_event in enumerate(events, start=1):
@@ -164,6 +179,12 @@ def _layered_positions(
     width: float,
     height: float,
 ) -> tuple[dict[str, tuple[float, float]], float, float]:
+    """Place nodes in columns by their depth in the graph.
+
+    Returns node centres (origin bottom left) and the node width and height.
+    Nodes on or after a cycle each get their own extra column. With more
+    than 10 columns the nodes are laid out row by row in a grid instead.
+    """
     node_ids = [_safe_text(node.get("id")) for node in nodes]
     node_id_set = set(node_ids)
     adjacency = {node_id: [] for node_id in node_ids}
@@ -176,6 +197,7 @@ def _layered_positions(
         adjacency[source].append(target)
         indegree[target] += 1
 
+    # Topological order (Kahn): a node's column is its longest path from a root.
     queue = sorted(
         [node_id for node_id in node_ids if indegree[node_id] == 0],
         key=_flow_id_sort_key,
@@ -239,6 +261,12 @@ def _layered_positions(
 
 
 class GraphSnapshotFlowable(Flowable):
+    """A ReportLab flowable that draws one graph snapshot as boxes and arrows.
+
+    Only the first MAX_DIAGRAM_NODES nodes and the edges between them are
+    drawn; the footer gives the full counts.
+    """
+
     def __init__(self, snapshot: dict[str, Any]):
         super().__init__()
         nodes = snapshot.get("nodes") if isinstance(snapshot.get("nodes"), list) else []
@@ -261,12 +289,14 @@ class GraphSnapshotFlowable(Flowable):
         self.height = 180
 
     def wrap(self, available_width: float, available_height: float) -> tuple[float, float]:
+        """Take the full width and a height of 155 to 235 points that grows with the node count."""
         self.width = available_width
         level_rows = max(1, math.ceil(max(len(self.nodes), 1) / 6))
         self.height = min(235.0, max(155.0, 120.0 + level_rows * 20.0))
         return available_width, self.height
 
     def draw(self) -> None:
+        """Draw the frame, edges, nodes and footer on the flowable's canvas."""
         canvas = self.canv
         canvas.saveState()
         canvas.setFillColor(colors.HexColor("#F7F9FA"))
@@ -303,6 +333,8 @@ class GraphSnapshotFlowable(Flowable):
                 source_y += footer_height + diagram_margin
                 target_x += diagram_margin
                 target_y += footer_height + diagram_margin
+                # Start and end each line at the box border, not the centre,
+                # so the arrowhead is visible.
                 dx = target_x - source_x
                 dy = target_y - source_y
                 distance = math.hypot(dx, dy) or 1.0
@@ -393,6 +425,7 @@ def _page_footer(canvas: Canvas, document: SimpleDocTemplate) -> None:
 
 
 def _styles() -> dict[str, ParagraphStyle]:
+    """Return the paragraph styles of the report by role (title, section, body, ...)."""
     base = getSampleStyleSheet()
     return {
         "title": ParagraphStyle(
@@ -454,6 +487,10 @@ def _styles() -> dict[str, ParagraphStyle]:
 
 
 def _event_story(index: int, event: dict[str, Any], styles: dict[str, ParagraphStyle]) -> list[Flowable]:
+    """Return the paragraphs for one log entry: header, summary, user query, details, arguments.
+
+    Snapshots, results, errors and raw queries in the details are not printed.
+    """
     timestamp = _safe_text(event.get("created_at"), "unknown time")
     actor = _safe_text(event.get("actor"), "unknown actor")
     action = _safe_text(event.get("action"), "change")
@@ -491,6 +528,12 @@ def _event_story(index: int, event: dict[str, Any], styles: dict[str, ParagraphS
 
 
 def build_provenance_pdf(payload: dict[str, Any]) -> bytes:
+    """Render the PDF report and return its bytes.
+
+    ``payload`` holds ``pipeline``, ``version``, ``events`` (oldest first)
+    and optionally ``current_graph_snapshot``. Snapshots are read from
+    ``details.graph_snapshot`` of each event.
+    """
     version = payload.get("version") if isinstance(payload.get("version"), dict) else {}
     pipeline = payload.get("pipeline") if isinstance(payload.get("pipeline"), dict) else {}
     events = payload.get("events") if isinstance(payload.get("events"), list) else []
@@ -554,6 +597,7 @@ def build_provenance_pdf(payload: dict[str, Any]) -> bytes:
             event = raw_event if isinstance(raw_event, dict) else {}
             story.extend(_event_story(index, event, styles))
 
+    # Second part, on a new page: diagrams of the distinct graph states.
     current_snapshot = (
         payload.get("current_graph_snapshot")
         if isinstance(payload.get("current_graph_snapshot"), dict)

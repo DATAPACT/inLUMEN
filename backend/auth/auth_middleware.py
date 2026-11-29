@@ -1,3 +1,12 @@
+"""Request authentication and authorization for all backend Flask apps.
+
+``require_auth`` validates Keycloak JWTs (RS256, keys from KEYCLOAK_JWKS_URL),
+resolves the user's workspace through workspaces.workspace_store, and
+checks the workspace role with auth.permissions. With AUTH_ENABLED=false
+every request runs as the local principal. The current principal is kept on
+``flask.g``. The internal workspace override is accepted only from the
+in-process adapter (local_api_client), never from HTTP headers.
+"""
 import os
 import functools
 from dataclasses import dataclass
@@ -32,11 +41,14 @@ INTERNAL_PREVIEW_CLEANUP_CAPABILITY = object()
 
 
 def internal_workspace_override(workspace_id: str) -> tuple[object, str]:
+    """Return the WSGI environ value that makes a dispatched request act in ``workspace_id``."""
     return (_INTERNAL_WORKSPACE_OVERRIDE_CAPABILITY, workspace_id)
 
 
 @dataclass(frozen=True)
 class AuthValidationError:
+    """Why a token was rejected; ``require_auth`` turns it into a JSON error response."""
+
     status_code: int
     error: str
     detail: str
@@ -45,6 +57,7 @@ class AuthValidationError:
 
 
 def is_auth_enabled() -> bool:
+    """Read AUTH_ENABLED; raises RuntimeError unless it is exactly "true" or "false"."""
     value = os.getenv("AUTH_ENABLED", "false").strip().lower()
     if value not in {"true", "false"}:
         raise RuntimeError("AUTH_ENABLED must be exactly true or false; refusing to select an identity mode.")
@@ -52,6 +65,11 @@ def is_auth_enabled() -> bool:
 
 
 def validate_production_auth_configuration() -> None:
+    """Check auth and CORS settings at startup; raises RuntimeError on a bad setting.
+
+    With APP_ENV=production, AUTH_ENABLED must be true and the Keycloak
+    settings and DATABASE_URL must be set.
+    """
     is_auth_enabled()  # Validate configuration in development as well as production.
     _keycloak_clock_skew_seconds()
     if os.getenv("APP_ENV", "development").strip().lower() == "production":
@@ -84,6 +102,7 @@ def validate_auth_mode_configuration() -> None:
 
 
 def current_principal() -> Principal:
+    """Return the principal set by ``require_auth``, or the local principal when none is set."""
     if not has_request_context():
         return local_principal()
     principal = getattr(g, "inlumen_principal", None)
@@ -94,6 +113,11 @@ def current_principal() -> Principal:
 
 
 def current_workspace_id() -> str:
+    """Return the workspace of the current request.
+
+    An internal override set by local_api_client wins over the principal's
+    workspace.
+    """
     if has_request_context():
         override = request.environ.get(INTERNAL_WORKSPACE_ID_ENVIRON_KEY)
         if (
@@ -105,10 +129,6 @@ def current_workspace_id() -> str:
         ):
             return override[1]
     return current_principal().workspace_id
-
-
-def current_user_id() -> str:
-    return current_principal().user_id
 
 
 def is_application_admin() -> bool:
@@ -182,6 +202,13 @@ def _get_jwks_client() -> Optional[PyJWKClient]:
 
 
 def validate_keycloak_bearer_token(auth_header: str | None = None) -> tuple[dict[str, Any] | None, AuthValidationError | None]:
+    """Verify a Bearer token and return ``(claims, None)`` or ``(None, error)``.
+
+    Reads the request's Authorization header when ``auth_header`` is None.
+    Checks signature, expiry (with the configured clock skew), issuer when
+    KEYCLOAK_ISSUER is set, and audience against ``aud``, ``azp`` or
+    ``client_id``. The JWKS fetch is a network call to Keycloak (10 s timeout).
+    """
     header = auth_header if auth_header is not None else request.headers.get("Authorization", "")
     scheme, separator, token = header.partition(" ")
     if not separator or scheme.lower() != "bearer" or not token.strip():
@@ -259,6 +286,12 @@ def require_auth(f):
     - AUTH_ENABLED=true: requires a valid Bearer token in the Authorization header.
     - Paths under /api/admin/ need the application admin role in both modes.
     - OPTIONS requests are always allowed (CORS preflight).
+    - Other paths need the workspace role's permission (auth.permissions).
+
+    Error responses are JSON with "error" and "detail" or "code": 409 when a
+    token is sent in local mode, 401/500/503 from token validation, 404 when
+    the workspace is not the user's, 503 when the workspace database fails,
+    403 for a missing admin role or permission.
     """
     @functools.wraps(f)
     def decorated(*args, **kwargs):
