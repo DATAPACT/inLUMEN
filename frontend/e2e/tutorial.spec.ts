@@ -4,7 +4,9 @@ import { installConversationFixture } from './helpers/conversation';
 const titles = [
   'Welcome to inLUMEN',
   'Component library',
+  'Add a step',
   'Canvas',
+  'Delete a step',
   'Chat',
   'Inspector',
   'Save, import and export',

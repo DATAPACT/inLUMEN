@@ -28,6 +28,10 @@ first stable release ([plan](docs/stable-release-plan.md)).
   requests use one small model call; `INLUMEN_DESIGN_FAST_EDITS=0` turns this
   off (#218). The prompt of the full agent is shorter (#232).
 - **First-use tour** of the workspace, started again from **Help** (#234).
+- **Delete by right click.** A right click on a step or a connection opens a
+  menu with **Delete**; the Delete key now works next to Backspace. The tour
+  has two new steps, on adding a step by drag and drop (or Enter) and on
+  deleting it.
 - **Plugins.** A pipeline run joins the Docker network named by
   `INLUMEN_RUN_TOOL_NETWORK` (default `inlumen_tools`) when it exists (#215).
 - **Maintenance.** The code that passes files between steps in a bundle exists once (#219,

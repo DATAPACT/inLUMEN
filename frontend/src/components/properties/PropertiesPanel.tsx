@@ -238,6 +238,8 @@ export function PropertiesPanel({
   const [configuredSecretParams, setConfiguredSecretParams] = useState<Set<string>>(
     () => new Set(),
   );
+  // The node whose stored secret names were read; until then no secret is shown as missing.
+  const [secretStatusNodeId, setSecretStatusNodeId] = useState<string | null>(null);
   const [newParameterName, setNewParameterName] = useState("");
   const parameterToFocus = useRef<string | null>(null);
   const [revealedSecretParams, setRevealedSecretParams] = useState<Set<string>>(
@@ -475,10 +477,12 @@ export function PropertiesPanel({
   useEffect(() => {
     if (!selectedNode?.id) return;
     let cancelled = false;
-    void fetchConfiguredNodeSecrets(selectedNode.id)
+    const nodeIdForStatus = selectedNode.id;
+    void fetchConfiguredNodeSecrets(nodeIdForStatus)
       .then((names) => {
         if (!cancelled) {
           setConfiguredSecretParams((current) => new Set([...current, ...names]));
+          setSecretStatusNodeId(nodeIdForStatus);
         }
       })
       .catch(() => {
@@ -1256,6 +1260,10 @@ export function PropertiesPanel({
               </label>
               {isSecret && configuredSecretParams.has(key) && (
                 <Badge variant="outline" className="text-[10px]">Stored securely</Badge>
+              )}
+              {isSecret && !configuredSecretParams.has(key) && secretStatusNodeId === selectedNode?.id && (
+                // A run is refused while a secret parameter has no stored value.
+                <Badge variant="destructive" className="text-[10px]">Required, not entered</Badge>
               )}
             </div>
             <div className="relative">
