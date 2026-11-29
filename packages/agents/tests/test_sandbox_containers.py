@@ -1,15 +1,17 @@
 """The Docker options of the sandbox containers, checked with a fake Docker client.
 
-The last four tests use a real Docker daemon and download one small package from
-PyPI; see the comment above them for when they run.
+The last four tests use a real Docker daemon, pull python:3.11-slim and
+download one small package from PyPI; see the comment above them for when they
+run.
 """
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
-from docker.errors import ImageNotFound
+from docker.errors import APIError, DockerException, ImageNotFound
 
 from inlumen.codegen import sandbox
 from inlumen.codegen.sandbox import (
@@ -360,6 +362,120 @@ pathlib.Path("/inlumen/outputs/result.json").write_text(
 """
 
 
+# The base image of every real-Docker test below. It is not on the CI runner,
+# so the first test that needs it would pull it through the sandbox code.
+# docker-py's ``images.pull`` reads the pull progress stream and ignores any
+# error in it, then looks the image up, so a failed pull (a registry or
+# network error) reaches the test as "404 ... No such image". The fixture
+# ``docker_base_image`` pulls the image once per session and reports the
+# registry's own error message instead.
+BASE_IMAGE = "python:3.11-slim"
+BASE_IMAGE_PULL_ATTEMPTS = 3
+
+
+def _pull_errors(api, image):
+    """Pull ``image`` with the low-level API; return the errors in the pull stream."""
+    repository, _, tag = image.rpartition(":")
+    errors = []
+    try:
+        for event in api.pull(repository, tag=tag, stream=True, decode=True):
+            if "error" in event:
+                detail = event.get("errorDetail") or {}
+                errors.append(str(detail.get("message") or event["error"]))
+    except APIError as exc:
+        errors.append(str(exc))
+    return errors
+
+
+def ensure_image(client, image, attempts=BASE_IMAGE_PULL_ATTEMPTS, pause_seconds=5):
+    """Make sure ``image`` is present; return the pull problems if it is not."""
+    problems = []
+    for attempt in range(1, attempts + 1):
+        try:
+            client.images.get(image)
+            return []
+        except ImageNotFound:
+            pass
+        errors = _pull_errors(client.api, image) or ["the pull reported no error"]
+        problems.extend(f"attempt {attempt}: {error}" for error in errors)
+        if attempt < attempts:
+            time.sleep(pause_seconds * attempt)
+    try:
+        client.images.get(image)
+        return []
+    except ImageNotFound:
+        return problems
+
+
+@pytest.fixture(scope="session")
+def docker_base_image():
+    docker = pytest.importorskip("docker")
+    try:
+        client = docker.from_env()
+        client.ping()
+    except DockerException as exc:
+        if IN_CI:
+            pytest.fail(f"CI must run the real-Docker sandbox tests, but no daemon answers: {exc}")
+        pytest.skip(f"no Docker daemon: {exc}")
+    try:
+        problems = ensure_image(client, BASE_IMAGE)
+    finally:
+        client.close()
+    if problems:
+        message = (
+            f"Could not pull the base image {BASE_IMAGE} for the real-Docker sandbox "
+            f"tests. This is a registry or network problem, not a test result: "
+            + "; ".join(problems)
+        )
+        if IN_CI:
+            pytest.fail(message)
+        pytest.skip(message)
+    return BASE_IMAGE
+
+
+class FakePullApi:
+    def __init__(self, events):
+        self.events = events
+        self.pulls = []
+
+    def pull(self, repository, tag=None, stream=False, decode=False):
+        assert stream and decode
+        self.pulls.append(f"{repository}:{tag}")
+        return iter(self.events)
+
+
+class FakePullClient:
+    def __init__(self, events, present_after_pull):
+        self.api = FakePullApi(events)
+        self.images = self
+        self.present_after_pull = present_after_pull
+
+    def get(self, name):
+        if self.present_after_pull and self.api.pulls:
+            return FakeImage()
+        raise ImageNotFound(f"No such image: {name}")
+
+
+def test_ensure_image_reports_the_error_in_the_pull_stream():
+    events = [
+        {"status": "Pulling from library/python"},
+        {"error": "toomanyrequests", "errorDetail": {"message": "toomanyrequests: rate limit"}},
+    ]
+    client = FakePullClient(events, present_after_pull=False)
+    problems = ensure_image(client, "python:3.11-slim", attempts=2, pause_seconds=0)
+    assert client.api.pulls == ["python:3.11-slim", "python:3.11-slim"]
+    assert problems == [
+        "attempt 1: toomanyrequests: rate limit",
+        "attempt 2: toomanyrequests: rate limit",
+    ]
+
+
+def test_ensure_image_pulls_a_missing_image_once():
+    client = FakePullClient([{"status": "Downloaded newer image"}], present_after_pull=True)
+    assert ensure_image(client, "python:3.11-slim", pause_seconds=0) == []
+    assert client.api.pulls == ["python:3.11-slim"]
+
+
 @pytest.fixture
 def docker_client():
     docker = pytest.importorskip("docker")
@@ -375,7 +491,7 @@ def docker_client():
 
 
 @pytest.fixture
-def docker_workdir(monkeypatch, docker_client):
+def docker_workdir(monkeypatch, docker_client, docker_base_image):
     import shutil
     import tempfile
 
@@ -446,7 +562,7 @@ def test_real_docker_pipeline_run_as_non_root(docker_workdir):
     with use_sandbox(DockerSandbox(workdir=str(docker_workdir))):
         report = validate_pipeline_program_with_docker(
             pipeline_source=source, plan={"nodes": []}, requirements=[],
-            input_files=[], base_image="python:3.11-slim", timeout_seconds=120,
+            input_files=[], base_image=BASE_IMAGE, timeout_seconds=120,
             network_allowed=False,
         )
     assert report.status == "valid", report.errors
@@ -480,12 +596,8 @@ def test_real_docker_tests_pass_with_the_service_running_as_root(docker_client, 
         "'/tmp/agents[codegen]' pytest; cd /tmp/agents; id -u; "
         "python -m pytest -q -p no:cacheprovider tests/test_sandbox_containers.py -k real_docker"
     )
-    try:
-        docker_client.images.get("python:3.11-slim")
-    except ImageNotFound:
-        docker_client.images.pull("python:3.11-slim")
     container = docker_client.containers.run(
-        "python:3.11-slim",
+        BASE_IMAGE,
         command=["sh", "-c", script],
         user="0:0",
         detach=True,
