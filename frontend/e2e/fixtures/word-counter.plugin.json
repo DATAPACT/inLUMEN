@@ -1,0 +1,29 @@
+{
+  "schema_version": "inlumen.plugin@1",
+  "id": "test.word-counter",
+  "version": "1.2.0",
+  "name": "Word Counter",
+  "description": "Counts the words in each input text file. Fixture for the browser tests.",
+  "publisher": "inLUMEN browser tests",
+  "step_type": "task",
+  "endpoint": { "base_url": "http://word-counter.test", "health_path": "/health" },
+  "operations": [
+    {
+      "id": "count",
+      "label": "Count words",
+      "method": "POST",
+      "path": "/v1/count",
+      "response": { "format": "json", "filename": "counts.json" }
+    }
+  ],
+  "parameters": [
+    { "name": "language", "label": "Language", "type": "string", "default": "en", "location": "query" }
+  ],
+  "secrets": [],
+  "auth": { "type": "none" },
+  "ports": {
+    "inputs": [{ "name": "text", "type": "Text" }],
+    "outputs": [{ "name": "counts", "type": "Object" }]
+  },
+  "tags": ["text"]
+}

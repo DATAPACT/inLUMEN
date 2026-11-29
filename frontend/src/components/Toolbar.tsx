@@ -121,6 +121,8 @@ export function Toolbar({
           aria-pressed={isLibraryOpen}
           onClick={onToggleLibrary}
           title="Toggle node library"
+          // The text label is hidden below 1024 px; keep the same name at every width.
+          aria-label="Library"
           data-tour="library-toggle"
         >
           <PanelLeft className="h-3.5 w-3.5" />
@@ -133,6 +135,8 @@ export function Toolbar({
           aria-pressed={isInspectorOpen}
           onClick={onToggleInspector}
           title="Toggle node inspector"
+          // The text label is hidden below 1024 px; keep the same name at every width.
+          aria-label="Inspector"
           data-tour="inspector-toggle"
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -145,6 +149,8 @@ export function Toolbar({
           aria-pressed={isChatOpen}
           onClick={onToggleChat}
           title="Toggle pipeline chat"
+          // The text label is hidden below 1024 px; keep the same name at every width.
+          aria-label="Chat"
           data-tour="chat-toggle"
         >
           <MessageSquare className="h-3.5 w-3.5" />
@@ -157,6 +163,8 @@ export function Toolbar({
           aria-pressed={isVersionsOpen}
           onClick={onToggleVersions}
           title="Toggle saved versions"
+          // The text label is hidden below 1024 px; keep the same name at every width.
+          aria-label="Versions"
         >
           <History className="h-3.5 w-3.5" />
           <span className="hidden lg:inline">Versions</span>
