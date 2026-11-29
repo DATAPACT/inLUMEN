@@ -11,11 +11,11 @@ screenshot of the editor and the three ways to start, is the
 [README at the repository root](../README.md).
 
 ## **General Description**
-**inLUMEN** is a DATAPACT tool that evolves traditional AI/ML/data pipeline design tools into AI agent-driven co-design environments. The story begins with simple visions (or intents) and context provided by the user.
+**inLUMEN** is a DATAPACT tool for designing AI, machine learning and data pipelines together with AI agents. The user starts from an intent and a context.
 
 In DATAPACT, the **intent** translates to the pipeline goal: both in terms of structure, use and compliance goals. The **context** is the input data, code snippets, artifacts, constraints/rules/requirements, and resources.
 
-The user remains in control of the design, however supported by dedidated agents whose role is to make these visions come to life. inLUMEN materializes their intents by generating the pipeline steps as a directed graph, and gives recommandations on compliance-strengthening design choices.
+The user stays in control of the design; agents help turn the intent into a pipeline. inLUMEN draws the pipeline steps as a directed graph and suggests design choices that help compliance.
 
 Additionally, it generates deployment artifacts such as containers and workflow blueprints for external execution targets. Saved pipelines can be tested through durable background Dagster execution directly from the Run workspace, and the exact tested snapshot remains available as a downloadable Dagster bundle. Provenance is given via tracking reports on decisions taken by the user and agents during design and execution.
 
@@ -24,10 +24,10 @@ Additionally, it generates deployment artifacts such as containers and workflow 
 - Traceable decisions (provenance)​​
 
 ## **Main Goal/Functionalities**
-- Co-design Intelligent Pipeline Design Editor (GUI with chat dialog window)
+- Pipeline design editor with a chat window, where the user and the agents design together
 - Deployment Artifact Generation (Dockerfiles, YAML)
 - Durable background pipeline testing through Dagster
-- Agentic AI Backend (agents assist with compliance-strenghtening design refinements)
+- Agents in the backend that suggest design changes that help compliance
 
 ## **Pipeline component model**
 
@@ -142,7 +142,7 @@ The current deployment uses a gateway architecture. Frontend and CLI/API clients
 ![Current inLUMEN Architecture](./images/current-architecture.png)
 
 ## **Component Definition**
-inLUMEN's core functionality is provided by LLM-powered agents that serve as helpful assistants in pipeline design, translating high-level business-level intents to pure AI/data pipeline design choices. inLUMEN agents reason on user intents and context, draw pipeline steps, and give recommandations according to compliance insights provided by the user or via tool integrations. They can also support deployment artitfact generation, making pipelines deployable. The chat dialog window enables human-machine interactions to co-design pipelines. inLUMEN integrates with external DATAPACT tools through public workflow and artifact APIs.
+inLUMEN's core functions are provided by agents that use language models to help with pipeline design, translating high-level business-level intents to pure AI/data pipeline design choices. inLUMEN agents reason on user intents and context, draw pipeline steps, and give recommendations according to compliance information provided by the user or via tool integrations. They can also help generate deployment artifacts, making pipelines deployable. The chat dialog window enables human-machine interactions to co-design pipelines. inLUMEN integrates with external DATAPACT tools through public workflow and artifact APIs.
 
 ![inLUMEN Architecture](./images/conceptual_diagram_datapact_lumen.png)
 
@@ -228,7 +228,7 @@ Step 2: Navigate to the cloned project directory.
 
 Step 3: For local development, copy `.env.example` to `.env` and replace the service token placeholders. Also set `INLUMEN_API_PUBLIC_URL=http://localhost:5000`: the value in `.env.example` (`https://api.inlumen.example.com`) is a placeholder, and the browser cannot reach the backend with it. `AUTH_ENABLED=false` gives the browser one shared local workspace. For production, use `.env.production.example` and the separate [multi-user deployment guide](production-multi-user.md); production requires Keycloak and PostgreSQL.
 
-The Docker setup derives frontend API URLs, Neo4J URI, and MinIO endpoint from the Compose service names, ports, and credential values, so you do not need separate `NEO4J_URI`, `MINIO_ENDPOINT`, or `VITE_*_API_URL` entries for normal local use. The backend sends permissive CORS headers by default.
+The Docker setup derives frontend API URLs, Neo4J URI, and MinIO endpoint from the Compose service names, ports, and credential values, so you do not need separate `NEO4J_URI`, `MINIO_ENDPOINT`, or `VITE_*_API_URL` entries for normal local use. The development Compose file allows every browser origin (`CORS_ALLOWED_ORIGINS` defaults to `*`). With `AUTH_ENABLED=true` the backend refuses to start when `CORS_ALLOWED_ORIGINS` is empty; the production Compose file sets it to `INLUMEN_PUBLIC_URL`.
 
 The sample contains the public backend URL and API tokens, with Keycloak configuration ready as a commented optional block. Shared frontend/backend ports and development-only inspection ports are also included as commented overrides. Compose provides their defaults together with memory, Neo4J and MinIO credentials, internal service URLs, storage paths, timeouts, and development watchers.
 
@@ -270,7 +270,7 @@ curl -i -X OPTIONS "$INLUMEN_API_PUBLIC_URL/health" \
   -H "Access-Control-Request-Method: GET"
 ```
 
-The response should include `Access-Control-Allow-Origin: *`.
+With the development defaults the response includes `Access-Control-Allow-Origin: *`; with a list of origins it repeats the request origin when that origin is in the list.
 
 Step 5: Wait for the stack to finish starting. The root compose file now:
 - starts Neo4J, MinIO, codegen, the background runner, the backend gateway, and the frontend together
@@ -490,7 +490,7 @@ When `AUTH_ENABLED=true`, authentication uses Keycloak access tokens:
 Authorization: Bearer <KEYCLOAK_JWT>
 ```
 
-The API validates Keycloak JWTs with `KEYCLOAK_JWKS_URL`, checks `KEYCLOAK_ISSUER` when configured, and accepts `KEYCLOAK_AUDIENCE` matches from the token `aud`, `azp`, or `client_id` claims. `/health` and `/ready` are public. The OpenAPI JSON and all `/api/v1/*` endpoints require the bearer token in static-token mode; UI-equivalent gateway endpoints require a valid Keycloak bearer token when `AUTH_ENABLED=true` and are unauthenticated in local mode. Invalid or missing tokens return `401` or `403`; validation errors return `400` or `422`; missing resources return `404`.
+The API validates Keycloak JWTs with `KEYCLOAK_JWKS_URL`, checks `KEYCLOAK_ISSUER` when configured, and accepts `KEYCLOAK_AUDIENCE` matches from the token `aud`, `azp`, or `client_id` claims. `/health` and `/ready` are public. The OpenAPI JSON and all `/api/v1/*` endpoints require the bearer token in static-token mode; UI-equivalent gateway endpoints require a valid Keycloak bearer token when `AUTH_ENABLED=true` and are unauthenticated in local mode. Invalid or missing tokens return `401` or `403`; validation errors return `400` or `422`; missing resources return `404`. Every error is answered in JSON: under `/api/v1` as `{"error": {"code", "message"}}` with the request id in the `X-Request-ID` header, elsewhere as `{"error", "code", "request_id"}`. An answer with status 500 or higher carries a fixed message; the cause is only in the server log (see [Troubleshooting](./troubleshooting.md#find-a-failed-request-in-the-log)).
 
 Example requests:
 

@@ -81,9 +81,8 @@ uv pip install -e "packages/agents[design,codegen]"
 
 ## Stability
 
-> **Proposal.** This section waits for the owner's decision on what inLUMEN
-> 1.x promises (Decision 2 of `docs/stable-release-plan.md`). Until then it
-> describes the intended rule, not a commitment.
+This section is part of what inLUMEN 1.x keeps stable; see the
+[support and versioning policy](https://github.com/DATAPACT/inLUMEN/blob/main/docs/support-policy.md).
 
 **Public.** The public API is the names listed in `__all__` of the modules
 below, the contract files, and the versions they carry.

@@ -47,8 +47,17 @@ Firefox 128, or newer. The browser tests run with Chromium (Playwright).
 
 | Item | State |
 |---|---|
-| Smallest supported screen width | **To be decided** (an open decision of the plan for the stable release). No layout for narrow screens was made, and narrow screens were not checked |
-| Keyboard-only use, screen readers | Not checked as a whole |
+| Smallest supported screen width | **1024 px.** At 768 px the editor works with small defects (for example, one label runs under a button). A phone is not supported: at 390 px the editor is not usable. The browser test `frontend/e2e/narrow-screens.spec.ts` checks that the main controls are reachable and not covered at 1024 px and 768 px |
+| Keyboard | A library item is added to the canvas with Enter or Space; a step on the canvas is selected with Enter and moved with the arrow keys. Browser tests check these with the keyboard only (`frontend/e2e/editor.spec.ts`), and run automated accessibility checks (axe) on the editor, the dialogs and each step of the tour (`frontend/e2e/accessibility.spec.ts`). Keyboard use of the whole application was not checked step by step |
+| Screen readers | Not checked |
+
+## Language models
+
+The chat agent and code generation work with an OpenAI-compatible endpoint
+(see the table above). All model measurements made for 1.0.0 used one model,
+`openai/gpt-oss-120b` through OpenRouter with low reasoning effort. No other
+model, and no self-hosted model, was measured. The quality of model results is not promised
+([support policy](support-policy.md#not-promised)).
 
 ## Development
 
@@ -56,7 +65,7 @@ To run the tests and the frontend outside Docker:
 
 | Item | Version | Source |
 |---|---|---|
-| Python | 3.11 or newer | `requires-python` in `packages/agents/pyproject.toml`, `codegen/pyproject.toml`, `runner/pyproject.toml`; CI uses 3.11 |
+| Python | 3.11 or newer | `requires-python` in `packages/agents/pyproject.toml`, `codegen/pyproject.toml`, `runner/pyproject.toml`. CI tests the library on 3.11 and 3.12 and the services on 3.11 |
 | Node.js | 22 (CI); the quickstart names 22.12 or newer for native frontend development | `.github/workflows/test-suite.yml`, `frontend/Dockerfile` |
 | uv | Used for the virtual environments of `packages/agents`, `codegen` and `runner` (each has a `uv.lock`) | |
 | Docker | For the Compose check and the tests that start containers | |
