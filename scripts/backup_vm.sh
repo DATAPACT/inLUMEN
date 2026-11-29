@@ -33,14 +33,10 @@
 #   INLUMEN_RESTIC_IMAGE         default: restic/restic:0.19.1
 #   INLUMEN_BACKUP_KEEP_WEEKLY   default: 8
 #   INLUMEN_BACKUP_KEEP_MONTHLY  default: 6
-#   INLUMEN_BACKUP_LOCK_HELD     set to 1 by scripts/deploy_vm.sh only
-#   INLUMEN_BACKUP_TAG           snapshot tag (default: weekly)
 #
-# scripts/deploy_vm.sh also runs this script before a deploy that applies a
-# schema step, with the tag `pre-migration`. Such a run skips the retention
-# step, so that the deploy stays short; the next weekly run applies it. Each
-# tag has its own retention (--group-by host,tags), so the weekly snapshots
-# never push out the pre-migration ones or the other way round.
+# The deployment (scripts/deploy_vm.sh) never runs this script, so that a
+# deploy stays short. Run it by hand before a risky migration: a rollback of
+# a deploy puts back the previous images but does not undo a schema step.
 set -Eeuo pipefail
 
 CHECK=0
@@ -59,7 +55,6 @@ PASSWORD_FILE="${INLUMEN_RESTIC_PASSWORD_FILE:-$HOME/.config/inlumen-backup/rest
 IMAGE="${INLUMEN_RESTIC_IMAGE:-restic/restic:0.19.1}"
 KEEP_WEEKLY="${INLUMEN_BACKUP_KEEP_WEEKLY:-8}"
 KEEP_MONTHLY="${INLUMEN_BACKUP_KEEP_MONTHLY:-6}"
-TAG="${INLUMEN_BACKUP_TAG:-weekly}"
 PROJECT=inlumen
 HOST_TAG=inlumen-vm
 STAGE="$HOME/backups/.inlumen-backup-staging"
@@ -72,16 +67,8 @@ cd "$DIR"
 [ -s "$PASSWORD_FILE" ] || { log "Password file $PASSWORD_FILE is missing or empty"; exit 1; }
 
 # Deploys take the same lock; wait for a running deploy to finish.
-# scripts/deploy_vm.sh calls this script before a migration while it holds
-# the lock. It passes the lock on as descriptor 9 and sets
-# INLUMEN_BACKUP_LOCK_HELD=1; taking the lock again would wait for itself.
-if [ "${INLUMEN_BACKUP_LOCK_HELD:-}" = 1 ] && [ /dev/fd/9 -ef "$DIR/.deploy.lock" ] \
-  && flock -n 9; then
-  log "Running inside a deploy, which holds the lock"
-else
-  exec 9>"$DIR/.deploy.lock"
-  flock -w 3600 9 || { log "A deploy held the lock for an hour; no backup taken"; exit 1; }
-fi
+exec 9>"$DIR/.deploy.lock"
+flock -w 3600 9 || { log "A deploy held the lock for an hour; no backup taken"; exit 1; }
 
 container() {  # container <service>: running container ID of a project service
   docker ps -q --filter "label=com.docker.compose.project=$PROJECT" \
@@ -122,8 +109,8 @@ trap cleanup EXIT
 # different user or $HOME than the one that made the backups so far. Creating
 # a new, empty repository then would hide that, so it needs --init.
 if [ ! -d "$REPO" ] && [ "$INIT" != 1 ]; then
-  log "Repository $REPO does not exist, but the password file does. Check the user and \$HOME,"
-  log "or INLUMEN_RESTIC_REPO. To create a new repository on purpose, run once with --init."
+  log "Repository $REPO does not exist, but the password file does. Check the user, \$HOME"
+  log "and INLUMEN_RESTIC_REPO. To create a new repository on purpose, run once with --init."
   exit 1
 fi
 mkdir -p "$REPO" "$STAGE" "$CACHE" "$(dirname "$PASSWORD_FILE")"
@@ -153,15 +140,8 @@ NEO4J_ID=""
 log "Neo4j started again"
 
 log "Backing up to $REPO"
-restic backup --host "$HOST_TAG" --tag "$TAG" /data
-if [ "$TAG" = pre-migration ]; then
-  log "Retention is left to the next weekly run"
-else
-  # --keep-last 3 keeps the last three of each tag even when several were
-  # taken in one week (for example two deploys with schema steps).
-  restic forget --host "$HOST_TAG" --group-by host,tags --keep-last 3 \
-    --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY" --prune
-fi
+restic backup --host "$HOST_TAG" --tag weekly /data
+restic forget --host "$HOST_TAG" --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY" --prune
 if [ "$CHECK" = 1 ]; then restic check; fi
 restic snapshots --host "$HOST_TAG" --compact | tail -n 4
 log "Backup finished"
