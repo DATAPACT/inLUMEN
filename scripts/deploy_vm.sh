@@ -29,10 +29,14 @@
 # The backup of step 2 stops Neo4j for the seconds of its copy.
 #
 # Before step 1 the script creates the Docker network for plugin tools on a
-# private address if it does not exist (INLUMEN_RUN_TOOL_NETWORK in
-# .env.production, default inlumen_tools; see docs/plugins.md). No running
-# container is attached to it; pipeline runs started later join it. A failure
-# here is logged and does not stop the deploy.
+# private address if it does not exist (INLUMEN_RUN_TOOL_NETWORK, default
+# inlumen_tools; see docs/plugins.md). It is a plain bridge network, not
+# --internal: runs are attached to it alone, and they need outbound access
+# (packages, models, public tool APIs). No running container is attached to
+# it; pipeline runs started later join it. Tool projects declare it with
+# `external: true`. A failed `docker network create` is logged and does not
+# stop the deploy; a value that is not a plain network name stops it before
+# anything changes.
 #
 # Settings (environment):
 #   INLUMEN_DEPLOY_DIR      checkout with docker-compose-prod.yml and
@@ -157,13 +161,44 @@ record() {  # record <result>
 
 # Private network for plugin tools. The code generation service attaches each
 # pipeline run to it when it exists (codegen/app/deployment_validation.py).
+trim() {  # trim <text>: without leading and trailing white space
+  local text=$1
+  text="${text#"${text%%[![:space:]]*}"}"
+  printf '%s' "${text%"${text##*[![:space:]]}"}"
+}
+
+# The name Compose gives the code generation service: the deploy's own
+# environment wins over .env.production, as in Compose, and an empty value
+# means the default. In .env.production the last line wins; `export`,
+# surrounding quotes and a ` # comment` after an unquoted value are read as
+# Compose reads them.
+tool_network_name() {
+  local line value=""
+  if [ -n "${INLUMEN_RUN_TOOL_NETWORK+set}" ]; then
+    value=$INLUMEN_RUN_TOOL_NETWORK
+  else
+    while IFS= read -r line || [ -n "$line" ]; do
+      if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?INLUMEN_RUN_TOOL_NETWORK[[:space:]]*=(.*)$ ]]; then
+        value=${BASH_REMATCH[2]}
+      fi
+    done < .env.production
+    value=$(trim "$value")
+    if [[ "$value" =~ ^\"(.*)\"$ ]] || [[ "$value" =~ ^\'(.*)\'$ ]]; then
+      value=${BASH_REMATCH[1]}
+    else
+      value=${value%%[[:space:]]#*}
+    fi
+  fi
+  value=$(trim "$value")
+  printf '%s' "${value:-inlumen_tools}"
+}
+
 ensure_tool_network() {
   local name
-  name=$(sed -n 's/^INLUMEN_RUN_TOOL_NETWORK=//p' .env.production | tail -1)
-  name="${name:-inlumen_tools}"
+  name=$(tool_network_name)
   if [[ ! "$name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
-    log "INLUMEN_RUN_TOOL_NETWORK '$name' is not a network name; not created"
-    return 0
+    log "INLUMEN_RUN_TOOL_NETWORK is '$name'. Only a plain Docker network name (letters, digits, _ . -) is supported. Deploy stopped; nothing changed."
+    exit 1
   fi
   # inspect also matches an ID prefix, so compare the name it returns.
   if [ "$(docker network inspect --format '{{.Name}}' "$name" 2>/dev/null)" = "$name" ]; then
