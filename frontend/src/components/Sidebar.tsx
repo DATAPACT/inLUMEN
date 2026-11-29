@@ -8,7 +8,6 @@ import { libraryItemKeyboardProps } from '@/components/libraryItemKeyboard';
 import {
   buildDeploymentZip,
   safeZipPath,
-  type DeploymentBundleFile,
 } from '@/features/deployment/deploymentBundleZip';
 import { INLUMEN_API_URL } from '@/config/api';
 import type { ChatbotConfig } from '@/features/chat/chatbotService';
@@ -37,9 +36,6 @@ import {
   PackageOpen,
   Wand2,
   Puzzle,
-  ChevronDown,
-  ChevronRight,
-  Search,
   Eye,
 } from 'lucide-react';
 import {
@@ -52,7 +48,7 @@ import {
 import {
   getNodeDefinitionColorClasses,
   getNodeDefinitionIcon,
-} from '@/features/nodes/registry/iconRegistry';
+} from '@/components/nodes/iconRegistry';
 import type { NodeDefinition } from '@/features/nodes/registry/types';
 import { ReusablePipelineViewerDialog } from '@/components/subpipeline/ReusablePipelineViewerDialog';
 import { ReusablePipelineManagerDialog } from '@/components/subpipeline/ReusablePipelineManagerDialog';
@@ -70,85 +66,10 @@ import {
   buildArgoBundleRequest,
   buildDagsterBundleRequest,
 } from '@/features/deployment/deploymentBundleRequest';
-
-interface PipelineOverview {
-  version: string;
-  description: string;
-  lastUpdate: string;
-  createdAt: string; 
-  stepCount: number;
-  fileCount: number;
-}
-
-type PipelineOverviewUpdate = {
-  version?: string;
-  description?: string;
-  activeVersionUid?: string;
-  updatedAt?: string | null;
-  createdAt?: string | null;
-};
-
-// Above this many entries a palette group offers a filter box.
-const PALETTE_FILTER_THRESHOLD = 5;
-
-type PaletteGroupProps = {
-  title: string;
-  count: number;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  actionLabel: string;
-  onAction: () => void;
-  filter: string;
-  onFilterChange: (value: string) => void;
-  matchCount: number;
-  children: React.ReactNode;
-};
-
-/** A collapsible palette group with compact rows and a filter once it grows long. */
-export function PaletteGroup({
-  title, count, open, onOpenChange, actionLabel, onAction, filter, onFilterChange, matchCount, children,
-}: PaletteGroupProps) {
-  const query = filter.trim();
-  return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
-          aria-expanded={open}
-          onClick={() => onOpenChange(!open)}
-        >
-          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-          {title}
-          {count > 0 && <span className="font-normal normal-case">({count})</span>}
-        </button>
-        <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-[11px]" onClick={onAction}>
-          {actionLabel}
-        </Button>
-      </div>
-      {open && (
-        <>
-          {count > PALETTE_FILTER_THRESHOLD && (
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                aria-label={`Filter ${title.toLowerCase()}`}
-                value={filter}
-                onChange={(event) => onFilterChange(event.target.value)}
-                placeholder={`Filter ${title.toLowerCase()}`}
-                className="h-8 pl-7 text-xs"
-              />
-            </div>
-          )}
-          {count > PALETTE_FILTER_THRESHOLD && query && matchCount === 0 && (
-            <p className="px-1 text-xs text-muted-foreground">No {title.toLowerCase()} match “{query}”.</p>
-          )}
-          <div className="space-y-1">{children}</div>
-        </>
-      )}
-    </div>
-  );
-}
+import { PALETTE_FILTER_THRESHOLD, PaletteGroup } from '@/components/sidebar/PaletteGroup';
+import { type PipelineOverview, type PipelineOverviewUpdate, type PipelineOverviewResponse, formatOverviewTimestamp } from '@/features/flow/pipelineOverview';
+import { type DockerfileGenerationResponse, type DeploymentValidationReport, type DeploymentRepairReport, type DeploymentBundleGenerationResponse, type PipelineRunResult, deploymentFailureMessage, type RuntimeArtifactDownload, type YamlDownload, type DeploymentBundleDownload, groupRuntimeArtifactDownloads } from '@/features/deployment/deploymentResponses';
+import { errorToMessage } from '@/lib/errorMessage';
 
 interface SidebarProps {
   className?: string;
@@ -178,136 +99,6 @@ type DragNodeType = {
   };
 };
 
-type DockerfileGenerationResponse = {
-  dockerfiles?: Array<{
-    dockerfile_filename?: string;
-    content?: string;
-    flow_id?: string;
-  }>;
-  runtime_artifacts?: Array<{
-    flow_id?: string;
-    data_contract?: {
-      inputs?: Array<Record<string, unknown>>;
-    };
-    files?: Array<{
-      filename?: string;
-      content?: string;
-      content_type?: string;
-    }>;
-  }>;
-  deployment_files?: DeploymentBundleFile[];
-  input_files?: DeploymentBundleFile[];
-  root_flow_ids?: string[];
-};
-
-type DeploymentValidationReport = {
-  ok?: boolean;
-  errors?: string[];
-  argo?: { ok?: boolean; errors?: string[] } | null;
-  dagster?: {
-    ok?: boolean;
-    errors?: string[];
-    steps?: Array<{ ok?: boolean; output?: string }>;
-  } | null;
-};
-
-type DeploymentRepairReport = {
-  ok?: boolean;
-  changed?: boolean;
-  actions?: string[];
-};
-
-type DeploymentBundleGenerationResponse = {
-  files?: DeploymentBundleFile[];
-  manifest?: Record<string, unknown>;
-  validation_report?: DeploymentValidationReport | null;
-  repair_report?: DeploymentRepairReport | null;
-  run?: PipelineRunResult | null;
-};
-
-type PipelineRunResult = {
-  run_id?: string;
-  status?: string;
-  engine?: string;
-  created_at?: string;
-  package_manager?: string;
-  outputs?: Array<{ path?: string; filename?: string; size_bytes?: number }>;
-};
-
-
-type PipelineOverviewResponse = {
-  version?: string;
-  description?: string;
-  active_version_uid?: string;
-  created_at?: string;
-  updated_at?: string;
-};
-
-const errorToMessage = (error: unknown, fallback: string) =>
-  error instanceof Error ? error.message : fallback;
-
-const formatOverviewTimestamp = (value?: string) => {
-  if (!value) return 'Never';
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.valueOf()) ? value : parsed.toLocaleString();
-};
-
-const deploymentFailureMessage = (
-  payload: Record<string, unknown>,
-  fallback: string,
-) => {
-  const report = payload.validation_report as DeploymentValidationReport | undefined;
-  const messages = [
-    ...(Array.isArray(report?.errors) ? report.errors : []),
-    ...(Array.isArray(report?.dagster?.errors) ? report.dagster.errors : []),
-    ...(Array.isArray(report?.argo?.errors) ? report.argo.errors : []),
-  ];
-  const failedStep = [...(report?.dagster?.steps || [])]
-    .reverse()
-    .find((step) => step.ok === false);
-  const diagnostic = String(failedStep?.output || "")
-    .split("\n")
-    .map((line) => line.trim())
-    .reverse()
-    .find((line) => /(?:FileNotFoundError|ValueError|RuntimeError):/.test(line));
-  if (diagnostic) messages.push(diagnostic);
-  if (messages.length === 0 && typeof payload.error === "string") {
-    messages.push(payload.error);
-  }
-  return Array.from(new Set(messages.filter(Boolean))).slice(0, 4).join(" ") || fallback;
-};
-
-type RuntimeArtifactDownload = { name: string; url: string };
-type YamlDownload = { name: string; url: string };
-type DeploymentBundleDownload = { name: string; url: string; target: "argo" | "dagster" };
-const groupRuntimeArtifactDownloads = (downloads: RuntimeArtifactDownload[]) => {
-  const groups = new Map<string, {
-    label: string;
-    downloads: Array<RuntimeArtifactDownload & { displayName: string }>;
-  }>();
-
-  downloads.forEach((download) => {
-    const [scope, nodeSlug, ...filenameParts] = download.name.split("__");
-    const isNodeFile = scope === "nodes" && Boolean(nodeSlug) && filenameParts.length > 0;
-    const key = isNodeFile ? `${scope}__${nodeSlug}` : "other";
-    const label = isNodeFile
-      ? nodeSlug
-          .replace(/^node-\d+-/, "")
-          .split("-")
-          .filter(Boolean)
-          .map((word) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`)
-          .join(" ")
-      : "Other files";
-    const group = groups.get(key) || { label, downloads: [] };
-    group.downloads.push({
-      ...download,
-      displayName: isNodeFile ? filenameParts.join("__") : download.name,
-    });
-    groups.set(key, group);
-  });
-
-  return Array.from(groups.entries()).map(([key, group]) => ({ key, ...group }));
-};
 
 const FAMILY_LABELS: Record<string, string> = {
   sources: "Sources",

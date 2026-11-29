@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
-import { TOUR_STEPS, type TourStep } from './tourSteps';
-import { findTargetBox, placePopover, type Box, type PopoverSide, type Size } from './tourState';
+import { TOUR_STEPS, type TourStep } from '@/features/tutorial/tourSteps';
+import { findTargetBox, placePopover, type Box, type PopoverSide, type Size } from '@/features/tutorial/tourState';
 
 type TutorialProps = {
   open: boolean;

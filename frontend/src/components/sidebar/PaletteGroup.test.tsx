@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/apiFetch", () => ({ apiFetch: vi.fn() }));
 
-import { PaletteGroup } from "@/components/Sidebar";
+import { PaletteGroup } from "@/components/sidebar/PaletteGroup";
 import { libraryItemKeyboardProps } from "@/components/libraryItemKeyboard";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
