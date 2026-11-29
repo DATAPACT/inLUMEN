@@ -295,8 +295,11 @@ def _graph_secret_parameters(graph: Any):
                 parameters = decoded if isinstance(decoded, dict) else {}
             except (TypeError, ValueError):
                 parameters = {}
+        # An empty list means "no secrets" (a parameter marked "Not
+        # sensitive"); only a missing value lets the names be guessed.
+        declared = data.get("secret_params")
         secret_names = normalize_secret_param_keys(
-            data.get("secret_params") or data.get("secret_params_json"), parameters
+            declared if declared is not None else data.get("secret_params_json"), parameters
         )
         yield node_id, data, secret_names
 
