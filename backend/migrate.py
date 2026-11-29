@@ -30,11 +30,21 @@ EXIT_PENDING = 3
 
 
 def _engine():
+    """Return an engine for ``DATABASE_URL`` with the psycopg driver.
+
+    Raises KeyError when ``DATABASE_URL`` is not set.
+    """
     database_url = os.environ["DATABASE_URL"].replace("postgresql://", "postgresql+psycopg://", 1)
     return create_engine(database_url)
 
 
 def report_pending() -> None:
+    """Print the pending schema steps and exit with 0, 3 or 1; change nothing.
+
+    Exit code 0 (returns normally) when no step is pending, 3 when steps are
+    pending, 1 when the database cannot be read. ``scripts/deploy_vm.sh``
+    also requires the line "has no pending step" before it skips the backup.
+    """
     engine = _engine()
     try:
         pending = pending_versions(engine)
@@ -52,7 +62,13 @@ def report_pending() -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Run the migration, or with ``--pending`` only report. ``argv`` excludes the program name."""
+    """Apply the missing schema steps to ``DATABASE_URL``, or only report them.
+
+    ``argv`` excludes the program name; ``None`` means no options. With
+    ``--pending`` see :func:`report_pending`. Otherwise: raises KeyError when
+    ``DATABASE_URL`` is not set, exits with code 1 on SchemaVersionError;
+    other exceptions propagate.
+    """
     parser = argparse.ArgumentParser(description="Bring the PostgreSQL schema to the latest version.")
     parser.add_argument(
         "--pending",
