@@ -1,3 +1,10 @@
+"""MinIO bucket names scoped to a workspace.
+
+The local workspace keeps the old unscoped names (``files-step-id-<node>``);
+other workspaces get a prefix built from a hash of the workspace id. When no
+workspace id is given, auth.auth_middleware.current_workspace_id is used.
+storage.minio_api uses these names to keep each request inside its workspace.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -12,6 +19,7 @@ def _digest(value: str, length: int = 20) -> str:
 
 
 def workspace_bucket_prefix(workspace_id: str | None = None) -> str:
+    """Return the name prefix shared by all node buckets of the workspace."""
     resolved = workspace_id or current_workspace_id()
     if resolved == LOCAL_WORKSPACE_ID:
         return "files-step-id-"
@@ -19,6 +27,12 @@ def workspace_bucket_prefix(workspace_id: str | None = None) -> str:
 
 
 def node_bucket_name(node_id: object, workspace_id: str | None = None) -> str:
+    """Return the bucket name for a pipeline node's files.
+
+    Outside the local workspace the name is at most 63 characters (the S3
+    limit) and ends with a hash of the raw node id, so node ids that differ
+    only in replaced characters still get different names.
+    """
     resolved = workspace_id or current_workspace_id()
     raw_node_id = str(node_id or "").strip().lower()
     if resolved == LOCAL_WORKSPACE_ID:
@@ -31,6 +45,7 @@ def node_bucket_name(node_id: object, workspace_id: str | None = None) -> str:
 
 
 def version_snapshot_bucket(workspace_id: str | None = None) -> str:
+    """Return the bucket that holds file snapshots of saved pipeline versions."""
     resolved = workspace_id or current_workspace_id()
     if resolved == LOCAL_WORKSPACE_ID:
         return "pipeline-version-file-snapshots"
@@ -40,6 +55,7 @@ def version_snapshot_bucket(workspace_id: str | None = None) -> str:
 def bucket_belongs_to_workspace(
     bucket_name: object, workspace_id: str | None = None
 ) -> bool:
+    """True when the bucket is the workspace's snapshot bucket or one of its node buckets."""
     resolved = workspace_id or current_workspace_id()
     bucket = str(bucket_name or "").strip().lower()
     if not bucket:

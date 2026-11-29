@@ -1,4 +1,12 @@
-"""Request-independent lifecycle for one pipeline editor turn."""
+"""Request-independent lifecycle for one pipeline editor turn.
+
+One turn reconciles the browser canvas with Neo4j, runs the design agent
+(inlumen.design.turn) with Neo4j-backed tools, rolls back invalid results,
+saves the active version and keeps the agent's chat state on disk
+(chat.chat_state). Preview turns work in a temporary workspace that is
+deleted afterwards and never touch the live graph. Graph reads and writes go
+through graph.graph_client; the agent makes LLM calls.
+"""
 
 from __future__ import annotations
 
@@ -31,12 +39,14 @@ class _TurnGraph:
         self.active_version_name = active_version_name
 
     async def get_graph(self) -> dict:
+        """Read the persisted graph of the preview workspace, or the live one."""
         return await fetch_pipeline_graph(
             authorization=self.authorization,
             **({"workspace_id": self.preview_workspace_id} if self.preview_workspace_id else {}),
         )
 
     async def restore_graph(self, graph: dict) -> None:
+        """Write ``graph`` back to the live workspace's active version."""
         await sync_backend_to_canvas_graph(
             graph,
             self.active_version_uid,
@@ -47,12 +57,16 @@ class _TurnGraph:
 
 @dataclass(frozen=True)
 class PipelineEditorTurnResult:
+    """Reply text, graph after the turn (None if unreadable) and sync status."""
+
     assistant_message: str
     graph: dict | None
     sync: dict
 
 
 class PipelineEditorTurnCancelled(Exception):
+    """Raised when a turn is cancelled; says whether the pre-turn graph was restored."""
+
     def __init__(self, *, rollback_applied: bool, detail: str = "") -> None:
         super().__init__(detail or "Pipeline editor turn cancelled")
         self.rollback_applied = rollback_applied
@@ -81,7 +95,12 @@ async def _run_pipeline_editor_turn(
     cancellation_state: dict,
     preview_workspace_id: str | None = None,
 ) -> PipelineEditorTurnResult:
-    """Reconcile, run, validate/repair, persist, and return one agent turn."""
+    """Reconcile, run, validate/repair, persist, and return one agent turn.
+
+    Raises RuntimeError when the graph cannot be read or prepared before the
+    agent starts. Stores the pre-turn graph of a live turn in
+    ``cancellation_state["graph"]`` so the caller can restore it on cancel.
+    """
     before_graph, before_error = await _fetch_graph_safely(authorization)
     if before_error:
         raise RuntimeError(
@@ -258,10 +277,8 @@ async def _run_pipeline_editor_turn(
         else:
             clear_state_from_disk(session_id)
 
-    # Final trust boundary before API serialization. Preserve normal Copilot
-    # prose; replace only content that contains a tool envelope, tool result, or
-    # persisted-record signature. The replacement is derived from the validated
-    # graph and therefore cannot repeat the leaked transcript.
+    # A preview graph is reported under the version being edited, not the
+    # temporary workspace's "main" version.
     if preview_workspace_id is not None and isinstance(after_graph, dict):
         after_graph = deepcopy(after_graph)
         pipeline = after_graph.get("pipeline")
@@ -283,6 +300,10 @@ async def _run_pipeline_editor_turn(
         elif sync["guardrail_passed"]:
             sync["message"] = "No graph changes were made. Your saved pipeline is unchanged."
 
+    # Final trust boundary before API serialization. Preserve normal Copilot
+    # prose; replace only content that contains a tool envelope, tool result, or
+    # persisted-record signature. The replacement is derived from the validated
+    # graph and therefore cannot repeat the leaked transcript.
     assistant_message = _safe_assistant_message(assistant_message, after_graph)
 
     return PipelineEditorTurnResult(assistant_message, after_graph, sync)
@@ -299,7 +320,13 @@ async def run_pipeline_editor_turn(
     authorization: str | None,
     preview_changes: bool = False,
 ) -> PipelineEditorTurnResult:
-    """Run one agent turn, isolating previews and restoring live turns on cancel."""
+    """Run one agent turn, isolating previews and restoring live turns on cancel.
+
+    With ``preview_changes`` the agent edits a new temporary workspace, which
+    is deleted when the turn ends. On cancellation raises
+    PipelineEditorTurnCancelled and clears the session's chat state (live
+    turns only).
+    """
     cancellation_state: dict = {}
     preview_workspace_id = str(uuid.uuid4()) if preview_changes else None
     try:

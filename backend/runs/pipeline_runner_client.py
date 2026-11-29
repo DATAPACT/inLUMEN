@@ -1,3 +1,11 @@
+"""HTTP client from the backend to the pipeline runner service.
+
+Every request sends the INLUMEN_RUNNER_SERVICE_API_KEY as a Bearer token and
+the current principal's workspace in the workspace header, so the runner
+scopes its work to that workspace. Errors become PipelineRunnerError; their
+messages and details can hold the runner address or runner error text, so
+inlumen_api answers 5xx errors with a fixed message instead.
+"""
 from __future__ import annotations
 
 import json
@@ -21,6 +29,12 @@ RUNNER_REQUEST_TIMEOUT_SECONDS = int(
 
 
 class PipelineRunnerError(RuntimeError):
+    """A failed runner call: ``status_code`` is the HTTP status to answer with.
+
+    503 when the runner is not configured or not reachable, 502 for a
+    response that is not a JSON object, else the runner's own status.
+    """
+
     def __init__(self, status_code: int, message: str, details: Any = None):
         super().__init__(message)
         self.status_code = status_code
@@ -34,6 +48,11 @@ def runner_request(
     payload: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Send a JSON request to the runner and return the decoded JSON object.
+
+    ``path`` starts with "/"; ``params`` become the query string. Timeout is
+    INLUMEN_RUNNER_REQUEST_TIMEOUT_SECONDS. Raises PipelineRunnerError.
+    """
     if not RUNNER_SERVICE_API_KEY:
         raise PipelineRunnerError(
             503, "Pipeline runner authentication is not configured."
@@ -85,7 +104,10 @@ def runner_raw_response(
     *,
     params: dict[str, Any] | None = None,
 ) -> tuple[bytes, Any]:
-    """Return the raw body and response headers of a runner request."""
+    """Return the raw body and response headers of a runner request.
+
+    The body is read whole into memory. Raises PipelineRunnerError.
+    """
     if not RUNNER_SERVICE_API_KEY:
         raise PipelineRunnerError(
             503, "Pipeline runner authentication is not configured."
@@ -122,6 +144,7 @@ def runner_raw_request(
     *,
     params: dict[str, Any] | None = None,
 ) -> tuple[bytes, str, str | None]:
+    """Return the raw body, its content type and the Content-Disposition header (or None)."""
     body, headers = runner_raw_response(method, path, params=params)
     return body, headers.get_content_type(), headers.get("Content-Disposition")
 

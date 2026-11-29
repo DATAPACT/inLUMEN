@@ -1,3 +1,10 @@
+"""Durable record of codegen runs, one JSON document per run and workspace.
+
+inlumen_api stores here the jobs it sends to the codegen service. The
+database is PostgreSQL, a SQLite file, or in-memory SQLite for tests.
+Methods use auth.auth_middleware.current_workspace_id unless a workspace id
+is given.
+"""
 from __future__ import annotations
 
 import json
@@ -27,6 +34,10 @@ class CodegenRunStore:
     """Durable, workspace-scoped metadata for service-executed codegen jobs."""
 
     def __init__(self, database_path: str):
+        """Connect and create the table and index when they are missing.
+
+        ``database_path`` is a database URL, a SQLite file path, or ``:memory:``.
+        """
         self.database_path = database_path
         self._lock = threading.RLock()
         options = (
@@ -57,6 +68,10 @@ class CodegenRunStore:
             )
 
     def put(self, record: dict[str, Any]) -> None:
+        """Insert or replace a run record; raises ValueError without ``run_id``.
+
+        Sets ``record["workspace_id"]`` in place when it is missing.
+        """
         run_id = str(record.get("run_id") or "").strip()
         if not run_id:
             raise ValueError("A codegen run record requires run_id.")
@@ -90,6 +105,7 @@ class CodegenRunStore:
     def get(
         self, run_id: str, workspace_id: str | None = None
     ) -> dict[str, Any] | None:
+        """Return a copy of one run record, or None when it is not in the workspace."""
         resolved = workspace_id or current_workspace_id()
         with self._lock, self._engine.connect() as connection:
             row = connection.execute(
@@ -107,6 +123,7 @@ class CodegenRunStore:
     def list(
         self, *, limit: int = 20, workspace_id: str | None = None
     ) -> list[dict[str, Any]]:
+        """Return the most recently updated records first; ``limit`` is clamped to 1..100."""
         resolved = workspace_id or current_workspace_id()
         with self._lock, self._engine.connect() as connection:
             rows = connection.execute(
@@ -129,6 +146,7 @@ class CodegenRunStore:
         return records
 
     def clear(self, workspace_id: str | None = None) -> None:
+        """Delete all run records of the workspace."""
         resolved = workspace_id or current_workspace_id()
         with self._lock, self._engine.begin() as connection:
             connection.execute(

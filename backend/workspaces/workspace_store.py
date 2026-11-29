@@ -1,3 +1,11 @@
+"""Users, tenants, workspaces and memberships in PostgreSQL.
+
+auth.auth_middleware calls ``resolve_principal`` on each authenticated
+request; inlumen_api lists and creates workspaces. The connection string is
+DATABASE_URL. In local mode (AUTH_ENABLED=false) no database is needed:
+every request uses ``local_principal``. Error messages raised here are fixed
+strings, so callers may return them to a client.
+"""
 from __future__ import annotations
 
 import os
@@ -16,10 +24,19 @@ _schema_ready = False
 
 
 class WorkspaceStoreError(RuntimeError):
+    """The workspace database is missing, unreachable, or a token lacks identity claims."""
+
     pass
 
 
 class WorkspaceAccessDenied(WorkspaceStoreError):
+    """The user may not use the requested workspace, or owns no tenant.
+
+    require_auth answers 404 when resolve_principal raises it. create_workspace
+    raises it when the user owns no tenant; POST /api/workspaces does not catch
+    that case, so it ends in a 500.
+    """
+
     pass
 
 
@@ -31,6 +48,12 @@ class AuthModeTransitionError(WorkspaceStoreError):
 
 @dataclass(frozen=True)
 class Principal:
+    """The user of one request and the workspace that request acts in.
+
+    ``workspace_role`` is one of owner, editor, runner, viewer
+    (see auth.permissions).
+    """
+
     user_id: str
     subject: str
     issuer: str
@@ -41,10 +64,12 @@ class Principal:
 
     @property
     def is_local(self) -> bool:
+        """True for the fixed user of local mode."""
         return self.user_id == LOCAL_USER_ID
 
 
 def local_principal() -> Principal:
+    """Return the fixed owner principal used when authentication is off."""
     return Principal(
         user_id=LOCAL_USER_ID,
         subject=LOCAL_USER_ID,
@@ -190,6 +215,17 @@ def validate_auth_mode_continuity(auth_enabled: bool) -> None:
 def resolve_principal(
     claims: dict[str, Any], requested_workspace_id: str | None = None
 ) -> Principal:
+    """Map validated token claims to a Principal in the requested or default workspace.
+
+    With DATABASE_URL, upserts the user and, whenever the user has no
+    workspace membership (not only on first login), creates a tenant and a
+    "Personal workspace" owned by the user (under a per-user advisory lock).
+    Without DATABASE_URL (not allowed in production), ids are derived from
+    issuer and subject and the role is always owner. Raises
+    WorkspaceAccessDenied when the user is not a member of the requested
+    workspace, and WorkspaceStoreError for missing claims or when the database
+    connection fails; errors of the queries themselves are not wrapped.
+    """
     issuer = str(
         claims.get("iss")
         or os.getenv("KEYCLOAK_ISSUER")
@@ -318,6 +354,10 @@ def resolve_principal(
 
 
 def list_workspaces(user_id: str) -> list[dict[str, Any]]:
+    """Return the user's workspaces, oldest first, with the user's role in each.
+
+    Timestamps are ISO 8601 strings. Needs DATABASE_URL.
+    """
     with _connect() as connection, connection.cursor() as cursor:
         cursor.execute(
             """
@@ -346,6 +386,11 @@ def list_workspaces(user_id: str) -> list[dict[str, Any]]:
 
 
 def create_workspace(user_id: str, name: str) -> dict[str, Any]:
+    """Create a workspace in the user's oldest owned tenant, with the user as owner.
+
+    Raises ValueError when the stripped name is empty or longer than 120
+    characters, and WorkspaceAccessDenied when the user owns no tenant.
+    """
     clean_name = str(name or "").strip()
     if not clean_name or len(clean_name) > 120:
         raise ValueError("Workspace name must contain between 1 and 120 characters.")
