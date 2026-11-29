@@ -1457,8 +1457,7 @@ def _persist_codegen_run_report(run_report: Any) -> dict[str, Any] | None:
     except Exception as exc:
         # The exception text (storage address, library message) stays in the log.
         LOGGER.warning(
-            "Could not store the generation run report %s: %s",
-            filename,
+            "Could not store a generation run report: %s",
             mask_credentials(str(exc)),
         )
         warnings = report.get("warnings") if isinstance(report.get("warnings"), list) else []
