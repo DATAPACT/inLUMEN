@@ -128,8 +128,10 @@ jobs:
             python scripts/run_tests.py --component agents
           fi
       # The library has no lock file, so this audits the versions resolved
-      # for this run. Reported only: a new advisory without a fixed release
-      # would otherwise block every pull request.
+      # for this run, which change whenever a dependency publishes a release.
+      # Reported only: the result does not depend on the pull request. The
+      # locked services are audited, and block, in the "Python dependency
+      # audit" job.
       - name: Audit the resolved agents library environment
         if: matrix.python == '3.11'
         continue-on-error: true
@@ -256,49 +258,82 @@ jobs:
               --no-emit-local --format requirements-txt --quiet \
               -o "$RUNNER_TEMP/$project-requirements.txt"
           done
-      # Reported only until the lock files are upgraded in their own pull
-      # request (a lock upgrade changes what is deployed). Findings on
-      # 28 Nov 2026 (all but one pyjwt advisory have a fixed release):
-      # - backend/requirements.lock: certifi (PYSEC-2026-4320), flask
-      #   (PYSEC-2026-2151), opentelemetry-api (CVE-2026-114603,
-      #   CVE-2026-126360), pillow (42 advisories, fixed in 13.0.0), pip
-      #   (6 advisories, fixed in 26.2), pyjwt (17 advisories, fixed in
-      #   2.15.0; PYSEC-2025-183 lists no fix), setuptools
-      #   (GHSA-xmj3-9gf7-h52w), urllib3 (PYSEC-2026-4175/4176/4177),
-      #   werkzeug (PYSEC-2026-4312).
-      # - codegen/uv.lock: certifi (PYSEC-2026-4320), urllib3
-      #   (PYSEC-2026-4175/4176/4177).
-      # - runner/uv.lock: certifi (PYSEC-2026-4320).
-      # Remove continue-on-error from these steps once the locks are clean.
+      # Blocking: a known advisory in a locked dependency fails the job. On
+      # 28 Nov 2026 the three locks have no known advisory (pip-audit 2.10.1).
+      # To accept one advisory for a limited time, for example one without a
+      # fixed release in a code path that is not used, add it with an end
+      # date to .github/pip-audit-accepted.txt. This step turns that file
+      # into --ignore-vuln options. The end date must be a real date at most
+      # 90 days ahead. After the end date the entry no longer applies and the
+      # audit fails again.
+      - name: Read the accepted advisories
+        id: accepted
+        shell: bash
+        run: |
+          list=.github/pip-audit-accepted.txt
+          today=$(date -u +%F)
+          # An entry may be accepted for at most 90 days from today.
+          latest=$(date -u -d "$today + 90 days" +%F)
+          options=()
+          while read -r advisory until _ || [[ -n "$advisory" ]]; do
+            case "$advisory" in ''|'#'*) continue ;; esac
+            if [[ ! "$advisory" =~ ^[A-Za-z0-9-]+$ ]] \
+              || [[ ! "$until" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+              echo "::error file=$list::Each line needs an advisory id and an end date (YYYY-MM-DD): '$advisory $until'"
+              exit 1
+            fi
+            # GNU date rejects days that do not exist, such as 2027-02-30.
+            if [ "$(date -u -d "$until" +%F 2>/dev/null)" != "$until" ]; then
+              echo "::error file=$list::$advisory: $until is not a real date"
+              exit 1
+            fi
+            if [[ "$until" > "$latest" ]]; then
+              echo "::error file=$list::$advisory: $until is more than 90 days ahead (latest allowed: $latest)"
+              exit 1
+            fi
+            if [[ "$until" < "$today" ]]; then
+              echo "::warning file=$list::$advisory was accepted until $until; it is audited again."
+              continue
+            fi
+            echo "Accepted until $until: $advisory"
+            options+=("--ignore-vuln" "$advisory")
+          done < "$list"
+          echo "options=${options[*]}" >> "$GITHUB_OUTPUT"
       - name: Audit backend/requirements.lock
-        continue-on-error: true
         # shell: bash adds pipefail, so the step keeps the pip-audit exit
         # code instead of the exit code of tee.
         shell: bash
+        env:
+          ACCEPTED: ${{ steps.accepted.outputs.options }}
         run: |
+          read -ra accepted <<< "$ACCEPTED"
           echo "### backend/requirements.lock" >> "$GITHUB_STEP_SUMMARY"
           pip-audit --requirement backend/requirements.lock --require-hashes \
-            --disable-pip --progress-spinner off --format markdown \
+            --disable-pip --progress-spinner off --format markdown "${accepted[@]}" \
             | tee -a "$GITHUB_STEP_SUMMARY"
+      # The next two steps also run when an earlier audit fails, so that one
+      # run reports all three locks.
       - name: Audit codegen/uv.lock
-        continue-on-error: true
-        # shell: bash adds pipefail, so the step keeps the pip-audit exit
-        # code instead of the exit code of tee.
+        if: ${{ !cancelled() && steps.accepted.outcome == 'success' }}
         shell: bash
+        env:
+          ACCEPTED: ${{ steps.accepted.outputs.options }}
         run: |
+          read -ra accepted <<< "$ACCEPTED"
           echo "### codegen/uv.lock" >> "$GITHUB_STEP_SUMMARY"
           pip-audit --requirement "$RUNNER_TEMP/codegen-requirements.txt" --require-hashes \
-            --disable-pip --progress-spinner off --format markdown \
+            --disable-pip --progress-spinner off --format markdown "${accepted[@]}" \
             | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Audit runner/uv.lock
-        continue-on-error: true
-        # shell: bash adds pipefail, so the step keeps the pip-audit exit
-        # code instead of the exit code of tee.
+        if: ${{ !cancelled() && steps.accepted.outcome == 'success' }}
         shell: bash
+        env:
+          ACCEPTED: ${{ steps.accepted.outputs.options }}
         run: |
+          read -ra accepted <<< "$ACCEPTED"
           echo "### runner/uv.lock" >> "$GITHUB_STEP_SUMMARY"
           pip-audit --requirement "$RUNNER_TEMP/runner-requirements.txt" --require-hashes \
-            --disable-pip --progress-spinner off --format markdown \
+            --disable-pip --progress-spinner off --format markdown "${accepted[@]}" \
             | tee -a "$GITHUB_STEP_SUMMARY"
 
   # actionlint checks every workflow against .github/actionlint.yaml, and the
@@ -350,8 +385,10 @@ jobs:
       - name: Install ruff
         run: python -m pip install ruff==0.16.2
       # Reported only: on 28 Nov 2026 it finds 15 problems (10 F401,
-      # 4 F541, 1 F841), mostly in backend/tests. Remove continue-on-error
-      # once they are fixed.
+      # 4 F541, 1 F841). Pull request #251 (claude/stable-backend-cleanup)
+      # fixes the 13 in backend/ and scripts/, and #257
+      # (claude/stable-library-docstrings) the 2 in packages/agents/src/.
+      # Remove continue-on-error once both are merged and this step passes.
       - name: Check the Python sources
         continue-on-error: true
         run: |
