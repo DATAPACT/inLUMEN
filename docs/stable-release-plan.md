@@ -11,6 +11,35 @@ changed by him at any time. The plan for the next beta is in the
 Nothing on this page was merged, tagged or published by writing it. Every
 merge to `main` is deployed, so each pull request below waits for Roberto.
 
+## State on 2026-11-29, evening: everything merged, candidate tagged
+
+- All pull requests of this plan are merged into `main` and deployed, each
+  after its tests, its image build and its deployment succeeded: #236 to #270
+  (without the Dependabot ones), #275, #277, #278, and #279 (deletion of steps
+  and connections by right click and with the Delete key, two tour steps for
+  drag and drop and deletion, asked by Roberto on the same day).
+- `v1.0.0-rc.1` is tagged on `7a5f653` and published as a pre-release; the
+  release images carry the tag.
+- Pull request #281 sets the versions to 1.0.0; the tag `v1.0.0` follows its
+  merge. Roberto decided to release without the checks on the VM.
+- Decision 9 changed: the deployment takes no backup.
+- Checks made from outside the VM instead of on it: after the upgrade of
+  pyjwt (#242) and after every later merge, a request with an invalid token
+  was answered with 401, which shows that the backend still fetches the
+  signing keys; the weekly backup of 2026-11-29 03:01 UTC existed before
+  #241 was merged; no network `inlumen_tools` existed before #263.
+- The code-scanning API lists no open alert on `main`.
+
+Not verified, and stated in the release notes of 1.0.0: no pipeline generated
+with a real model was run in the non-root sandbox; the candidate checks ran in
+local mode with one workspace; no Argo bundle on a cluster; no restore drill;
+no backup copy outside the VM; no screen-reader test; no user acceptance; no
+ServiceCraftBench run and no measurement of the deployment success rate; the
+candidate was public for less than a day. `inlumen-agents` is not on PyPI.
+Dependabot pull requests #271, #273, #274 and #280 are open and left for
+after the release. The sections below describe the state before these merges
+where they say "held" or "open".
+
 ## How to read the state
 
 | State | Meaning |
@@ -274,7 +303,7 @@ were fixed by the author and checked again.
 | WS7e | Code base: `deployment_artifacts.py` (5,398 lines) split into ten modules with every import path kept; generated bundles byte-identical (418 files) | S10 | #256, #252, #254 | PR open |
 | WS7f | Code base: backend tests into folders by area | S10 | — | Optional, last |
 | WS8 | Release preparation for `v1.0.0-rc.1`: versions, wording, release notes, compatibility page, decided policies. Checks on the candidate: upgrade from Beta 6, fresh installation, release gates, one real-model run | S1, S5, S8, S11 | #267, #268 for the text | Text: PR open. **Checks on the candidate: not done** (the worker was stopped before a result) |
-| WS9 | Sandbox as a non-root user with the limits of deployed pipelines; backup before a migration with pending steps; tool network; release image tags; blocking audit | S4, S9 | #261, #262, #263, #264, #260 | PR open. Not run on the VM; one real-model run still needed for #261 |
+| WS9 | Sandbox as a non-root user with the limits of deployed pipelines; no backup in the deployment (changed on 2026-11-29, see Decision 9), rollback when a deployment is cancelled; tool network; release image tags; blocking audit | S4, S9 | #261, #262, #263, #264, #260 | PR open. Not run on the VM; one real-model run still needed for #261 |
 | WS10 | Locked Python dependencies with known advisories | S4 | #242, #247 | PR open |
 
 ### Order of merges
@@ -320,7 +349,7 @@ one first.
 |---|---|---|---|
 | 11 | #256, #252, #254 export split | Nothing: moved code. #256 reads a step id from a bucket name in linear time with the same result | — |
 | 12 | #251, #259, #265 backend | Logs of the backend go to stderr through loggers (before: partly `print()` to stdout); per-request trace lines are no longer printed. Node deletion removes nested objects of the bucket. POST `/api/workspaces` answers 403 for a user without tenant. Four responses no longer carry the private address of the code generation service. A failed workspace reset names the step that failed | An operator who collects only stdout must collect stderr |
-| 13 | #262, #263 deployment (on #259) | Before a migration with pending schema steps the deployment runs the backup and stops if it fails. The deployment creates the network `inlumen_tools` if it is missing | **On the VM first:** the runner's user owns the restic repository folder and has the password file; a backup by hand ends within 30 minutes; no network `inlumen_tools` exists with other options |
+| 13 | #262, #263 deployment (on #259) | The deployment takes no backup (the backup step was removed before the merge). A cancelled deployment puts the previous version back. The deployment creates the network `inlumen_tools` if it is missing | **On the VM first:** the runner's user owns the restic repository folder and has the password file; a backup by hand ends within 30 minutes; no network `inlumen_tools` exists with other options |
 | 14 | #257, #261 library and sandbox | Generated code runs as user 65532 (the service is root in production), with 256 processes and a 256 MB `/tmp`; the install container has no capabilities | One real-model run on the candidate (not done) |
 | 15 | #250, #253, #258, and #255 after #250 | Server errors show a reference to the request; darker primary and accent colours | — |
 | 16 | #260, #264 | The audit of the three locks blocks; a new advisory then also stops deployments until the lock is upgraded or the advisory is accepted for at most 90 days. A pushed tag `v*` adds the version to the images of that commit | #260 after #242 and #247 |
@@ -373,7 +402,7 @@ anything: those steps stay with Roberto.
 | 6 | Is a measurement on the self-hosted model needed? | No. 1.0.0 states that it was measured with `openai/gpt-oss-120b` only | Release notes |
 | 7 | Smallest supported screen width | 1024 px, stated in the requirements. 768 px is tested and works with small defects | WS6b |
 | 8 | Dependabot and CodeQL (#238) | Merge, last in the order | Step 10 of the merge order |
-| 9 | Deployment and backup | A backup is taken before a migration when the schema version changes. Images of a release carry its version. No approval step while Roberto merges every pull request himself. Restore drill and a backup copy outside the VM before 1.0.0 | WS9. The drill and the outside copy need the VM (Roberto) |
+| 9 | Deployment and backup | Changed by Roberto on 2026-11-29: the deployment takes no backup, so that it stays short. Backups are weekly, and by hand (`scripts/backup_vm.sh`) before a risky migration. Images of a release carry its version. No approval step while Roberto merges every pull request himself. Restore drill and a backup copy outside the VM before 1.0.0 | WS9. The drill and the outside copy need the VM (Roberto) |
 | 10 | Code base (two items of #205) | Before 1.0: `deployment_artifacts.py` is split with re-exports, and the frontend helper functions are moved. After 1.0: `inlumen_api.py`, `neo4j_api.py` and the three large components. `shared/` does not become a package | WS7d, WS7e |
 | 11 | Private tool network (`inlumen_tools`) on the VM | Create it | WS9 looks at whether the deployment script can create it; otherwise Roberto, on the VM |
 | 12 | May stored chat messages be read to measure the share of plain edits? | No | — |
