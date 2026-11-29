@@ -78,8 +78,11 @@ part is the work for the first stable release
   Accessibility checks cover the dialogs and the tour; browser tests check the
   widths 1024 px and 768 px. The primary colour reaches a contrast of 4.5:1 in
   both themes, checked by a test (#239, #245, #255).
-- **Deployment and CI.** The deploy takes a backup before a migration with
-  pending steps and creates the `inlumen_tools` network. Images of a release
+- **Deployment and CI.** The deploy logs pending schema steps, puts the
+  previous version back when the job is cancelled, and creates the
+  `inlumen_tools` network. It takes no backup, so that it stays short:
+  backups stay weekly, and `scripts/backup_vm.sh` is run by hand before a
+  risky migration. Images of a release
   tag get the version as tag. The Python dependency audit blocks; actionlint
   and shellcheck block; ruff reports; Dependabot and CodeQL are set up
   (#237, #238, #260, #262, #263, #264).
