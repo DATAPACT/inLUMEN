@@ -2847,25 +2847,44 @@ def workspace_clear_all():
     still pending) or an unavailable conversation store (503) raised while
     ``clear_guard`` is entered stops the reset before anything is cleared. A
     SQLAlchemyError from ``clear_locked`` or from the commit when the guard
-    exits comes after the graph, the MinIO buckets and the runner runs were
-    cleared; the answer is still the same 503. See ``_clear_workspace_stores``.
+    exits comes after other parts were cleared; the 503 answer then names
+    them in ``details.cleared`` (graph, files, runs, agent_state,
+    generation_history, node_secrets) and the conversations stay. The order
+    of the steps is not changed. See ``_clear_workspace_stores``.
     """
     if request.method == "OPTIONS":
         return _preflight_response()
 
     payload = _request_json()
+    cleared: list[str] = []
     try:
         chat_store = conversation_store()
         with chat_store.clear_guard(current_principal().workspace_id) as connection:
-            return _clear_workspace_stores(payload, chat_store, connection)
+            return _clear_workspace_stores(payload, chat_store, connection, cleared)
     except ConversationError as exc:
-        return _json_error(exc.status, str(exc))
-    except SQLAlchemyError:
-        return _json_error(503, "Conversation history is unavailable; workspace reset was not completed.")
+        return _json_error(exc.status, str(exc), {"cleared": cleared} if cleared else None)
+    except SQLAlchemyError as exc:
+        request_id = log_exception(exc, 503)
+        if not cleared:
+            return _json_error(
+                503,
+                "Conversation history is unavailable; the workspace reset was not started and nothing was cleared.",
+                {"cleared": [], "request_id": request_id},
+            )
+        return _json_error(
+            503,
+            "Conversation history could not be cleared. These parts of the workspace were already cleared: "
+            + ", ".join(cleared)
+            + ". Run the reset again when the database is available.",
+            {"cleared": cleared, "request_id": request_id},
+        )
 
 
-def _clear_workspace_stores(payload, chat_store, connection):
+def _clear_workspace_stores(payload, chat_store, connection, cleared):
     """Clear graph, files, runs, chat state, codegen history and node secrets.
+
+    Appends the name of each part to ``cleared`` once it is cleared, so that
+    ``workspace_clear_all`` can say what a later failure left behind.
 
     Called by ``workspace_clear_all`` inside the conversation clear guard. A
     failed graph clear is returned as is and stops the reset. When file or run
@@ -2881,6 +2900,7 @@ def _clear_workspace_stores(payload, chat_store, connection):
     )
     if not graph_response.ok:
         return _response_from_upstream(graph_response)
+    cleared.append("graph")
 
     graph_payload = _upstream_json(graph_response)
     storage_response = _proxy(
@@ -2889,6 +2909,8 @@ def _clear_workspace_stores(payload, chat_store, connection):
         method="DELETE",
         data=b"",
     )
+    if storage_response.ok:
+        cleared.append("files")
     storage_cleanup = [{
         "status": storage_response.status_code,
         "ok": storage_response.ok,
@@ -2897,6 +2919,7 @@ def _clear_workspace_stores(payload, chat_store, connection):
     try:
         run_cleanup = runner_request("DELETE", "/v1/pipeline-runs")
         run_cleanup_ok = True
+        cleared.append("runs")
     except PipelineRunnerError as exc:
         run_cleanup = {
             "ok": False,
@@ -2910,12 +2933,17 @@ def _clear_workspace_stores(payload, chat_store, connection):
         run_cleanup_ok = False
 
     chat_reset = clear_workspace_chat_states() > 0
+    cleared.append("agent_state")
+    # The conversation rows are deleted here but only committed when the
+    # guard exits, so they are not added to ``cleared``.
     chat_reset = chat_store.clear_locked(connection, current_principal().workspace_id) > 0 or chat_reset
     if session_id:
         clear_state_from_disk(session_id)
         chat_reset = True
     generation_cleanup = _clear_codegen_run_history()
+    cleared.append("generation_history")
     secrets_cleared = clear_node_secrets()
+    cleared.append("node_secrets")
 
     if isinstance(graph_payload, dict):
         graph_payload["storage_cleanup"] = storage_cleanup
