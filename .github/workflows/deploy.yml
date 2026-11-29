@@ -43,9 +43,9 @@ jobs:
       name: production
       url: ${{ vars.INLUMEN_PUBLIC_URL }}
     # scripts/deploy_vm.sh limits each of its steps so that its worst case
-    # (about 78 minutes, the sum is in its header) ends before this limit.
-    # Change both together.
-    timeout-minutes: 90
+    # (about 45 minutes, the sum is in its header) ends before this limit.
+    # Change both together. The deploy takes no backup.
+    timeout-minutes: 60
     env:
       COMMIT: ${{ github.event.inputs.commit || github.event.workflow_run.head_sha }}
       INLUMEN_DEPLOY_DIR: ${{ vars.INLUMEN_VM_CHECKOUT }}
@@ -65,7 +65,8 @@ jobs:
         run: |
           script="$RUNNER_TEMP/deploy_vm.sh"
           git -C "$INLUMEN_DEPLOY_DIR" show "$COMMIT:scripts/deploy_vm.sh" > "$script"
-          bash "$script" "$COMMIT"
+          # exec: the runner's cancel signal then reaches the script, whose INT/TERM trap rolls back.
+          exec bash "$script" "$COMMIT"
 
       - name: Summary
         if: always()

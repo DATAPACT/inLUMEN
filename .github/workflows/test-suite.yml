@@ -356,9 +356,9 @@ jobs:
       - name: Lint the shell scripts
         run: shellcheck --severity=style scripts/*.sh scripts/tests/*.sh
 
-  # scripts/deploy_vm.sh and scripts/backup_vm.sh run on the production VM at
-  # every deploy. This runs them against stand-ins for docker, git, restic and
-  # curl, with the real flock and timeout of the runner.
+  # scripts/deploy_vm.sh runs on the production VM at every deploy and
+  # scripts/backup_vm.sh weekly. This runs them against stand-ins for docker,
+  # git, restic and curl, with the real flock and timeout of the runner.
   deploy-scripts:
     name: Deploy script tests
     needs: changes

@@ -47,15 +47,12 @@ later steps: [Migrations](migrations/README.md).
 
 ### 1. Back up
 
-- On the reference VM: the automated deploy runs `scripts/backup_vm.sh` by
-  itself before a deploy that has pending schema steps, with the snapshot tag
-  `pre-migration`; the upgrade from Beta 6 is such a deploy. If the backup
-  fails, the deploy stops before the migration. The user of the GitHub runner
-  must own the restic repository folder (in practice it is the user of the
-  weekly backup), read its password file and be allowed to run `docker`; the
-  repository must exist (created once with `scripts/backup_vm.sh --init`)
-  ([automated deploys](production-multi-user.md#automated-deploys)). For a
-  manual upgrade, run `scripts/backup_vm.sh` by hand first
+- On the reference VM: run `scripts/backup_vm.sh` by hand before you merge
+  the upgrade; the upgrade from Beta 6 applies schema steps. The automated
+  deploy takes no backup and runs no schema check
+  ([automated deploys](production-multi-user.md#automated-deploys)). A
+  rollback of the deploy puts back the previous images but does not undo a
+  schema step, so restoring the data needs this backup or the last weekly one
   ([weekly backups](production-multi-user.md#weekly-backups)).
 - On another Compose installation: run
   `python scripts/backup_volumes.py backup <folder> --project <name>`, then
@@ -98,8 +95,7 @@ Compared with the `v1.0.0-beta.6` tag:
 | `INLUMEN_RUN_TOOL_NETWORK` | New, default `inlumen_tools`. A pipeline run joins this Docker network when it exists, so that plugin tools on a private address can be reached | Nothing, unless you use such tools. The automated deploy creates the network, and the development Compose file creates it with its `plugins-demo` profile; on another production host create it with `docker network create inlumen_tools` ([Plugins](plugins.md#tools-on-a-private-address)) |
 | `CODEGEN_SANDBOX_USER` | New, optional, not set in the Compose files. Sets the user (`uid:gid`, neither 0) that runs generated code during code generation | Nothing; see [step 6](#6-what-you-see-differently) |
 | `INLUMEN_DESIGN_FAST_EDITS` | New, read by the design agent, not set in Compose. Default on; `0` turns off the short path for plain edits | Nothing |
-| `INLUMEN_BACKUP_TIMEOUT`, `INLUMEN_PENDING_TIMEOUT`, `INLUMEN_BACKUP_TAG` | New settings of the deploy and backup scripts (defaults 1800 seconds, 120 seconds and `weekly`) | Nothing. If you set them: `INLUMEN_BACKUP_TIMEOUT` accepts 1 to 1800 and `INLUMEN_PENDING_TIMEOUT` 1 to 120; another value stops the deploy at once with exit code 2 |
-| `INLUMEN_DEPLOY_WITHOUT_BACKUP` | New. `1` skips the backup before a migration for one urgent deploy, with a warning | Never set it in the environment of the runner ([automated deploys](production-multi-user.md#automated-deploys)) |
+| `INLUMEN_HEALTH_TIMEOUT` | Setting of the deploy script, now limited to 1 to 600 seconds (default 600) | Nothing. Another value stops the deploy at once with exit code 2 |
 | Settings shared by the two Compose files | Moved to `docker-compose.base.yml`; names, defaults and commands are unchanged | Keep `docker-compose.base.yml` next to `docker-compose-prod.yml`: a copy of the production file alone no longer works. An existing `.env` keeps working |
 
 `.env.example` and `.env.production.example` changed only in their comments.
@@ -147,7 +143,10 @@ docker compose exec postgres psql -U inlumen -d inlumen \
 
 `python migrate.py --pending` changes nothing. It exits with 0 when no step is
 pending, with 3 when one is (also when the table `schema_version` does not
-exist yet), and with 1 when the database cannot be read.
+exist yet), and with 1 when the database cannot be read. Run it by hand, in
+the backend image of the release you are going to deploy, to see whether the
+deploy will apply a schema step; the deploy does not run it. On the reference
+VM the command is in the header of `scripts/deploy_vm.sh`.
 
 ### 4. Regenerate packages (not checked)
 
@@ -163,8 +162,8 @@ snapshots and downloaded bundles are not rewritten.
 Open each saved pipeline and version, run one pipeline, and check attached
 files, secrets and the LLM settings before you remove the backup. On the
 release candidate these checks found all data equal; a later bundle import
-showed two defects, listed under "Known limits" in the release notes of the
-candidate (`docs/releases/v1.0.0-rc.1/release-notes.md`).
+showed two defects, which are fixed in pull request #275 (see the release
+notes of the candidate, `docs/releases/v1.0.0-rc.1/release-notes.md`).
 
 ### 6. What you see differently
 
@@ -179,10 +178,9 @@ candidate (`docs/releases/v1.0.0-rc.1/release-notes.md`).
   collect only the stdout of the backend container, collect stderr as well
   (`docker compose logs` shows both). The log of `migrate` names the schema
   version. The deploy log on the VM has new lines, for example
-  `Checking for pending schema steps`,
-  `No pending schema step; no backup needed`,
-  `Backing up before the migration (at most 1800s)` and
-  `Created the Docker network inlumen_tools for plugin tools`.
+  `Created the Docker network inlumen_tools for plugin tools` and, when the
+  job is cancelled after the new version was started,
+  `Deploy cancelled (SIGTERM); restoring <commit>`.
 - **Generated code during code generation** runs as a user without root
   rights (65532:65532 with the shipped Compose files, where the code
   generation service runs as root), with a read-only root file system, at
@@ -213,5 +211,5 @@ keeps the newer schema:
   worked.
 
 To go back to the old data, restore the backup from step 1. On the reference
-VM that is the `pre-migration` snapshot of the deploy
-([weekly backups](production-multi-user.md#weekly-backups)).
+VM that is the snapshot taken by hand with `scripts/backup_vm.sh` before the
+upgrade ([weekly backups](production-multi-user.md#weekly-backups)).

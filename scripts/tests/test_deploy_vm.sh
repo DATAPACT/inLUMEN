@@ -9,10 +9,9 @@
 # when they exist (Linux, as on the VM and in CI); otherwise stand-ins take
 # their place and the tests that need the real ones are skipped.
 #
-# Scenarios: no pending schema step; pending step with a good backup; pending
-# step with a failed backup; database not reachable (with a failed and with a
-# good backup); a backup that does not finish in time; the weekly backup on
-# its own; the network for plugin tools.
+# Scenarios: a deploy, which takes no backup and runs no schema check; a
+# cancelled job before and after the point of no return; the network for
+# plugin tools; the weekly backup on its own.
 set -uo pipefail
 
 REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -58,11 +57,6 @@ case "${args[0]}" in
   rev-parse) cat "$STATE/head" ;;
   fetch|cat-file) ;;
   checkout) echo "${args[${#args[@]}-1]}" >"$STATE/head" ;;
-  show)
-    case "${args[1]}" in
-      *:scripts/backup_vm.sh) cat "$REPO_ROOT/scripts/backup_vm.sh" ;;
-      *) exit 1 ;;
-    esac ;;
   *) echo "unexpected git call: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -84,21 +78,9 @@ if [ "$1" = compose ]; then
     case "$1" in -p|--env-file|-f) shift 2 ;; *) break ;; esac
   done
   case "$1" in
-    pull|logs|start) exit 0 ;;
+    pull) [ "${STUB_PULL:-}" = hang ] && sleep 60; exit 0 ;;
+    logs) exit 0 ;;
     up) touch "$STATE/up"; exit 0 ;;
-    run)
-      case " $* " in
-        *'migrate.main(["--pending"])'*)
-          case "${STUB_PENDING:-none}" in
-            none) echo "inLUMEN database schema has no pending step (this release knows version 1)" ;;
-            pending) echo "inLUMEN database schema steps pending: 1"; exit 3 ;;
-            unreachable) echo "inLUMEN database schema version could not be read: refused" >&2; exit 1 ;;
-            silent) exit 0 ;;
-            hang) sleep 60 ;;
-          esac
-          exit 0 ;;
-      esac
-      exit 1 ;;
     ps)
       [ -f "$STATE/up" ] || exit 0
       echo "id-${*: -1}" ;;
@@ -137,18 +119,8 @@ case "$1" in
       *service=postgres*) echo pg-id ;;
       *service=neo4j*) echo neo4j-id ;;
     esac ;;
-  exec)
-    [ "${STUB_BACKUP_FAIL:-}" = pg_dump ] && { echo "pg_dump: connection refused" >&2; exit 1; }
-    echo "-- dump" ;;
-  stop|start) exit 0 ;;
-  run)
-    case "$*" in
-      *"cp -a /src"*)
-        if [ "${STUB_BACKUP_FAIL:-}" = hang ]; then sleep 30; fi ;;
-      *"restic/restic"*" backup "*)
-        [ "${STUB_BACKUP_FAIL:-}" = restic ] && { echo "restic: repository locked" >&2; exit 1; } ;;
-    esac
-    exit 0 ;;
+  exec) echo "-- dump" ;;
+  stop|start|run) exit 0 ;;
   *) echo "unexpected docker call: $*" >&2; exit 1 ;;
 esac
 EOF
@@ -202,15 +174,13 @@ setup() {  # setup <name>
   make_stubs "$CASE/bin"
   export PATH="$CASE/bin:$ORIGINAL_PATH"
   export INLUMEN_HEALTH_TIMEOUT=5
-  unset STUB_PENDING STUB_BACKUP_FAIL STUB_TERM_ON_HEALTH STUB_NETWORK_CREATE_FAIL INLUMEN_BACKUP_TIMEOUT \
-    INLUMEN_HEALTH_URL INLUMEN_PENDING_TIMEOUT INLUMEN_DEPLOY_WITHOUT_BACKUP
+  unset STUB_PULL STUB_TERM_ON_HEALTH STUB_NETWORK_CREATE_FAIL INLUMEN_HEALTH_URL
 }
 
 # Runs the deploy script and stores its exit code and output.
 deploy() {
   local guard=()
-  # With the real flock, a backup that waited for the deploy's own lock would
-  # hang for an hour; stop such a run after 120 seconds.
+  # Stop a deploy that hangs (for example on a lock) after 120 seconds.
   [ -n "$REAL_TIMEOUT" ] && guard=(timeout 120)
   ${guard[@]+"${guard[@]}"} bash "$REPO_ROOT/scripts/deploy_vm.sh" "$NEXT" >"$CASE/out.log" 2>&1
   STATUS=$?
@@ -229,17 +199,12 @@ expect_deployed() {
   assert_log "^docker compose .* up -d --no-build" "the new version is started"
 }
 
-expect_stopped_before_migration() {
-  assert_equal "$STATUS" 1 "exit code"
-  assert_equal "$(cat "$STATE/head")" "$PREV" "checked-out commit"
-  assert_equal "$(record_result)" backup-failed "deployment record"
-  refute_log "^docker compose .* up " "nothing is started or recreated"
-  refute_log "^git .*checkout" "the checkout is not changed"
-  assert_equal "$(cat "$INLUMEN_DEPLOY_DIR/.env.deploy")" \
-    "INLUMEN_BACKEND_IMAGE=ghcr.io/datapact/inlumen-backend:$PREV" ".env.deploy is unchanged"
-  [ -e "$INLUMEN_DEPLOY_DIR/.env.deploy.next" ] && fail ".env.deploy.next is left behind"
-  assert_log "^docker compose .* start neo4j" "Neo4j is started in case the backup left it stopped"
-  grep -q "Deploy stopped before the migration" "$CASE/out.log" || fail "the log says why the deploy stopped"
+# The deploy never backs up: no dump, no copy, no restic, no backup script.
+expect_no_backup() {
+  refute_log "^git show" "the backup script is not read"
+  refute_log "pg_dump" "no database dump is taken"
+  refute_log "restic/restic" "restic is not run"
+  refute_log "^docker stop" "Neo4j is not stopped"
 }
 
 show_output_on_failure() {  # show_output_on_failure <failures before>
@@ -252,79 +217,16 @@ show_output_on_failure() {  # show_output_on_failure <failures before>
 ORIGINAL_PATH=$PATH
 
 before=$FAILURES
-setup "no pending schema step: no backup, deploy as before"
-export STUB_PENDING=none
+setup "deploy: new version started, no backup, no schema check"
 deploy
 expect_deployed
-assert_log "^docker compose .*--env-file .*\.env\.deploy\.next .* run --rm --no-deps -T migrate python -c import migrate; migrate.main\(\[\"--pending\"\]\)" \
-  "the check runs in the new image"
-refute_log "^git show" "the backup script is not read"
-refute_log "^docker exec .*pg_dump" "no backup is taken"
+expect_no_backup
+refute_log "^docker compose .* run " "no one-off container is started"
+assert_before "^docker compose .* pull " "^git .*checkout"
 show_output_on_failure "$before"
-
-before=$FAILURES
-setup "pending schema step and a good backup: backup first, then deploy"
-export STUB_PENDING=pending
-started=$SECONDS
-deploy
-expect_deployed
-assert_log "^git show $NEXT:scripts/backup_vm.sh" "the backup script of the new commit is used"
-assert_log "^docker exec pg-id pg_dump" "Postgres is dumped"
-assert_log "^docker run .*restic/restic:[0-9.]+ backup --host inlumen-vm --tag pre-migration /data" \
-  "the snapshot is tagged pre-migration"
-refute_log "restic/restic:[0-9.]+ forget" "retention is left to the weekly run"
-assert_before "migrate.main" "^docker exec pg-id pg_dump"
-assert_before "restic/restic:[0-9.]+ backup" "^git .*checkout"
-assert_before "restic/restic:[0-9.]+ backup" "^docker compose .* up "
-# The lock hand-over needs the real flock and Linux /dev/fd.
-if [ -n "$REAL_FLOCK" ]; then
-  grep -q "Running inside a deploy, which holds the lock" "$CASE/out.log" \
-    || fail "the backup uses the lock of the deploy"
-fi
-[ $((SECONDS - started)) -lt 60 ] || fail "the deploy took $((SECONDS - started))s; the backup waited for the lock"
-show_output_on_failure "$before"
-
-before=$FAILURES
-setup "pending schema step and a failed backup: stop before the migration"
-export STUB_PENDING=pending STUB_BACKUP_FAIL=restic
-deploy
-expect_stopped_before_migration
-assert_log "^docker start neo4j-id" "the backup restarted Neo4j after its copy"
-show_output_on_failure "$before"
-
-before=$FAILURES
-setup "database not reachable and the backup fails: stop before the migration"
-export STUB_PENDING=unreachable STUB_BACKUP_FAIL=pg_dump
-deploy
-expect_stopped_before_migration
-grep -q "Could not read the schema version (exit 1)" "$CASE/out.log" || fail "the log names the unclear answer"
-show_output_on_failure "$before"
-
-before=$FAILURES
-setup "database not reachable but the backup works: treated as pending, deploy"
-export STUB_PENDING=unreachable
-deploy
-expect_deployed
-assert_before "restic/restic:[0-9.]+ backup" "^docker compose .* up "
-show_output_on_failure "$before"
-
-if [ -n "$REAL_TIMEOUT" ]; then
-  before=$FAILURES
-  setup "backup does not finish in time: stopped, Neo4j started again, deploy stops"
-  export STUB_PENDING=pending STUB_BACKUP_FAIL=hang INLUMEN_BACKUP_TIMEOUT=2
-  started=$SECONDS
-  deploy
-  expect_stopped_before_migration
-  grep -q "did not finish within 2s" "$CASE/out.log" || fail "the log names the time limit"
-  [ $((SECONDS - started)) -lt 25 ] || fail "the stuck backup was not stopped in time"
-  show_output_on_failure "$before"
-else
-  echo "- SKIPPED: backup time limit (no timeout command on this system)"
-fi
 
 before=$FAILURES
 setup "tool network missing: created once, before anything else changes"
-export STUB_PENDING=none
 deploy
 expect_deployed
 assert_log "^docker network create --driver bridge inlumen_tools$" "the network is created"
@@ -341,7 +243,6 @@ show_output_on_failure "$before"
 
 before=$FAILURES
 setup "tool network named in .env.production"
-export STUB_PENDING=none
 printf 'POSTGRES_USER=inlumen\nINLUMEN_RUN_TOOL_NETWORK=team_tools\n' >"$INLUMEN_DEPLOY_DIR/.env.production"
 deploy
 expect_deployed
@@ -351,7 +252,7 @@ show_output_on_failure "$before"
 
 before=$FAILURES
 setup "tool network cannot be created: logged, deploy goes on"
-export STUB_PENDING=none STUB_NETWORK_CREATE_FAIL=1
+export STUB_NETWORK_CREATE_FAIL=1
 deploy
 expect_deployed
 grep -q "Could not create the Docker network inlumen_tools" "$CASE/out.log" || fail "the log says the network is missing"
@@ -362,7 +263,6 @@ for line in 'INLUMEN_RUN_TOOL_NETWORK="team_tools"' "INLUMEN_RUN_TOOL_NETWORK='t
   'INLUMEN_RUN_TOOL_NETWORK=team_tools # tools of team A'; do
   before=$FAILURES
   setup "tool network written as: $line"
-  export STUB_PENDING=none
   printf 'INLUMEN_RUN_TOOL_NETWORK=first_value\n%s\n' "$line" >"$INLUMEN_DEPLOY_DIR/.env.production"
   deploy
   expect_deployed
@@ -372,7 +272,6 @@ done
 
 before=$FAILURES
 setup "tool network empty in .env.production: the default name"
-export STUB_PENDING=none
 printf 'INLUMEN_RUN_TOOL_NETWORK=\n' >"$INLUMEN_DEPLOY_DIR/.env.production"
 deploy
 expect_deployed
@@ -381,7 +280,7 @@ show_output_on_failure "$before"
 
 before=$FAILURES
 setup "tool network from the deploy's environment wins over .env.production"
-export STUB_PENDING=none INLUMEN_RUN_TOOL_NETWORK=env_tools
+export INLUMEN_RUN_TOOL_NETWORK=env_tools
 printf 'INLUMEN_RUN_TOOL_NETWORK=file_tools\n' >"$INLUMEN_DEPLOY_DIR/.env.production"
 deploy
 expect_deployed
@@ -393,7 +292,6 @@ show_output_on_failure "$before"
 for line in 'INLUMEN_RUN_TOOL_NETWORK=bad name;x' 'INLUMEN_RUN_TOOL_NETWORK=${OTHER}' 'INLUMEN_RUN_TOOL_NETWORK="a b"'; do
   before=$FAILURES
   setup "tool network setting that is not a plain name ($line): deploy stops"
-  export STUB_PENDING=none
   printf '%s\n' "$line" >"$INLUMEN_DEPLOY_DIR/.env.production"
   deploy
   assert_equal "$STATUS" 1 "exit code"
@@ -403,62 +301,21 @@ for line in 'INLUMEN_RUN_TOOL_NETWORK=bad name;x' 'INLUMEN_RUN_TOOL_NETWORK=${OT
   show_output_on_failure "$before"
 done
 
-before=$FAILURES
-setup "check exits 0 without the 'no pending step' line: unclear, backup first"
-export STUB_PENDING=silent
-deploy
-expect_deployed
-assert_before "restic/restic:[0-9.]+ backup" "^docker compose .* up "
-grep -q "Could not read the schema version (exit 0)" "$CASE/out.log" || fail "the log names the unclear answer"
-show_output_on_failure "$before"
-
-before=$FAILURES
-setup "INLUMEN_DEPLOY_WITHOUT_BACKUP=1 with a pending step: no backup, loud warning"
-export STUB_PENDING=pending STUB_BACKUP_FAIL=restic INLUMEN_DEPLOY_WITHOUT_BACKUP=1
-deploy
-expect_deployed
-refute_log "pg_dump" "no backup is attempted"
-grep -q "WARNING: DEPLOYING WITHOUT A BACKUP BEFORE THE MIGRATION" "$CASE/out.log" || fail "the warning line is logged"
-grep -q "^::warning::" "$CASE/out.log" || fail "the warning is an Actions annotation"
-show_output_on_failure "$before"
-
-before=$FAILURES
-setup "INLUMEN_DEPLOY_WITHOUT_BACKUP set to another value: ignored"
-export STUB_PENDING=pending STUB_BACKUP_FAIL=restic INLUMEN_DEPLOY_WITHOUT_BACKUP=yes
-deploy
-expect_stopped_before_migration
-show_output_on_failure "$before"
-
-for value in 0 abc 1801; do
+for value in 0 abc 601; do
   before=$FAILURES
-  setup "INLUMEN_BACKUP_TIMEOUT=$value is refused before anything is done"
-  export STUB_PENDING=pending INLUMEN_BACKUP_TIMEOUT=$value
+  setup "INLUMEN_HEALTH_TIMEOUT=$value is refused before anything is done"
+  export INLUMEN_HEALTH_TIMEOUT=$value
   deploy
   assert_equal "$STATUS" 2 "exit code"
-  grep -q "INLUMEN_BACKUP_TIMEOUT must be a whole number from 1 to 1800" "$CASE/out.log" || fail "the log names the setting"
+  grep -q "INLUMEN_HEALTH_TIMEOUT must be a whole number from 1 to 600" "$CASE/out.log" || fail "the log names the setting"
   refute_log "^(docker|git) " "no docker or git command runs"
   show_output_on_failure "$before"
 done
 
-if [ -n "$REAL_TIMEOUT" ]; then
-  before=$FAILURES
-  setup "check hangs (PostgreSQL not answering): stopped by its time limit, backup first"
-  export STUB_PENDING=hang INLUMEN_PENDING_TIMEOUT=2
-  started=$SECONDS
-  deploy
-  expect_deployed
-  grep -q "Could not read the schema version (exit 124)" "$CASE/out.log" || fail "the log names the time limit"
-  assert_before "restic/restic:[0-9.]+ backup" "^docker compose .* up "
-  [ $((SECONDS - started)) -lt 30 ] || fail "the hanging check was not stopped in time"
-  show_output_on_failure "$before"
-else
-  echo "- SKIPPED: time limit of the check (no timeout command on this system)"
-fi
-
 if [ -n "$REAL_TIMEOUT" ] && [ -r /proc/self/stat ]; then
   before=$FAILURES
   setup "job cancelled (SIGTERM) during the health checks: previous version back"
-  export STUB_PENDING=none STUB_TERM_ON_HEALTH=1
+  export STUB_TERM_ON_HEALTH=1
   deploy
   assert_equal "$STATUS" 1 "exit code"
   assert_log "^signal TERM" "the stand-in sent SIGTERM"
@@ -473,10 +330,10 @@ if [ -n "$REAL_TIMEOUT" ] && [ -r /proc/self/stat ]; then
 
   before=$FAILURES
   setup "SIGTERM before the point of no return: no rollback, nothing changed"
-  export STUB_PENDING=hang INLUMEN_PENDING_TIMEOUT=60
+  export STUB_PULL=hang
   ${REAL_TIMEOUT:+timeout 120} bash "$REPO_ROOT/scripts/deploy_vm.sh" "$NEXT" >"$CASE/out.log" 2>&1 &
   pid=$!
-  for _ in $(seq 1 50); do grep -q "migrate.main" "$CALLS" && break; sleep 0.2; done
+  for _ in $(seq 1 50); do grep -qE "^docker compose .* pull " "$CALLS" && break; sleep 0.2; done
   # The guard timeout is the parent; signal the deploy script itself.
   deploy_pid=$(grep -l "deploy_vm.sh" /proc/[0-9]*/cmdline 2>/dev/null | cut -d/ -f3 | while read -r candidate; do
     [ "$(cut -d' ' -f4 "/proc/$candidate/stat" 2>/dev/null)" = "$pid" ] && echo "$candidate"; done | head -1)
@@ -505,14 +362,6 @@ refute_log "RESTIC_REPOSITORY" "restic is not run"
 show_output_on_failure "$before"
 
 before=$FAILURES
-setup "repository folder missing, deploy with a pending step: deploy stops"
-rm -rf "$HOME/backups/inlumen-restic"
-export STUB_PENDING=pending
-deploy
-expect_stopped_before_migration
-show_output_on_failure "$before"
-
-before=$FAILURES
 setup "repository folder missing and --init: the first run may create it"
 rm -rf "$HOME/backups/inlumen-restic"
 bash "$REPO_ROOT/scripts/backup_vm.sh" --init >"$CASE/out.log" 2>&1
@@ -527,23 +376,21 @@ assert_equal "$?" 2 "exit code"
 show_output_on_failure "$before"
 
 before=$FAILURES
-setup "weekly backup on its own: takes the lock, tag weekly, retention per tag"
+setup "weekly backup on its own: tag weekly, retention 8 weekly and 6 monthly"
 CASE_OUT="$CASE/out.log"
 bash "$REPO_ROOT/scripts/backup_vm.sh" >"$CASE_OUT" 2>&1
 assert_equal "$?" 0 "exit code"
 assert_log "restic/restic:[0-9.]+ backup --host inlumen-vm --tag weekly /data" "the snapshot is tagged weekly"
-assert_log "restic/restic:[0-9.]+ forget --host inlumen-vm --group-by host,tags --keep-last 3 --keep-weekly 8 --keep-monthly 6 --prune" \
-  "retention is applied per tag"
-grep -q "Running inside a deploy" "$CASE_OUT" && fail "a weekly run must take the lock itself"
+assert_log "restic/restic:[0-9.]+ forget --host inlumen-vm --keep-weekly 8 --keep-monthly 6 --prune" \
+  "retention is applied"
 show_output_on_failure "$before"
 
 if [ -n "$REAL_FLOCK" ]; then
   before=$FAILURES
-  setup "INLUMEN_BACKUP_LOCK_HELD without the lock: the backup waits for the lock"
-  # Another process holds the lock; the backup must not take the flag at its word.
+  setup "a deploy holds the lock: the weekly backup waits for it"
   exec 8>"$INLUMEN_DEPLOY_DIR/.deploy.lock"
   flock 8
-  INLUMEN_BACKUP_LOCK_HELD=1 timeout 3 bash "$REPO_ROOT/scripts/backup_vm.sh" >"$CASE/out.log" 2>&1
+  timeout 3 bash "$REPO_ROOT/scripts/backup_vm.sh" >"$CASE/out.log" 2>&1
   assert_equal "$?" 124 "exit code (still waiting for the lock after 3s)"
   refute_log "pg_dump" "nothing is backed up without the lock"
   exec 8>&-

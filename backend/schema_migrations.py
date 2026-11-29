@@ -297,8 +297,7 @@ def pending_versions(
 
     Reads only: the transaction is read-only and is rolled back. A database
     without ``schema_version`` (before the first migration) has every step
-    pending. ``scripts/deploy_vm.sh`` uses this to decide whether to take a
-    backup before the migration.
+    pending. ``migrate.py --pending`` reports it to an operator.
     """
     if engine.dialect.name != "postgresql":
         raise SchemaVersionError("Schema migrations need PostgreSQL (DATABASE_URL).")

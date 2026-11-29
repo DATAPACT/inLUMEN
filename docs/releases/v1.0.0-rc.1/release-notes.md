@@ -51,6 +51,41 @@ and 2026-11-28 ([release plan](../../release-plan.md#scope-merged-since-beta-6))
   CORS hook for the Flask applications; settings shared by the two Compose
   files are in `docker-compose.base.yml` (#219, #233, #235).
 
+### Defects found on the candidate and fixed
+
+The checks of 29 November 2026 (verification record, "Defects found") found
+three defects in imports. They are fixed in pull request #275
+(`claude/stable-candidate-fixes`).
+
+- **D1.** Importing a design while a saved version was active could write the
+  imported design, without its files, into that version. After an import,
+  Main is now the active version, and the saved version keeps its graph and
+  files. The **Undo** of such an import gives Main back its earlier content
+  and opens the saved version again.
+- **D2.** Importing a bundle did not restore the secret parameters of a step,
+  so a run went on without the secret. The imported step now declares its
+  secret parameters without values, and the import message names them.
+- **D4.** A Project JSON from another installation, with references to files,
+  could not be saved (HTTP 500), and the **Undo** of its import was not saved.
+  The import now names the referenced files that do not exist in this
+  installation and leaves them out ("These files are not in this installation
+  and were left out: ..."); the design and its **Undo** are saved.
+
+What changes for a user:
+
+- A run is now refused at start when a step declares a secret parameter that
+  has no stored value, including runs that would reuse a cached result of
+  that step and runs started from a later step with `rerun_from`. Enter the
+  value in the step's parameters, or mark the parameter **Not sensitive**.
+  This holds for every Task step, not only imported ones; before, such a run
+  went on without the value. Plugin steps keep their own check.
+- A parameter marked **Not sensitive** is respected: it is no longer taken
+  for a secret because of its name (for example `token_limit`).
+- An autosave into a version that is not the active one is refused (HTTP 409);
+  the editor then reads which version is active and does not write.
+- A version save that meets a file missing from the storage answers 422 with
+  the step and file name, instead of 500.
+
 ### Work for the first stable release
 
 - **Upgrade and schema version.** The database records its schema version in
@@ -98,8 +133,10 @@ and 2026-11-28 ([release plan](../../release-plan.md#scope-merged-since-beta-6))
   primary colour and the text colours reach a contrast of 4.5:1 in both
   themes, checked by a test. Browser tests check the widths 1024 px and
   768 px (#239, #245, #255).
-- **Deployment.** The deploy takes a backup before a migration with pending
-  steps, and stops if that backup fails. It creates the `inlumen_tools`
+- **Deployment.** The deploy puts the previous version back when the job is
+  cancelled. It takes no backup and runs no schema check, so that it stays
+  short; backups stay weekly, and `migrate.py --pending` shows by hand
+  whether a deploy will apply a schema step. It creates the `inlumen_tools`
   network when it is missing. Pushing a tag `v<version>` adds the tag
   `<version>` to the published images of that commit (#262, #263, #264).
 - **Documentation.** Root README, requirements, user guide, format reference,
@@ -122,17 +159,12 @@ which steps were checked.
 
 1. [ ] Read the [upgrade guide](../../upgrade.md) and the
    [compatibility statement](compatibility.md).
-2. [ ] Back up. On the reference VM the deploy backs up by itself before the
-   migration (snapshot tag `pre-migration`): make sure that the user of the
-   GitHub runner owns the restic repository folder (in practice it is the
-   user of the weekly backup, because `backup_vm.sh` runs `chmod 700` on that
-   folder), reads the password file (`~/.config/inlumen-backup/restic-password`
-   or `INLUMEN_RESTIC_PASSWORD_FILE`) and may run `docker`. The repository
-   must exist (created once with `scripts/backup_vm.sh --init`). Otherwise
-   the deploy stops before the migration. If you set `INLUMEN_BACKUP_TIMEOUT`,
-   keep it from 1 to 1800; another value stops the deploy. Do not set
-   `INLUMEN_DEPLOY_WITHOUT_BACKUP` in the environment of the runner. On another installation,
-   run `scripts/backup_volumes.py backup` and `verify`. Keep
+2. [ ] Back up. On the reference VM, run `scripts/backup_vm.sh` by hand
+   before you merge the upgrade: the deploy takes no backup, and this
+   upgrade applies schema steps. A rollback of the deploy puts back the
+   previous images but does not undo a schema step; restoring the data needs
+   this backup or the last weekly one. On another installation, run
+   `scripts/backup_volumes.py backup` and `verify`. Keep
    `INLUMEN_SECRET_ENCRYPTION_KEY` apart from the backup.
 3. [ ] With authentication on: check that the backend host reaches the
    Keycloak signing keys without a redirect,
@@ -219,23 +251,14 @@ and the [release plan](../../release-plan.md#risks-and-unverified-points).
 - **Check endpoint** of a plugin tests from the backend, not from a run; it
   can pass for a tool that a run cannot reach.
 
-**Found on the candidate; fix in pull request `claude/stable-candidate-fixes`**
+**File references of imported designs**
 
-These were seen in the checks of 29 November 2026 (verification record,
-"Defects found"):
-
-- **D1.** Importing a bundle while a saved version is active can overwrite
-  that version without its attached files; restoring it then gives a canvas
-  without files. Seen once, after an upgrade from Beta 6, with a version
-  saved by Beta 6; not repeated on a fresh installation. The file contents
-  stay in storage.
-- **D2.** Importing a bundle does not restore the secret parameters of a
-  step. A run of the imported design then gets no secret, without a warning.
-  Set the secret again in the **Inspector** after the import.
-- **D4.** A Project JSON exported from another installation, with references
-  to attached files, cannot be saved (HTTP 500, "Version was not saved
-  because a file snapshot could not be copied"), and the **Undo** of its
-  import is not saved either.
+- A file entry of an imported design that holds only a file name, without a
+  bucket, is looked up in this installation's storage for the same step id.
+  A Project JSON from another installation can therefore match an unrelated
+  file that exists here under the same step id and name.
+- Secrets are stored by step id: an imported step with the same id and
+  parameter name as a step whose secret is still stored uses that value.
 
 **Not in 1.0.0**
 

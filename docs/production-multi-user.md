@@ -321,61 +321,34 @@ The script:
    `docker network create` is only logged; a value that is not a plain network
    name stops the deploy before anything changes.
 2. Pulls the commit's images while the current version keeps running.
-3. Asks the new backend image whether the database lacks schema steps of this
-   commit. This check only reads. If steps are pending, or the answer is
-   unclear (database not reachable, no answer within 2 minutes, an image
-   without the check), it first runs `scripts/backup_vm.sh` of that commit,
-   with the snapshot tag `pre-migration`. If the backup fails or takes longer
-   than 30 minutes (`INLUMEN_BACKUP_TIMEOUT`, in seconds, 1 to 1800, default
-   1800; another value stops the deploy at once with exit code 2), the
-   deploy stops here: nothing has changed, and the running version keeps
-   running. With no pending step, no backup is taken.
-4. Checks out the commit and starts it. Compose runs `migrate` first. Only the
+3. Checks out the commit and starts it. Compose runs `migrate` first. Only the
    application containers restart; Postgres, Neo4j and MinIO keep running.
-5. Waits until backend, codegen, runner and frontend are healthy, run the
+4. Waits until backend, codegen, runner and frontend are healthy, run the
    expected images, and the public `/healthz` answers.
-6. If any of this fails, checks out the previous commit with its previous
+5. If any of this fails, checks out the previous commit with its previous
    images and starts it again.
 
-The rollback restores code and images, not data. If a migration ran before
-the failure, the older release keeps working on the newer schema (every 1.x
-step only adds; see [Migrations](migrations/README.md#the-rule-for-1x)). To
-go back to the data before the migration, restore the `pre-migration`
-snapshot (see [Weekly backups](#weekly-backups)). The backup stops Neo4j for
-the seconds of its copy.
-
-The backup before a migration runs as the user of the GitHub runner on the
-VM. `scripts/backup_vm.sh` runs `chmod 700` on the restic repository folder
-and stops if that fails, so that user must **own** the repository folder: in
-practice, the runner runs as the user of the weekly backup. It also needs the
-password file (`~/.config/inlumen-backup/restic-password`, or
-`INLUMEN_RESTIC_PASSWORD_FILE`) and must be allowed to run `docker`. A
-repository of its own (`INLUMEN_RESTIC_REPO`) would split the backups and
-needs `--init`. Without this, every deploy with a schema step stops before
-the migration.
-
-**Urgent deploy without a backup.** If the backup cannot be taken and a deploy
-cannot wait, an operator can skip the backup for one deploy. Run the deploy
-script of that commit by hand on the VM with `INLUMEN_DEPLOY_WITHOUT_BACKUP=1`:
-
-```sh
-cd /path/to/inLUMEN && git fetch origin
-git show <sha>:scripts/deploy_vm.sh > /tmp/deploy_vm.sh
-INLUMEN_DEPLOY_DIR=$PWD INLUMEN_DEPLOY_WITHOUT_BACKUP=1 bash /tmp/deploy_vm.sh <sha>
-```
-
-The log then shows `WARNING: DEPLOYING WITHOUT A BACKUP BEFORE THE MIGRATION`.
-Do not put this setting in the environment of the runner, or every later
-migration also runs without a backup.
+The deploy takes no backup, so that it stays short. Backups are the weekly
+ones (see [Weekly backups](#weekly-backups)); before merging a risky
+migration, run `scripts/backup_vm.sh` by hand on the VM. The rollback restores
+code and images, not data: it does not undo a schema step. If a migration ran
+before the failure, the older release keeps working on the newer schema (every
+1.x step only adds; see [Migrations](migrations/README.md#the-rule-for-1x)).
+To go back to the data before the migration, restore the last backup.
 
 Each step of the deploy has a time limit, so that the deploy ends within the
-90 minutes of the Deploy job: waiting for the lock 15 minutes, pulling
-10 minutes, the check 2 minutes, the backup 30 minutes, health checks
-10 minutes. If the deploy waited 15 minutes for a running backup or deploy,
-it stops without changes; run the Deploy workflow again. If the job is
-cancelled after the new version was started, the previous version is put back
-without waiting for its health checks; check it with
+60 minutes of the Deploy job: waiting for the lock 15 minutes, pulling
+10 minutes, health checks 10 minutes (and 10 more for the health checks of a
+rollback). If the deploy waited 15 minutes for a
+running backup or deploy, it stops without changes; run the Deploy workflow
+again. If the job is cancelled after the new version was started, the previous
+version is put back without waiting for its health checks; check it with
 `docker compose -p inlumen ps`.
+
+The deploy runs no schema check. To see beforehand whether a deploy will apply
+a schema step, ask the new backend image by hand with `migrate.py --pending`
+(it only reads; exit code 0 none pending, 3 pending, 1 database not readable).
+The command is in the header of `scripts/deploy_vm.sh`.
 
 The chosen images are written to `.env.deploy` beside `.env.production`;
 Compose must read both, in that order, for manual commands to use the same
@@ -396,13 +369,11 @@ before their workflows run.
 snapshot of the Postgres database (`pg_dump`, no downtime), the Neo4j data
 (Neo4j is stopped for the few seconds of the copy), MinIO, the runner
 artifacts and `.env.production`. restic stores only data it has not stored
-before, so weekly runs are small, and every snapshot restores in full. Each
-snapshot carries a tag: `weekly` for the cron job, `pre-migration` for the
-backup that a deploy takes before a schema step (`INLUMEN_BACKUP_TAG`). For
-each tag it keeps the last 3 snapshots, 8 weekly and 6 monthly
-(`INLUMEN_BACKUP_KEEP_WEEKLY`, `INLUMEN_BACKUP_KEEP_MONTHLY`); a
-`pre-migration` run skips this clean-up, and the next weekly run applies it.
-Deploys and backups share a lock, so they never run at the same time.
+before, so weekly runs are small, and every snapshot restores in full. It
+keeps 8 weekly and 6 monthly snapshots (`INLUMEN_BACKUP_KEEP_WEEKLY`,
+`INLUMEN_BACKUP_KEEP_MONTHLY`). Deploys and backups share a lock, so they
+never run at the same time. The deploy itself takes no backup: before a risky
+migration, run `scripts/backup_vm.sh` by hand.
 
 Setup on the VM, once:
 
@@ -425,10 +396,7 @@ after this setup: only a run with `--init` creates the repository.
 If the password file exists but the repository folder does not, the script
 stops with "Repository ... does not exist, but the password file does". It
 does not create a second, empty repository: this usually means another user,
-another `$HOME` or a wrong `INLUMEN_RESTIC_REPO`. Every deploy with a schema
-step stops until this is fixed. The deploy runs the same script before a
-migration, so the user of the GitHub runner must own the same repository
-folder and read the same password file (see [Automated deploys](#automated-deploys)).
+another `$HOME` or a wrong `INLUMEN_RESTIC_REPO`.
 
 Store a copy of the password outside the VM. Without it the backups cannot be
 read. The repository (`~/backups/inlumen-restic`) is on the same disk as the
@@ -436,9 +404,7 @@ data, so it protects against mistakes and bad migrations, not against losing
 the VM; copy it elsewhere for that (restic also supports S3 and SFTP).
 
 A restore from these backups has not been carried out on the reference VM
-yet. To restore, list the snapshots and restore one into a new directory
-(`$R snapshots --tag pre-migration` lists only the backups taken before a
-migration):
+yet. To restore, list the snapshots and restore one into a new directory:
 
 ```sh
 R="docker run --rm -i -e RESTIC_REPOSITORY=/repo -e RESTIC_PASSWORD_FILE=/pw \
