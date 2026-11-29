@@ -99,6 +99,8 @@ test('each step of the tour has no serious accessibility violations', async ({ p
     const popup = page.getByRole('dialog').filter({ hasText: `Step ${index} of 10` });
     await expect(popup).toBeVisible();
     await expectNoSeriousA11yViolations(page, '[role="dialog"]');
-    if (index < 10) await popup.getByRole('button', { name: 'Next' }).click();
+    // Enter instead of a click: two steps in a row can share a target, and a
+    // pointer left on Next would measure the hover colour of the button.
+    if (index < 10) await popup.getByRole('button', { name: 'Next' }).press('Enter');
   }
 });
