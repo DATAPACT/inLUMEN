@@ -17,7 +17,7 @@ Dockerfiles, the Compose files and the CI paths depend on these names.
 | `frontend/` | The web application (React, Vite, Tailwind CSS). |
 | `codegen/` | The code generation service (FastAPI). It wraps `inlumen.codegen`, validates generated packages and deployment bundles, and runs generated code in Docker. |
 | `runner/` | The pipeline runner service (FastAPI). It runs saved pipelines in the background with Dagster. |
-| `packages/agents/` | The `inlumen-agents` Python library: the pipeline design agent (`inlumen.design`), the code generator (`inlumen.codegen`) and the shared contracts (`inlumen.contracts`). The backend and the code generation service install it. On PyPI only development builds are published (latest `1.0.0b6.dev6`); the version in `packages/agents/pyproject.toml`, `1.0.0rc1`, is not published. |
+| `packages/agents/` | The `inlumen-agents` Python library: the pipeline design agent (`inlumen.design`), the code generator (`inlumen.codegen`) and the shared contracts (`inlumen.contracts`). The backend and the code generation service install it. On PyPI only development builds are published (latest `1.0.0b6.dev6`); the version in `packages/agents/pyproject.toml`, `1.0.0`, is not published; install it from the tag `v1.0.0`. |
 | `shared/` | Small Python modules used by more than one service. They are copied into the services; see [Copies made by `scripts/sync_shared.py`](#copies-made-by-scriptssync_sharedpy). |
 | `contracts/` | Published JSON schemas and examples, one folder per contract version; see [Contract folders](#contract-folders). |
 | `examples/` | Example pipelines, Task packages and plugin definitions used by the documentation, the development stack and the tests. |
