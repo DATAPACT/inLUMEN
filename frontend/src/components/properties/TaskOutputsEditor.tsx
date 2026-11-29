@@ -124,7 +124,7 @@ export const TaskOutputsEditor = ({
             />
             {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
             {several && !filename && (
-              <p className="text-xs text-amber-600 dark:text-amber-400">
+              <p className="text-xs text-amber-600">
                 Name the file the Task writes for this output.
               </p>
             )}
