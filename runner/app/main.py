@@ -1,3 +1,11 @@
+"""FastAPI app of the runner: the private HTTP API for background pipeline runs.
+
+The backend calls these routes with the runner service key and a workspace
+header (security.py). The work is done by manager.PipelineRunManager, which
+this module builds at import time from environment variables. Route handlers
+have comments instead of docstrings, because FastAPI would copy a docstring
+into the served OpenAPI document.
+"""
 from __future__ import annotations
 
 import os
@@ -56,6 +64,11 @@ SERVICE_AUTH = [Depends(require_service_api_key)]
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    """Recover runs at start-up and every 20 seconds; close clients at shutdown.
+
+    The periodic pass picks up runs whose worker lease expired, for example
+    after another runner replica stopped.
+    """
     await RUN_MANAGER.reconcile_interrupted()
     async def reconcile():
         while True:
@@ -87,6 +100,7 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+# Ready only when the service key is set; without it every /v1 route answers 503.
 @app.get("/ready")
 def ready() -> dict[str, str]:
     if not configured_key():
@@ -107,6 +121,8 @@ def capabilities(
     return RUN_MANAGER.capabilities(workspace_id)
 
 
+# The codegen worker's counts are fetched at most every 2 seconds and shared
+# by all callers of /v1/pipeline-runs/workload.
 _WORKLOAD_CACHE: dict = {}
 _WORKLOAD_LOCK = asyncio.Lock()
 
@@ -144,6 +160,9 @@ async def workload(workspace_id: Annotated[str, Depends(workspace_context)]) -> 
     return result
 
 
+# Start a run. Errors: 400 workspace mismatch, 409 idempotency key reused for
+# another snapshot, 429 capacity full, 422 invalid snapshot, 503 execution not
+# configured. A repeated idempotency key returns the existing run.
 @app.post(
     "/v1/pipeline-runs",
     response_model=PipelineRunRecord,
@@ -193,6 +212,7 @@ def list_pipeline_runs(
     return {"runs": RUN_MANAGER.list(limit=limit, workspace_id=workspace_id)}
 
 
+# Cancel the workspace's active runs and delete all its run records and payloads.
 @app.delete(
     "/v1/pipeline-runs",
     dependencies=SERVICE_AUTH,
@@ -218,6 +238,7 @@ def get_pipeline_run(
     return record
 
 
+# Events with an id greater than ``after``; ``next_cursor`` is the last event id.
 @app.get(
     "/v1/pipeline-runs/{run_id}/events",
     response_model=PipelineRunEventsResponse,
@@ -234,6 +255,7 @@ def get_pipeline_run_events(
     return payload
 
 
+# Request cancellation; a run that has already finished is returned unchanged.
 @app.delete(
     "/v1/pipeline-runs/{run_id}",
     response_model=PipelineRunRecord,
@@ -249,6 +271,8 @@ async def cancel_pipeline_run(
     return record
 
 
+# Bytes of an output kept by the runner, optionally a window (offset, length).
+# Outputs in object storage give 404 here; the backend reads them directly.
 @app.get(
     "/v1/pipeline-runs/{run_id}/outputs/{output_path:path}",
     dependencies=SERVICE_AUTH,
@@ -279,6 +303,7 @@ def download_pipeline_run_output(
     )
 
 
+# The executable bundle of the run as a zip; files with unsafe paths are left out.
 @app.get(
     "/v1/pipeline-runs/{run_id}/bundle",
     dependencies=SERVICE_AUTH,

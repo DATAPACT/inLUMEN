@@ -1,3 +1,11 @@
+"""Lifecycle of background pipeline runs in the runner.
+
+PipelineRunManager admits a run (limits, idempotency key, worker lease), keeps
+its record in store.PipelineRunStore and its payloads in
+artifacts.PipelineArtifactStore, executes it through a DagsterExecutor
+(dagster_executor.py), turns the execution logs into run events, and publishes
+a summary when the run ends (run_summaries.py). main.py calls it.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -26,11 +34,13 @@ logger = logging.getLogger(__name__)
 TERMINAL_STATUSES = {"succeeded", "partial", "failed", "cancelled"}
 ACTIVE_STATUSES = {"queued", "preparing", "running", "cancelling"}
 DEFAULT_MAX_OUTSTANDING_RUNS = 4
+# Dagster step start, success and failure lines for the assets of canvas nodes.
 NODE_EVENT_PATTERN = re.compile(
     r"-\s+(?P<node>node_[A-Za-z0-9_]+)\s+-\s+"
     r"STEP_(?P<outcome>START|SUCCESS|FAILURE)\b"
 )
-# Any exception class a step raises, including its own (e.g. PluginCallError).
+# "Name: message" lines of exceptions whose class name ends in Error or
+# Exception, including a step's own classes (e.g. PluginCallError).
 PYTHON_ERROR_PATTERN = re.compile(
     r"^(?P<kind>[A-Za-z_][A-Za-z0-9_.]*(?:Error|Exception))"
     r":\s*(?P<message>.+)$",
@@ -38,6 +48,8 @@ PYTHON_ERROR_PATTERN = re.compile(
 )
 # Logged by a step that reused an earlier result instead of running.
 NODE_CACHE_HIT_PATTERN = re.compile(r"INLUMEN_CACHE_HIT\s+(?P<node>node_[A-Za-z0-9_]+)")
+# Logged by the generated runtime every 15 seconds while a step is silent
+# (backend/export/filesystem_runtime.py).
 NODE_HEARTBEAT_PATTERN = re.compile(
     r"Node\s+(?P<node>node_[A-Za-z0-9_]+)\s+is still running\s+"
     r"\((?P<elapsed>\d+)s elapsed\)\."
@@ -45,6 +57,12 @@ NODE_HEARTBEAT_PATTERN = re.compile(
 
 
 class DagsterExecutor(Protocol):
+    """What the manager needs from an executor; dagster_executor.CodegenDagsterExecutor is the real one.
+
+    An executor may also offer ``for_workspace`` and ``result``, which the
+    manager looks up with ``getattr``, and ``workload``, which main.py uses.
+    """
+
     @property
     def configured(self) -> bool: ...
 
@@ -66,6 +84,7 @@ def utc_now_iso() -> str:
 
 
 def canonical_sha256(value: Any) -> str:
+    """Return ``sha256:<hex>`` of the JSON form of a value with sorted keys, so equal content gives equal hashes."""
     encoded = json.dumps(
         value,
         sort_keys=True,
@@ -87,10 +106,14 @@ def public_run_record(record: dict[str, Any]) -> dict[str, Any]:
 
 
 class PipelineRunConflict(ValueError):
+    """An idempotency key was reused for a different executable snapshot."""
+
     pass
 
 
 class PipelineRunCapacityError(RuntimeError):
+    """The per-workspace or global limit of active runs is reached; the API answers 429."""
+
     def __init__(self, *, limit: int, outstanding: int) -> None:
         self.limit = limit
         self.outstanding = outstanding
@@ -101,6 +124,15 @@ class PipelineRunCapacityError(RuntimeError):
 
 
 class PipelineRunManager:
+    """Admit, execute, observe, cancel and recover pipeline runs.
+
+    One instance serves the whole process. The API handlers, the execution
+    task and the progress task all change the same stored record, so most
+    methods read it from the store just before they change it. Records carry
+    private fields (leading underscore) that ``public_run_record`` removes
+    from API output.
+    """
+
     def __init__(
         self,
         store: PipelineRunStore,
@@ -133,6 +165,7 @@ class PipelineRunManager:
 
     @property
     def execution_available(self) -> bool:
+        """True when the Dagster adapter is selected and its executor is configured."""
         return bool(
             self.adapter == "dagster"
             and self.executor is not None
@@ -140,6 +173,7 @@ class PipelineRunManager:
         )
 
     def capabilities(self, workspace_id: str | None = None) -> dict[str, Any]:
+        """Describe what the runner can do and how many run slots the workspace has free."""
         enabled = self.execution_available
         outstanding = self._outstanding_run_count(workspace_id)
         return {
@@ -163,6 +197,14 @@ class PipelineRunManager:
     async def start(
         self, request: CreatePipelineRunRequest
     ) -> tuple[dict[str, Any], bool]:
+        """Admit a run and start its execution task; return the public record and whether it is new.
+
+        A repeated idempotency key with the same bundle returns the existing
+        run (False). Raises RuntimeError when execution is not configured,
+        PipelineRunConflict for a reused key with another bundle,
+        PipelineRunCapacityError when a limit is reached, and ValueError for an
+        empty graph or bundle. Submissions are serialized in this process.
+        """
         if not self.execution_available:
             raise RuntimeError("Dagster background execution is not configured.")
         async with self._submission_lock:
@@ -171,6 +213,12 @@ class PipelineRunManager:
     def _start_locked(
         self, request: CreatePipelineRunRequest
     ) -> tuple[dict[str, Any], bool]:
+        """Body of ``start``; the caller holds the submission lock.
+
+        The status counts are checked first and report the real numbers; the
+        lease claim is the atomic check, which also holds across runner
+        replicas.
+        """
         graph = request.snapshot.graph
         files = request.snapshot.bundle_files
         if not list(graph.get("nodes") or []):
@@ -283,6 +331,10 @@ class PipelineRunManager:
     def list(
         self, *, limit: int = 20, workspace_id: str | None = None
     ) -> list[dict[str, Any]]:
+        """Return the most recently updated public run records, at most ``limit``.
+
+        Records whose engine is "contract-test" are left out.
+        """
         records = [
             record
             for record in self.store.list(limit=None, workspace_id=workspace_id)
@@ -293,6 +345,7 @@ class PipelineRunManager:
     def events(
         self, run_id: str, *, after: int = 0, workspace_id: str | None = None
     ) -> dict[str, Any] | None:
+        """Return the events with an id greater than ``after``, or None for an unknown run."""
         record = self.store.get(run_id, workspace_id)
         if record is None:
             return None
@@ -349,6 +402,7 @@ class PipelineRunManager:
         return None
 
     def bundle_zip(self, run_id: str, workspace_id: str | None = None) -> bytes | None:
+        """Return the run's executable bundle as zip bytes; unsafe paths are left out."""
         record = self.store.get(run_id, workspace_id)
         if record is None:
             return None
@@ -372,6 +426,13 @@ class PipelineRunManager:
     async def cancel(
         self, run_id: str, workspace_id: str | None = None
     ) -> dict[str, Any] | None:
+        """Request cancellation of a run and return its public record, or None for an unknown run.
+
+        Idempotent: a finished run is returned unchanged. A failed signal to
+        the executor is recorded as a warning event and does not stop the
+        cancellation. When no task of this process runs the run, it is marked
+        cancelled at once; otherwise the task finishes it.
+        """
         record = self.store.get(run_id, workspace_id)
         if record is None:
             return None
@@ -405,7 +466,11 @@ class PipelineRunManager:
         return public_run_record(self.store.get(run_id) or record)
 
     async def clear_all(self, workspace_id: str | None = None) -> dict[str, int]:
-        """Cancel active work and purge all lifecycle records and artifacts."""
+        """Cancel active work and purge all lifecycle records and artifacts.
+
+        Without a workspace id, all workspaces are purged. Returns the counts
+        of removed runs, cancelled runs and removed artifact entries.
+        """
         async with self._submission_lock:
             records = self.store.list(limit=None, workspace_id=workspace_id)
             active_ids = [
@@ -441,6 +506,14 @@ class PipelineRunManager:
             }
 
     async def reconcile_interrupted(self) -> int:
+        """Take over active runs whose worker lease has expired; return how many were handled.
+
+        When the executor can look up execution receipts, a recovery task
+        polls the receipt; the pipeline is never submitted again. Otherwise
+        the run is cancelled at the executor and marked failed. Finally,
+        summaries that could not be published earlier are retried. Called at
+        start-up and every 20 seconds by main.py.
+        """
         count = 0
         for record in self.store.list(limit=None):
             if record.get("status") not in ACTIVE_STATUSES:
@@ -493,6 +566,14 @@ class PipelineRunManager:
         return count
 
     async def _recover_execution(self, record: dict) -> None:
+        """Wait for the receipt of a run taken over from another worker, then finish the run.
+
+        Polls every 10 seconds, at most 400 times, while renewing the lease;
+        read errors are retried. A completed receipt is applied as if this
+        worker had run it. An interrupted receipt, or no completed receipt
+        after 400 polls, fails the run with "execution_outcome_unknown". When
+        the lease is lost, it stops without changing the run.
+        """
         run_id, workspace = record["run_id"], str(record.get("workspace_id") or "local-workspace")
         executor = self._executor_for(record)
         try:
@@ -519,6 +600,12 @@ class PipelineRunManager:
             self.leases.release(run_id, workspace)
 
     async def _execute_with_lease(self, run_id: str, runtime_secrets: dict[str, str]) -> None:
+        """Execute a run while renewing its lease every 15 seconds.
+
+        The execution task is cancelled when the lease cannot be renewed or the
+        run was deleted. The secrets dict is cleared and the lease released at
+        the end in every case.
+        """
         record = self.store.get(run_id) or {}
         workspace = str(record.get("workspace_id") or "local-workspace")
         task = asyncio.current_task()
@@ -540,6 +627,14 @@ class PipelineRunManager:
     async def _execute_dagster(
         self, run_id: str, runtime_secrets: dict[str, str], *, recovered_response: dict | None = None
     ) -> None:
+        """Execute a run and save its final state.
+
+        With ``recovered_response`` the result of an earlier execution is
+        applied instead of submitting the bundle. An exception makes the run
+        failed, or cancelled when cancellation was requested. The values of
+        ``runtime_secrets`` are redacted from the logs kept as events, and the
+        dict is cleared right after that.
+        """
         try:
             record = self.store.get(run_id)
             if record is None:
@@ -635,6 +730,7 @@ class PipelineRunManager:
             self._finish_failed(record, {"code": "runner_error", "message": str(exc)})
 
     async def _track_live_progress(self, run_id: str) -> None:
+        """Poll the executor's live progress every 2 seconds until cancelled."""
         if self.executor is None:
             return
         progress = getattr(self._executor_for(self.store.get(run_id) or {}), "progress", None)
@@ -661,6 +757,12 @@ class PipelineRunManager:
         run_id: str,
         payload: dict[str, Any],
     ) -> None:
+        """Turn one live progress payload into node events and the record's ``progress``.
+
+        Node events already emitted are remembered in
+        ``_progress_node_events`` so that repeated logs do not repeat events.
+        The record is saved only when something changed.
+        """
         record = self.store.get(run_id)
         if record is None or record.get("status") not in ACTIVE_STATUSES:
             return
@@ -772,6 +874,15 @@ class PipelineRunManager:
         *,
         secret_values: list[str],
     ) -> str:
+        """Add the final execution logs to the run's events and return the root failure.
+
+        Secret values are replaced by "[REDACTED]", and each step's log is cut
+        to its last 12000 characters. Node events not seen during live
+        progress are added. Returns "" when no failure was found, otherwise
+        the cause chosen by ``_root_failure`` (the last exception line that is
+        not a Dagster wrapper, or a fixed message for a full disk), prefixed
+        with the failing node when it is known.
+        """
         validation = response.get("validation_report")
         dagster = validation.get("dagster") if isinstance(validation, dict) else None
         steps = dagster.get("steps") if isinstance(dagster, dict) else None
@@ -851,11 +962,16 @@ class PipelineRunManager:
         return root_failure
 
     def _save_terminal_record(self, record: dict[str, Any]) -> None:
+        """Save a run that reached a final status, release its lease and publish its summary."""
         self.store.save(record)
         self.leases.release(record["run_id"], str(record.get("workspace_id") or "local-workspace"))
         self._publish_terminal_summary(record)
 
     def _publish_terminal_summary(self, record: dict[str, Any]) -> None:
+        """Publish the run summary once; on failure keep the error so that recovery retries it.
+
+        Summary errors never change the run's status.
+        """
         if (
             self.summary_store is None
             or not self.summary_store.configured
@@ -883,6 +999,7 @@ class PipelineRunManager:
 
     @staticmethod
     def _summary_payload(record: dict[str, Any]) -> dict[str, Any]:
+        """Build the fields of the Neo4j summary; ``duration_ms`` is None when a timestamp is missing or invalid."""
         snapshot = record.get("snapshot") or {}
         result = record.get("result") or {}
         error = record.get("error") or result.get("error") or {}
@@ -923,6 +1040,7 @@ class PipelineRunManager:
     def _append_cache_hits(
         self, record: dict[str, Any], logs: str, emitted: set[tuple[str, ...]]
     ) -> bool:
+        """Add a "node.cached" event for each node that reused an earlier result; return True if any was added."""
         changed = False
         for match in NODE_CACHE_HIT_PATTERN.finditer(logs):
             node_id = match.group("node")
@@ -1000,6 +1118,7 @@ class PipelineRunManager:
         ]
 
     def _update_status(self, run_id: str, status: str, message: str) -> None:
+        """Move an active run to a new status; a finished or cancelling run is left unchanged."""
         record = self.store.get(run_id)
         if (
             record is None
@@ -1037,6 +1156,7 @@ class PipelineRunManager:
     def _store_run_outputs(
         self, record: dict[str, Any], response: dict[str, Any]
     ) -> list[dict[str, Any]]:
+        """Keep the outputs and step receipts of an execution on the record and return the outputs."""
         outputs = response.get("run_outputs")
         output_files = [item for item in outputs or [] if isinstance(item, dict)]
         record["_output_files"] = self.artifact_store.store_outputs(
@@ -1139,6 +1259,12 @@ class PipelineRunManager:
         error: dict[str, Any] | None = None,
         outputs: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        """Build the ``result`` document of a finished run (schema ``inlumen.run-result@1``).
+
+        ``started_at`` is added when the run started, ``steps`` when step
+        receipts were kept, and ``error`` when one is given. The run summary
+        takes its output count and error from this document.
+        """
         result = {
             "schema_version": "inlumen.run-result@1",
             "run_id": record["run_id"],
@@ -1166,6 +1292,7 @@ class PipelineRunManager:
         *,
         node_id: str | None = None,
     ) -> None:
+        """Append an event with the next id; the record's ``event_cursor`` is the last id."""
         cursor = int(record.get("event_cursor") or 0) + 1
         record["event_cursor"] = cursor
         event = {

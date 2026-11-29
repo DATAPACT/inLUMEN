@@ -1,3 +1,9 @@
+"""HTTP client through which the runner executes Dagster bundles.
+
+manager.PipelineRunManager uses it to submit a run's bundle to the code
+generation service (``/v1/validate/deployment-bundle`` in background mode),
+to poll the durable execution receipt and live progress, and to cancel.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -8,11 +14,22 @@ import httpx
 
 
 class DagsterExecutionServiceError(RuntimeError):
+    """A request to the execution service failed, or the execution did not complete.
+
+    Messages never contain upstream response bodies.
+    """
+
     pass
 
 
 class CodegenDagsterExecutor:
-    """Execute immutable Dagster bundle snapshots in the private codegen service."""
+    """Execute immutable Dagster bundle snapshots in the private codegen service.
+
+    Settings that are not passed come from ``INLUMEN_CODEGEN_SERVICE_URL``,
+    ``INLUMEN_CODEGEN_SERVICE_API_KEY`` and ``RUNNER_DAGSTER_TIMEOUT_SECONDS``
+    (seconds, default 1800). Instances made by ``for_workspace`` share one
+    HTTP client; ``aclose`` closes it for all of them.
+    """
 
     def __init__(
         self,
@@ -39,11 +56,13 @@ class CodegenDagsterExecutor:
         )
 
     def for_workspace(self, workspace_id: str) -> "CodegenDagsterExecutor":
+        """Return an executor that sends requests on behalf of the given workspace."""
         return CodegenDagsterExecutor(service_url=self.service_url, api_key=self.api_key,
                                      timeout_seconds=self.timeout_seconds, workspace_id=workspace_id, client=self._client)
 
     @property
     def configured(self) -> bool:
+        """True when both a service URL and an API key are set."""
         return bool(self.service_url and self.api_key)
 
     async def execute(
@@ -53,6 +72,15 @@ class CodegenDagsterExecutor:
         runtime_secrets: dict[str, str],
         options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """Submit a bundle once and wait for the result of its execution.
+
+        ``options`` may hold ``cache`` ("reuse" or "refresh") and
+        ``rerun_from``. Returns the execution result (with ``ok``,
+        ``validation_report``, ``run_outputs`` and ``step_receipts``). The
+        receipt is polled every 2 seconds until ``timeout_seconds`` plus 30
+        seconds have passed. Raises DagsterExecutionServiceError when the
+        submission fails, the execution was interrupted, or the deadline passes.
+        """
         options = options or {}
         accepted = await self._request("POST", "/v1/validate/deployment-bundle?background=true", {
             "execution_id": run_id, "files": files,
@@ -87,15 +115,19 @@ class CodegenDagsterExecutor:
         await self._client.aclose()
 
     async def workload(self) -> dict[str, Any]:
+        """Return the execution counts of the codegen worker; the request has a 2-second timeout."""
         return await self._request("GET", "/v1/execution-workload", None, 2)
 
     async def result(self, run_id: str) -> dict[str, Any]:
+        """Return the durable execution receipt of a run; its ``status`` is checked for "completed" or "interrupted"."""
         return await self._request("GET", f"/v1/validate/deployment-bundle/{quote(run_id, safe='')}/result", None, 10)
 
     async def cancel(self, run_id: str) -> None:
+        """Ask the codegen service to stop the installation or materialization of a run."""
         await self._request("DELETE", f"/v1/validate/deployment-bundle/{quote(run_id, safe='')}", None, 10)
 
     async def progress(self, run_id: str) -> dict[str, Any]:
+        """Return the live progress of an active execution (phase, message, recent logs, resources)."""
         return await self._request("GET", f"/v1/validate/deployment-bundle/{quote(run_id, safe='')}/progress", None, 10)
 
     async def _request(self, method: str, path: str, payload: dict[str, Any] | None,

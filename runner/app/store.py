@@ -1,3 +1,10 @@
+"""Durable store of pipeline run records for the runner.
+
+Each run is one JSON document in ``pipeline_runs``, keyed by workspace and run
+id; manager.PipelineRunManager is its only user. Large payloads are kept by
+artifacts.PipelineArtifactStore. Writes go through ``leases.durable_write`` so
+that deletion markers and saves of other runner replicas do not interleave.
+"""
 from __future__ import annotations
 
 import json
@@ -26,9 +33,21 @@ def _database_url(value: str) -> str:
 
 
 class PipelineRunStore:
-    """PostgreSQL-backed run storage with SQLite retained for unit tests."""
+    """PostgreSQL-backed run storage with SQLite retained for unit tests.
+
+    SQLite is also used by a single local process when ``DATABASE_URL`` is not
+    set. ``pipeline_runs_deleted`` holds deletion markers: ``save`` ignores
+    runs listed there, so a worker that is still running cannot bring a run
+    back after ``clear`` deleted it.
+    """
 
     def __init__(self, database_path: str):
+        """Connect and create the tables and indexes when they are missing.
+
+        ``database_path`` is a database URL (``postgresql://`` uses the
+        psycopg driver), a SQLite file path, or ``:memory:`` for one in-memory
+        SQLite database shared by all threads.
+        """
         self.database_path = database_path
         self._lock = threading.RLock()
         url = _database_url(database_path)
@@ -74,6 +93,10 @@ class PipelineRunStore:
         return str((record or {}).get("workspace_id") or LOCAL_WORKSPACE_ID)
 
     def save(self, record: dict[str, Any]) -> None:
+        """Insert or replace a run record; does nothing for a run that ``clear`` deleted.
+
+        ``workspace_id`` is filled in on the given dict when it is missing.
+        """
         workspace_id = self._workspace(record)
         record["workspace_id"] = workspace_id
         encoded = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
@@ -113,6 +136,12 @@ class PipelineRunStore:
     def get(
         self, run_id: str, workspace_id: str | None = None
     ) -> dict[str, Any] | None:
+        """Return a run record, or None.
+
+        Without ``workspace_id`` a run of any workspace matches; the runner's
+        own background tasks look up runs this way. The record is a new copy
+        each time; changes reach the database only through ``save``.
+        """
         where = "run_id = :run_id"
         parameters: dict[str, Any] = {"run_id": run_id}
         if workspace_id is not None:
@@ -140,6 +169,7 @@ class PipelineRunStore:
     def count_statuses(
         self, statuses: set[str], workspace_id: str | None = None
     ) -> int:
+        """Count runs with one of the given statuses, in one workspace or, with None, in all."""
         if not statuses:
             return 0
         ordered = sorted(statuses)
@@ -167,6 +197,10 @@ class PipelineRunStore:
         limit: int | None = 20,
         workspace_id: str | None = None,
     ) -> list[dict[str, Any]]:
+        """Return run records, most recently updated first.
+
+        ``limit`` is clamped to 1..100; None returns all records.
+        """
         parameters: dict[str, Any] = {}
         where = ""
         if workspace_id is not None:
@@ -189,6 +223,11 @@ class PipelineRunStore:
         return [record for row in rows if (record := self._decode(row)) is not None]
 
     def clear(self, workspace_id: str | None = None, *, protect_inflight: bool = True) -> int:
+        """Delete the runs of one workspace, or of all, and return how many were deleted.
+
+        With ``protect_inflight`` a deletion marker is written for each deleted
+        run, so later saves of that run are ignored.
+        """
         parameters: dict[str, Any] = {}
         where = ""
         if workspace_id is not None:
