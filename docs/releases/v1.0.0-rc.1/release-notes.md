@@ -133,8 +133,9 @@ What changes for a user:
   primary colour and the text colours reach a contrast of 4.5:1 in both
   themes, checked by a test. Browser tests check the widths 1024 px and
   768 px (#239, #245, #255).
-- **Deployment.** The deploy takes a backup before a migration with pending
-  steps, and stops if that backup fails. It creates the `inlumen_tools`
+- **Deployment.** The deploy logs which schema steps are pending and puts the
+  previous version back when the job is cancelled. It takes no backup, so
+  that it stays short; backups stay weekly. It creates the `inlumen_tools`
   network when it is missing. Pushing a tag `v<version>` adds the tag
   `<version>` to the published images of that commit (#262, #263, #264).
 - **Documentation.** Root README, requirements, user guide, format reference,
@@ -157,17 +158,12 @@ which steps were checked.
 
 1. [ ] Read the [upgrade guide](../../upgrade.md) and the
    [compatibility statement](compatibility.md).
-2. [ ] Back up. On the reference VM the deploy backs up by itself before the
-   migration (snapshot tag `pre-migration`): make sure that the user of the
-   GitHub runner owns the restic repository folder (in practice it is the
-   user of the weekly backup, because `backup_vm.sh` runs `chmod 700` on that
-   folder), reads the password file (`~/.config/inlumen-backup/restic-password`
-   or `INLUMEN_RESTIC_PASSWORD_FILE`) and may run `docker`. The repository
-   must exist (created once with `scripts/backup_vm.sh --init`). Otherwise
-   the deploy stops before the migration. If you set `INLUMEN_BACKUP_TIMEOUT`,
-   keep it from 1 to 1800; another value stops the deploy. Do not set
-   `INLUMEN_DEPLOY_WITHOUT_BACKUP` in the environment of the runner. On another installation,
-   run `scripts/backup_volumes.py backup` and `verify`. Keep
+2. [ ] Back up. On the reference VM, run `scripts/backup_vm.sh` by hand
+   before you merge the upgrade: the deploy takes no backup, and this
+   upgrade applies schema steps. A rollback of the deploy puts back the
+   previous images but does not undo a schema step; restoring the data needs
+   this backup or the last weekly one. On another installation, run
+   `scripts/backup_volumes.py backup` and `verify`. Keep
    `INLUMEN_SECRET_ENCRYPTION_KEY` apart from the backup.
 3. [ ] With authentication on: check that the backend host reaches the
    Keycloak signing keys without a redirect,
