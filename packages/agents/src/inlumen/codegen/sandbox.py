@@ -49,6 +49,7 @@ from urllib.parse import urlsplit
 import docker
 import httpx
 from docker.errors import DockerException, ImageNotFound
+from docker.utils import parse_repository_tag
 from packaging.requirements import InvalidRequirement, Requirement
 from requests.exceptions import ReadTimeout
 
@@ -241,6 +242,66 @@ class SandboxUnavailable(RuntimeError):
     """Docker could not prepare the sandbox, for example a dependency install failed."""
 
     pass
+
+
+class SandboxImagePullError(DockerException):
+    """The sandbox base image is missing and could not be pulled.
+
+    The message names the image and the error reported by the registry. It is
+    a ``DockerException``, so the validation report states it as the reason
+    the validation failed.
+    """
+
+    pass
+
+
+# Pulls of a missing base image: the first and one retry.
+BASE_IMAGE_PULL_ATTEMPTS = 2
+
+
+def _pull_stream_errors(client, image: str) -> list[str]:
+    """Pull ``image`` with the low-level API; return the errors in the pull stream.
+
+    docker-py's ``images.pull`` reads the stream without looking at it and
+    then looks the image up, so a failed pull is reported as "No such image".
+    Reading the stream here keeps the registry's own message.
+    """
+    repository, image_tag = parse_repository_tag(image)
+    tag = image_tag or "latest"
+    errors: list[str] = []
+    try:
+        for event in client.api.pull(repository, tag=tag, stream=True, decode=True):
+            if isinstance(event, dict) and event.get("error"):
+                detail = event.get("errorDetail") or {}
+                errors.append(str(detail.get("message") or event["error"]))
+    except DockerException as exc:
+        errors.append(str(exc))
+    return errors
+
+
+def _ensure_base_image(client, image: str):
+    """Return ``image``, pulling it when it is not present.
+
+    An image that is present is returned without a pull. A failed pull is
+    tried once more; when it still fails, ``SandboxImagePullError`` is raised
+    with the image name and the pull errors.
+    """
+    try:
+        return client.images.get(image)
+    except ImageNotFound:
+        pass
+    problems: list[str] = []
+    for attempt in range(1, BASE_IMAGE_PULL_ATTEMPTS + 1):
+        errors = _pull_stream_errors(client, image)
+        if not errors:
+            try:
+                return client.images.get(image)
+            except ImageNotFound:
+                errors = ["the pull ended without an error, but the image is not there"]
+        problems.extend(f"attempt {attempt}: {error}" for error in errors)
+    raise SandboxImagePullError(
+        f"Could not pull the sandbox base image {image}: " + "; ".join(problems)
+    )
 
 
 class SandboxCancelled(RuntimeError):
@@ -1370,10 +1431,7 @@ def validate_pipeline_dependencies_with_docker(
     try:
         client = docker.from_env()
         client.ping()
-        try:
-            client.images.get(base_image)
-        except ImageNotFound:
-            client.images.pull(base_image)
+        _ensure_base_image(client, base_image)
     except DockerException as exc:
         errors.append(f"Docker runtime validation failed: {exc}")
     finally:
@@ -1419,10 +1477,7 @@ def _cached_dependency_image(
     """
     _raise_if_sandbox_cancelled(run_id)
     if not requirements:
-        try:
-            return client.images.get(base_image)
-        except ImageNotFound:
-            return client.images.pull(base_image)
+        return _ensure_base_image(client, base_image)
 
     fingerprint = hashlib.sha256(
         json.dumps(
@@ -1455,10 +1510,7 @@ def _cached_dependency_image(
     )
     container = None
     try:
-        try:
-            client.images.get(base_image)
-        except ImageNotFound:
-            client.images.pull(base_image)
+        _ensure_base_image(client, base_image)
         labels = {SANDBOX_RUN_LABEL: run_id} if run_id else {}
         container = client.containers.create(
             base_image,

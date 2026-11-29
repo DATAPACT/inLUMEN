@@ -7,7 +7,13 @@ change to it is always listed here.
 
 ## Unreleased
 
-Nothing yet after 1.0.0.
+### Fixed
+
+- Docker sandbox: when the base image is missing and its pull fails, the
+  validation report states that the image could not be pulled, with the
+  image name and the registry's error, instead of "No such image". A failed
+  pull is tried once more. An image that is already present is used without
+  a pull, as before (#294).
 
 ## 1.0.0 (29 November 2026)
 
