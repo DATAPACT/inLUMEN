@@ -9,11 +9,9 @@
 # when they exist (Linux, as on the VM and in CI); otherwise stand-ins take
 # their place and the tests that need the real ones are skipped.
 #
-# Scenarios: the check of pending schema steps with every answer it can give
-# (none, pending, database not reachable, no clear answer, no answer in time),
-# each of which only logs a line and never takes a backup or stops the
-# deploy; a cancelled job before and after the point of no return; the weekly
-# backup on its own.
+# Scenarios: a deploy, which takes no backup and runs no schema check; a
+# cancelled job before and after the point of no return; the weekly backup on
+# its own.
 set -uo pipefail
 
 REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -80,21 +78,9 @@ if [ "$1" = compose ]; then
     case "$1" in -p|--env-file|-f) shift 2 ;; *) break ;; esac
   done
   case "$1" in
-    pull|logs) exit 0 ;;
+    pull) [ "${STUB_PULL:-}" = hang ] && sleep 60; exit 0 ;;
+    logs) exit 0 ;;
     up) touch "$STATE/up"; exit 0 ;;
-    run)
-      case " $* " in
-        *'migrate.main(["--pending"])'*)
-          case "${STUB_PENDING:-none}" in
-            none) echo "inLUMEN database schema has no pending step (this release knows version 1)" ;;
-            pending) echo "inLUMEN database schema steps pending: 1"; exit 3 ;;
-            unreachable) echo "inLUMEN database schema version could not be read: refused" >&2; exit 1 ;;
-            silent) exit 0 ;;
-            hang) sleep 60 ;;
-          esac
-          exit 0 ;;
-      esac
-      exit 1 ;;
     ps)
       [ -f "$STATE/up" ] || exit 0
       echo "id-${*: -1}" ;;
@@ -180,7 +166,7 @@ setup() {  # setup <name>
   make_stubs "$CASE/bin"
   export PATH="$CASE/bin:$ORIGINAL_PATH"
   export INLUMEN_HEALTH_TIMEOUT=5
-  unset STUB_PENDING STUB_TERM_ON_HEALTH INLUMEN_HEALTH_URL INLUMEN_PENDING_TIMEOUT
+  unset STUB_PULL STUB_TERM_ON_HEALTH INLUMEN_HEALTH_URL
 }
 
 # Runs the deploy script and stores its exit code and output.
@@ -223,67 +209,21 @@ show_output_on_failure() {  # show_output_on_failure <failures before>
 ORIGINAL_PATH=$PATH
 
 before=$FAILURES
-setup "no pending schema step: deploy, no backup"
-export STUB_PENDING=none
+setup "deploy: new version started, no backup, no schema check"
 deploy
 expect_deployed
 expect_no_backup
-assert_log "^docker compose .*--env-file .*\.env\.deploy\.next .* run --rm --no-deps -T migrate python -c import migrate; migrate.main\(\[\"--pending\"\]\)" \
-  "the check runs in the new image"
-assert_before "migrate.main" "^git .*checkout"
-grep -q "No pending schema step" "$CASE/out.log" || fail "the log says that no step is pending"
+refute_log "^docker compose .* run " "no one-off container is started"
+assert_before "^docker compose .* pull " "^git .*checkout"
 show_output_on_failure "$before"
 
-before=$FAILURES
-setup "pending schema step: one log line, no backup, deploy"
-export STUB_PENDING=pending
-deploy
-expect_deployed
-expect_no_backup
-grep -q "Schema steps pending: 1. The deploy takes no backup" "$CASE/out.log" \
-  || fail "the log names the pending steps and that no backup is taken"
-show_output_on_failure "$before"
-
-before=$FAILURES
-setup "database not reachable: logged, no backup, deploy"
-export STUB_PENDING=unreachable
-deploy
-expect_deployed
-expect_no_backup
-grep -q "Could not read the pending schema steps (exit 1)" "$CASE/out.log" || fail "the log names the failed check"
-show_output_on_failure "$before"
-
-before=$FAILURES
-setup "check exits 0 without the 'no pending step' line: logged as unclear, deploy"
-export STUB_PENDING=silent
-deploy
-expect_deployed
-expect_no_backup
-grep -q "Could not read the pending schema steps (exit 0)" "$CASE/out.log" || fail "the log names the unclear answer"
-show_output_on_failure "$before"
-
-if [ -n "$REAL_TIMEOUT" ]; then
+for value in 0 abc 601; do
   before=$FAILURES
-  setup "check hangs (PostgreSQL not answering): stopped by its time limit, deploy"
-  export STUB_PENDING=hang INLUMEN_PENDING_TIMEOUT=2
-  started=$SECONDS
-  deploy
-  expect_deployed
-  expect_no_backup
-  grep -q "Could not read the pending schema steps (exit 124)" "$CASE/out.log" || fail "the log names the time limit"
-  [ $((SECONDS - started)) -lt 30 ] || fail "the hanging check was not stopped in time"
-  show_output_on_failure "$before"
-else
-  echo "- SKIPPED: time limit of the check (no timeout command on this system)"
-fi
-
-for value in 0 abc 31; do
-  before=$FAILURES
-  setup "INLUMEN_PENDING_TIMEOUT=$value is refused before anything is done"
-  export INLUMEN_PENDING_TIMEOUT=$value
+  setup "INLUMEN_HEALTH_TIMEOUT=$value is refused before anything is done"
+  export INLUMEN_HEALTH_TIMEOUT=$value
   deploy
   assert_equal "$STATUS" 2 "exit code"
-  grep -q "INLUMEN_PENDING_TIMEOUT must be a whole number from 1 to 30" "$CASE/out.log" || fail "the log names the setting"
+  grep -q "INLUMEN_HEALTH_TIMEOUT must be a whole number from 1 to 600" "$CASE/out.log" || fail "the log names the setting"
   refute_log "^(docker|git) " "no docker or git command runs"
   show_output_on_failure "$before"
 done
@@ -291,7 +231,7 @@ done
 if [ -n "$REAL_TIMEOUT" ] && [ -r /proc/self/stat ]; then
   before=$FAILURES
   setup "job cancelled (SIGTERM) during the health checks: previous version back"
-  export STUB_PENDING=none STUB_TERM_ON_HEALTH=1
+  export STUB_TERM_ON_HEALTH=1
   deploy
   assert_equal "$STATUS" 1 "exit code"
   assert_log "^signal TERM" "the stand-in sent SIGTERM"
@@ -306,10 +246,10 @@ if [ -n "$REAL_TIMEOUT" ] && [ -r /proc/self/stat ]; then
 
   before=$FAILURES
   setup "SIGTERM before the point of no return: no rollback, nothing changed"
-  export STUB_PENDING=hang INLUMEN_PENDING_TIMEOUT=30
+  export STUB_PULL=hang
   ${REAL_TIMEOUT:+timeout 120} bash "$REPO_ROOT/scripts/deploy_vm.sh" "$NEXT" >"$CASE/out.log" 2>&1 &
   pid=$!
-  for _ in $(seq 1 50); do grep -q "migrate.main" "$CALLS" && break; sleep 0.2; done
+  for _ in $(seq 1 50); do grep -qE "^docker compose .* pull " "$CALLS" && break; sleep 0.2; done
   # The guard timeout is the parent; signal the deploy script itself.
   deploy_pid=$(grep -l "deploy_vm.sh" /proc/[0-9]*/cmdline 2>/dev/null | cut -d/ -f3 | while read -r candidate; do
     [ "$(cut -d' ' -f4 "/proc/$candidate/stat" 2>/dev/null)" = "$pid" ] && echo "$candidate"; done | head -1)

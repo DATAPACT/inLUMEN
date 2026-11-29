@@ -82,7 +82,7 @@ def _run_pending(monkeypatch, result):
 
 def test_pending_flag_exits_0_when_nothing_is_pending(monkeypatch, capsys):
     assert _run_pending(monkeypatch, []) == 0
-    # scripts/deploy_vm.sh logs "No pending schema step" only after this line.
+    # The operator reads this line; exit 0 alone could also come from an old image.
     assert "has no pending step" in capsys.readouterr().out
 
 

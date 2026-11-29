@@ -300,9 +300,7 @@ step. The `production` GitHub environment only accepts `main`. The job runs
 `scripts/deploy_vm.sh` on a self-hosted runner on the VM (label `inlumen-vm`).
 The script:
 
-1. Pulls the commit's images while the current version keeps running, and
-   logs which schema steps are pending (information only; it never stops
-   the deploy).
+1. Pulls the commit's images while the current version keeps running.
 2. Checks out the commit and starts it. Compose runs `migrate` first. Only the
    application containers restart; Postgres, Neo4j and MinIO keep running.
 3. Waits until backend, codegen, runner and frontend are healthy, run the
@@ -314,6 +312,10 @@ The deploy takes no backup, so that it stays short. The rollback restores code
 and images, not data: if a migration ran before the failure, restore the
 database from the latest weekly backup. Before merging a risky migration, run
 `scripts/backup_vm.sh` by hand.
+
+To see beforehand whether a deploy will apply a schema step, ask the new
+backend image with `migrate.py --pending` (it changes nothing); the command is
+in the header of `scripts/deploy_vm.sh`.
 
 The chosen images are written to `.env.deploy` beside `.env.production`;
 Compose must read both, in that order, for manual commands to use the same
