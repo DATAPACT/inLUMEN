@@ -30,8 +30,7 @@ merge to `main` is deployed, so each pull request below waits for Roberto.
   #241 was merged; no network `inlumen_tools` existed before #263.
 - The code-scanning API lists no open alert on `main`.
 
-Not verified, and stated in the release notes of 1.0.0: no pipeline generated
-with a real model was run in the non-root sandbox; the candidate checks ran in
+Not verified, and stated in the release notes of 1.0.0: the candidate checks ran in
 local mode with one workspace; no Argo bundle on a cluster; no restore drill;
 no backup copy outside the VM; no screen-reader test; no user acceptance; no
 ServiceCraftBench run and no measurement of the deployment success rate; the
@@ -57,8 +56,11 @@ where they say "held" or "open".
   relevant with more than one runner replica), #296 (two small CI points),
   #297 (major dependency updates for 1.1).
 - Still not verified: the list in the next section, without the PyPI point.
-  The largest gap is unchanged: no pipeline generated with a real model has
-  been run in the non-root sandbox.
+- Real-model run, done on 2026-11-29 after the release: one small pipeline
+  designed and generated with `openai/gpt-oss-120b` on the code of `v1.0.0`
+  passed the validation in the sandbox as user `65532:65532` and ran to the
+  end (`docs/releases/v1.0.0/real-model-run.md`). One pipeline, one machine;
+  not a success rate. It showed a save conflict in the editor (#299).
 
 ## How to read the state
 
@@ -370,7 +372,7 @@ one first.
 | 11 | #256, #252, #254 export split | Nothing: moved code. #256 reads a step id from a bucket name in linear time with the same result | — |
 | 12 | #251, #259, #265 backend | Logs of the backend go to stderr through loggers (before: partly `print()` to stdout); per-request trace lines are no longer printed. Node deletion removes nested objects of the bucket. POST `/api/workspaces` answers 403 for a user without tenant. Four responses no longer carry the private address of the code generation service. A failed workspace reset names the step that failed | An operator who collects only stdout must collect stderr |
 | 13 | #262, #263 deployment (on #259) | The deployment takes no backup (the backup step was removed before the merge). A cancelled deployment puts the previous version back. The deployment creates the network `inlumen_tools` if it is missing | **On the VM first:** the runner's user owns the restic repository folder and has the password file; a backup by hand ends within 30 minutes; no network `inlumen_tools` exists with other options |
-| 14 | #257, #261 library and sandbox | Generated code runs as user 65532 (the service is root in production), with 256 processes and a 256 MB `/tmp`; the install container has no capabilities | One real-model run on the candidate (not done) |
+| 14 | #257, #261 library and sandbox | Generated code runs as user 65532 (the service is root in production), with 256 processes and a 256 MB `/tmp`; the install container has no capabilities | One real-model run: done after the release on the code of `v1.0.0` (`docs/releases/v1.0.0/real-model-run.md`) |
 | 15 | #250, #253, #258, and #255 after #250 | Server errors show a reference to the request; darker primary and accent colours | — |
 | 16 | #260, #264 | The audit of the three locks blocks; a new advisory then also stops deployments until the lock is upgraded or the advisory is accepted for at most 90 days. A pushed tag `v*` adds the version to the images of that commit | #260 after #242 and #247 |
 | 17 | #267, #268 documentation and versions | Version fields become `1.0.0rc1`; the code generation and runner images are rebuilt | After steps 13 and 16, which the pages describe |
@@ -447,7 +449,7 @@ None is open. They were delegated and are recorded under [Decisions](#decisions)
 
 | Work | Waits for |
 |---|---|
-| **One real-model run on the candidate**, to confirm that generated pipelines run under the non-root sandbox (#261). Not done: the local backend container has no Docker socket, so the stored credential cannot be used for code generation without changing the container. The steps to do it by hand are in `docs/releases/v1.0.0-rc.1/verification.md` (#270) | Roberto |
+| **One real-model run on the candidate**, to confirm that generated pipelines run under the non-root sandbox (#261). Done on 2026-11-29 on the code of `v1.0.0`, in a temporary second local stack: validated and run as user `65532:65532` (`docs/releases/v1.0.0/real-model-run.md`). Not done on the candidate itself | Done |
 | Deployment success rate on `evals/pipeline-intents` and ServiceCraftBench on three pipelines (Decisions 4 and 5) | The same limit; Roberto, or a stack with its own model credential |
 | Checks on the candidate that were not run: the Argo bundle on a cluster, the Argo and code-ZIP imports against a full stack, a plugin run on the private network, several workspaces with Keycloak, the production Compose file | A machine with room for a second cluster and a local Keycloak |
 | Code scanning: 20 alerts are false positives and 1 is left (a slow pattern in the example mock tool server). The reasons are in the table of #277 | Roberto dismisses them in the repository; an agent may not |
