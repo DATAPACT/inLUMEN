@@ -176,7 +176,7 @@ CHATBOT_CONFIGS_PATH = Path(
 )
 
 app = Flask(__name__)
-from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, log_exception, UpstreamRejected, upstream_detail
+from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, log_exception, mask_credentials, UpstreamRejected, upstream_detail
 install_request_observability(app)
 validate_production_auth_configuration()
 validate_auth_mode_configuration()
@@ -1455,8 +1455,14 @@ def _persist_codegen_run_report(run_report: Any) -> dict[str, Any] | None:
         )
         storage_response.raise_for_status()
     except Exception as exc:
+        # The exception text (storage address, library message) stays in the log.
+        LOGGER.warning(
+            "Could not store the generation run report %s: %s",
+            filename,
+            mask_credentials(str(exc)),
+        )
         warnings = report.get("warnings") if isinstance(report.get("warnings"), list) else []
-        warnings.append(f"Failed to persist generation run report: {exc}")
+        warnings.append("Failed to persist generation run report.")
         report["warnings"] = warnings
     return report
 

@@ -11,6 +11,7 @@ backend Neo4j API and the design-from-artifact export call it.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections import defaultdict, deque
 from typing import Any
@@ -28,6 +29,8 @@ from .subpipeline_reference import SUBPIPELINE_DEPTH_ERROR, reusable_pipeline_ne
 from .map_scope import map_scopes
 from .port_types import check_connection, effective_port_type, infer_output_types
 from .step_types import normalize_step_type
+
+LOGGER = logging.getLogger(__name__)
 
 # The public names of this module, see the Stability section of the README.
 __all__ = [
@@ -53,8 +56,11 @@ def _plugin_configuration_error(
         manifest = plugin_manifest_for_template(template_label)
     except PluginNotInstalled as exc:
         return "plugin-not-installed", str(exc), "error"
-    except Exception as exc:  # registry outage must not hide the rest of the graph
-        return "plugin-registry-unavailable", f"Plugin registry is unavailable: {exc}", "warning"
+    except Exception:  # registry outage must not hide the rest of the graph
+        # The report reaches the user and the design agent; the exception text
+        # (which can name the registry database) goes to the log only.
+        LOGGER.warning("Plugin registry lookup failed for %r.", template_label, exc_info=True)
+        return "plugin-registry-unavailable", "Plugin registry is unavailable.", "warning"
     if manifest is None:
         return None
     if manifest["step_type"] != kind:

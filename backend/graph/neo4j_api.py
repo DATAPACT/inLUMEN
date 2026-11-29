@@ -1015,7 +1015,8 @@ def _restore_version_file_snapshots(graph: dict) -> list[dict]:
         except Exception as exc:
             LOGGER.warning("[neo4j_api.py] Could not restore file snapshot %s in bucket %s: %s", file_ref.get("filename"), file_ref.get("bucket"), mask_credentials(str(exc)))
             result["status"] = "missing"
-            result["error"] = str(exc)
+            # The exception text (storage address, library message) stays in the log.
+            result["error"] = "The file snapshot could not be copied back."
         restored.append(result)
     return restored
 

@@ -197,3 +197,36 @@ def test_codegen_cleanup_warning_hides_the_service_address(local_mode):
     assert result["warning"] == "The code generation service could not clear its run history."
     assert SECRET_TEXT not in str(result)
     assert SECRET_TEXT in local_mode.call_args.args[0]
+
+
+def test_file_restore_result_hides_the_exception_text():
+    # CodeQL py/stack-trace-exposure: the restore result is part of a 200 answer.
+    import graph.neo4j_api as neo4j_api
+
+    graph = {"nodes": [{"id": "n1", "data": {"files": [{
+        "filename": "a.csv", "bucket": "b1",
+        "snapshot_bucket": "snap", "snapshot_object": "v1/a.csv",
+    }]}}]}
+    with patch.object(neo4j_api, "_copy_minio_object", side_effect=RuntimeError(SECRET_TEXT)), \
+            patch.object(neo4j_api.LOGGER, "warning") as warning:
+        restored = neo4j_api._restore_version_file_snapshots(graph)
+
+    assert restored == [{
+        "filename": "a.csv", "bucket": "b1",
+        "snapshot_bucket": "snap", "snapshot_object": "v1/a.csv",
+        "status": "missing", "error": "The file snapshot could not be copied back.",
+    }]
+    assert SECRET_TEXT in str(warning.call_args)
+
+
+def test_generation_run_report_warning_hides_the_exception_text():
+    # CodeQL py/stack-trace-exposure: the warning reaches code generation answers.
+    import inlumen_api
+
+    with patch.object(inlumen_api, "_proxy", side_effect=RuntimeError(SECRET_TEXT)), \
+            patch.object(inlumen_api.LOGGER, "warning") as warning:
+        report = inlumen_api._persist_codegen_run_report({"run_id": "run-1", "warnings": ["w0"]})
+
+    assert report["warnings"] == ["w0", "Failed to persist generation run report."]
+    assert SECRET_TEXT not in str(report)
+    assert SECRET_TEXT in str(warning.call_args)
