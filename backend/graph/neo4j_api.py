@@ -3913,7 +3913,14 @@ def neo4j_get_graph():
                         "error": pipeline.get("last_run_error"),
                     }
                 active_version_uid = pipeline.get("active_version_uid")
-                if isinstance(active_version_uid, str) and active_version_uid.strip():
+                if isinstance(active_version_uid, str) and active_version_uid.strip() == MAIN_VERSION_UID:
+                    # Main is always called "Main", also before its version
+                    # node exists (a new workspace). Reading the name from the
+                    # node made the graph change from None to "Main" when a
+                    # later write created that node, which the editor took for
+                    # an edit by another session (issue #299).
+                    pipeline["active_version_name"] = MAIN_VERSION_NAME
+                elif isinstance(active_version_uid, str) and active_version_uid.strip():
                     active_version_record = session.run("""
                     MATCH (:PIPELINE {status:'design'})-[:HAS_VERSION]->(v:PIPELINE_VERSION {uid: $active_version_uid})
                     RETURN v.name AS name
