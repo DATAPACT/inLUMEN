@@ -1545,6 +1545,7 @@ class PipelineAgentGuardrailTest(unittest.TestCase):
 
         mutation_query = run_query.await_args_list[1].args[0]
         mutation_parameters = run_query.await_args_list[1].kwargs["parameters"]
+        self.assertIn("flow.source_port = $source_port", mutation_query)
         self.assertEqual("output", mutation_parameters["source_port"])
         self.assertEqual("data", mutation_parameters["target_port"])
 
