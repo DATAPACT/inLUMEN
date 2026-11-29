@@ -4,6 +4,8 @@
 #
 #   scripts/backup_vm.sh           back up, then apply the retention policy
 #   scripts/backup_vm.sh --check   also verify the repository afterwards
+#   scripts/backup_vm.sh --init    first run only: allow creating the
+#                                  repository when its folder does not exist
 #
 # Each run makes one restic snapshot of /data containing:
 #   staging/postgres.sql  pg_dump of the running database (consistent, no downtime;
@@ -31,7 +33,21 @@
 #   INLUMEN_RESTIC_IMAGE         default: restic/restic:0.19.1
 #   INLUMEN_BACKUP_KEEP_WEEKLY   default: 8
 #   INLUMEN_BACKUP_KEEP_MONTHLY  default: 6
+#
+# The deployment (scripts/deploy_vm.sh) never runs this script, so that a
+# deploy stays short. Run it by hand before a risky migration: a rollback of
+# a deploy puts back the previous images but does not undo a schema step.
 set -Eeuo pipefail
+
+CHECK=0
+INIT=0
+for argument in "$@"; do
+  case "$argument" in
+    --check) CHECK=1 ;;
+    --init) INIT=1 ;;
+    *) echo "usage: $0 [--check] [--init]" >&2; exit 2 ;;
+  esac
+done
 
 DIR="${INLUMEN_DEPLOY_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
 REPO="${INLUMEN_RESTIC_REPO:-$HOME/backups/inlumen-restic}"
@@ -89,6 +105,14 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# A missing repository folder with an existing password file usually means a
+# different user or $HOME than the one that made the backups so far. Creating
+# a new, empty repository then would hide that, so it needs --init.
+if [ ! -d "$REPO" ] && [ "$INIT" != 1 ]; then
+  log "Repository $REPO does not exist, but the password file does. Check the user, \$HOME"
+  log "and INLUMEN_RESTIC_REPO. To create a new repository on purpose, run once with --init."
+  exit 1
+fi
 mkdir -p "$REPO" "$STAGE" "$CACHE" "$(dirname "$PASSWORD_FILE")"
 chmod 700 "$REPO" "$STAGE"
 clean_stage
@@ -118,6 +142,6 @@ log "Neo4j started again"
 log "Backing up to $REPO"
 restic backup --host "$HOST_TAG" --tag weekly /data
 restic forget --host "$HOST_TAG" --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY" --prune
-if [ "${1:-}" = --check ]; then restic check; fi
+if [ "$CHECK" = 1 ]; then restic check; fi
 restic snapshots --host "$HOST_TAG" --compact | tail -n 4
 log "Backup finished"

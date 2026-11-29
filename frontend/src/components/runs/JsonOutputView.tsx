@@ -1,3 +1,8 @@
+/**
+ * Viewer for a JSON run output: compact and tree views with search, a table view
+ * for arrays of records, and paged raw text. The value comes from props; this
+ * module makes no API calls. It writes only the chosen view mode to localStorage.
+ */
 import {
   createContext,
   useCallback,
@@ -45,6 +50,7 @@ const RAW_PAGE_CHARS = 256 * 1024;
 const DEFAULT_DEPTH = 2;
 const VIEW_MODE_KEY = 'inlumen-run-output-json-view';
 
+/** The JSON view modes. The last chosen mode is kept in localStorage. */
 export type JsonViewMode = 'compact' | 'tree' | 'table' | 'raw';
 const VIEW_MODES: { mode: JsonViewMode; label: string }[] = [
   { mode: 'compact', label: 'Compact' },
@@ -123,10 +129,10 @@ const JsonViewContext = createContext<JsonViewContextValue>({
 });
 
 const scalarTone = (value: unknown) => (typeof value === 'string'
-  ? 'text-emerald-700 dark:text-emerald-400'
+  ? 'text-emerald-700'
   : typeof value === 'number'
-    ? 'text-sky-600 dark:text-sky-400'
-    : 'text-violet-600 dark:text-violet-400');
+    ? 'text-sky-600'
+    : 'text-violet-600');
 
 const JsonScalar = ({ value }: { value: unknown }) => {
   const { query, compact } = useContext(JsonViewContext);
@@ -138,7 +144,7 @@ const JsonScalar = ({ value }: { value: unknown }) => {
     <span className={scalarTone(value)}>
       <Highlight text={cut ? `${text.slice(0, LONG_STRING_CHARS)}…` : text} query={query} />
       {cut && (
-        <button type="button" className="ml-1 font-sans text-primary hover:underline" onClick={() => setFull(true)}>
+        <button type="button" className="ml-1 font-sans text-primary-text hover:underline" onClick={() => setFull(true)}>
           show more
         </button>
       )}
@@ -215,6 +221,11 @@ const Row = ({ path, value, children }: { path: JsonSegment[]; value: unknown; c
   </div>
 );
 
+/**
+ * Collapsible tree for one JSON value. Nodes open to the context's default depth
+ * (2 outside a JsonOutputView) and nodes whose subtree matches the query open too.
+ * Shows at most 200 children per node, with a button for more.
+ */
 export const JsonTree = ({
   value,
   name,
@@ -275,7 +286,7 @@ export const JsonTree = ({
             {entries.length > limit && (
               <button
                 type="button"
-                className="pl-4 text-xs text-primary hover:underline"
+                className="pl-4 text-xs text-primary-text hover:underline"
                 onClick={() => setLimit(limit + JSON_CHILD_LIMIT)}
               >
                 Show {Math.min(JSON_CHILD_LIMIT, entries.length - limit)} more of {entries.length - limit} remaining
@@ -381,6 +392,10 @@ const RawJson = ({
   );
 };
 
+/**
+ * Full JSON output viewer with a mode switch. The table mode is offered only when
+ * the value contains an array of records and shows at most 1000 rows.
+ */
 export const JsonOutputView = ({
   value,
   rawPageChars = RAW_PAGE_CHARS,

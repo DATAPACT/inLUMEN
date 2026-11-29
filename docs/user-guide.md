@@ -35,13 +35,20 @@ A pipeline has five kinds of step: **Source** (brings data in), **Task**
 (processes data), **Destination** (writes results out), **Flow** (Condition
 and Parallel Map) and **Subpipeline** (a reusable pipeline used as one step).
 
-1. Drag components from **Library → Lab** onto the canvas.
+1. Drag components from **Library → Lab** onto the canvas. Without a mouse,
+   move to a component with Tab and press Enter or Space: the step is added
+   to the canvas.
 2. Connect two steps by dragging from an output port of one to an input port
    of the other. Each port has a data type; a connection between different
    kinds of data is shown as a validation error.
 3. Select a step and set its parameters in the **Inspector**. Fields for keys,
    tokens and passwords are hidden by default and stored encrypted.
 4. **Overview** shows whether the pipeline is valid.
+
+To delete a step or a connection, right-click it and choose **Delete**, or
+select it and press Delete or Backspace. With several steps selected, Delete
+removes all of them. On a focused step the context-menu key or Shift+F10
+opens the same menu. **Undo** brings a deleted step back.
 
 The rules for Flow steps (Condition, Parallel Map and Collect) are in the
 [project description](README.md#using-flow-components) and in
@@ -150,4 +157,7 @@ by the user and the agents during design and runs.
 
 ## When something goes wrong
 
-See [Troubleshooting](troubleshooting.md).
+A message about a server error ends with a reference, for example
+"(Reference: 01234567)". Give it when you report the problem: an operator
+finds the request in the server log with it. See
+[Troubleshooting](troubleshooting.md).

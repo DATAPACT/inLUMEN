@@ -19,8 +19,9 @@ is executed.
 
 ## inLUMEN bundle
 
-The manifest (`inlumen.deployment-bundle@…`) is read from the top level of the
-ZIP, or from one folder below it. Step types, templates (for example Parallel
+The manifest (`inlumen.deployment-bundle@1` to `@3`) is read from the top
+level of the ZIP, or from one folder below it. A manifest with another version
+is refused with a message that names the supported versions. Step types, templates (for example Parallel
 Map and Collect), ports and connections come back as they were exported. The
 parameters of the steps are read from the `run-spec.json` beside the manifest.
 

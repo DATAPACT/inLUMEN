@@ -60,17 +60,14 @@ max_tokens=…)` returning `inlumen.codegen.model.ModelReply` can be the model.
 
 ## Install
 
-Version 1.0.0b6 is not on PyPI. Install it from its release tag:
+The version in this folder is 1.0.0, the stable version that goes with
+inLUMEN 1.0.0 (tag `v1.0.0`, released on 2026-11-29). It is not on PyPI;
+install it from the tag:
 ```sh
-pip install "inlumen-agents[design,codegen] @ git+https://github.com/DATAPACT/inLUMEN@v1.0.0-beta.6#subdirectory=packages/agents"
+pip install "inlumen-agents[design,codegen] @ git+https://github.com/DATAPACT/inLUMEN@v1.0.0#subdirectory=packages/agents"
 ```
-The tag does not include changes made after it, such as the `pydantic<3`
-bound of the `codegen` extra (see the changelog).
-PyPI has only the earlier pre-releases, up to 1.0.0b6.dev6 (pre-releases need
-an exact version or `--pre`):
-```sh
-pip install "inlumen-agents[design,codegen]==1.0.0b6.dev6"
-```
+PyPI has only development builds of an earlier version, up to 1.0.0b6.dev6;
+do not use them for 1.0.0.
 Extras: `design` for `inlumen.design`, `codegen` for `inlumen.codegen`;
 `inlumen.contracts` needs neither.
 
@@ -81,9 +78,8 @@ uv pip install -e "packages/agents[design,codegen]"
 
 ## Stability
 
-> **Proposal.** This section waits for the owner's decision on what inLUMEN
-> 1.x promises (Decision 2 of `docs/stable-release-plan.md`). Until then it
-> describes the intended rule, not a commitment.
+This section is part of what inLUMEN 1.x keeps stable; see the
+[support and versioning policy](https://github.com/DATAPACT/inLUMEN/blob/main/docs/support-policy.md).
 
 **Public.** The public API is the names listed in `__all__` of the modules
 below, the contract files, and the versions they carry.

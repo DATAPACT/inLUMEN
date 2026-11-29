@@ -13,7 +13,7 @@ decisions of the user and of the agents as provenance.
 
 | Goal | Page |
 |---|---|
-| Try inLUMEN on one computer, without an LLM key | [Deterministic prototype walkthrough](docs/prototype-quickstart.md) |
+| Try inLUMEN on one computer, without an LLM key | [Deterministic walkthrough](docs/prototype-quickstart.md) |
 | Install it for several users, with Keycloak and PostgreSQL | [Production multi-user deployment](docs/production-multi-user.md) |
 | Use the design agent and the code generator from Python | [The `inlumen-agents` library](packages/agents/README.md) |
 
@@ -31,10 +31,12 @@ Details: [requirements](docs/requirements.md).
 - [User guide](docs/user-guide.md) and [troubleshooting](docs/troubleshooting.md)
 - [Changelog](CHANGELOG.md)
 - [Project description](docs/README.md): the editor, its architecture, installation details and the API
-- [Release records](docs/releases/README.md): release notes and verification records of each beta
+- [Release records](docs/releases/README.md): release notes and verification records of each release
 - [Contribution guide](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 - [License: Apache License 2.0](LICENSE)
 
-inLUMEN is in beta. The latest release is
-[1.0.0 Beta 6](https://github.com/DATAPACT/inLUMEN/releases/tag/v1.0.0-beta.6).
+Status: the current release is 1.0.0, the first stable version, released on
+2026-11-29 ([release notes](docs/releases/v1.0.0/release-notes.md),
+[what was not verified](docs/releases/v1.0.0/release-notes.md#not-verified-in-this-release),
+[support policy](docs/support-policy.md)).

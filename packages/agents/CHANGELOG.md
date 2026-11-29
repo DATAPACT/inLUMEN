@@ -1,13 +1,27 @@
 # Changelog of inlumen-agents
 
-The package is versioned with inLUMEN releases: `v1.0.0-beta.6` is 1.0.0b6
-(ADR 0005). Each entry lists the changes a user of the library can see. The
+The package is versioned with inLUMEN releases: `v1.0.0-beta.6` is 1.0.0b6,
+`v1.0.0-rc.1` is 1.0.0rc1, `v1.0.0` is 1.0.0 (ADR 0005). Each entry lists the changes a user of the library can see. The
 public API is defined in the Stability section of the [README](README.md); a
 change to it is always listed here.
 
 ## Unreleased
 
-Changes since `v1.0.0-beta.6` (27 November 2026).
+Nothing yet after 1.0.0.
+
+## 1.0.0 (29 November 2026)
+
+The first stable version, with inLUMEN `v1.0.0`. It is tagged `v1.0.0`; it is
+not on PyPI (install it from the tag, see the [README](README.md#install)).
+The classifier is now "Development Status :: 5 - Production/Stable". The
+public API declared in the Stability section of the README is kept for all of
+1.x. No change to the code since 1.0.0rc1.
+
+## 1.0.0rc1 (29 November 2026)
+
+Release candidate, with inLUMEN `v1.0.0-rc.1`, tagged on 29 November 2026.
+It is not on PyPI. The classifier stayed "Development Status :: 4 - Beta"
+for the candidate. Changes since `v1.0.0-beta.6` (27 November 2026).
 
 ### Added
 
@@ -26,6 +40,20 @@ Changes since `v1.0.0-beta.6` (27 November 2026).
 
 ### Changed
 
+- `DockerSandbox`: generated code no longer runs as root. The containers that
+  run it use the user and group of the calling process, or 65532:65532 when
+  that process is root (then it hands the workspace to that user first);
+  `CODEGEN_SANDBOX_USER=uid:gid` sets another user (neither id may be 0). A
+  bad value gives an invalid validation report. Both containers that run
+  generated code (one step, or a whole pipeline) now have a read-only root,
+  no capabilities, `no-new-privileges`, at most 256 processes and a 256 MB
+  `/tmp`, as the deployment execution container has. `HOME`,
+  `XDG_CACHE_HOME`, `TMPDIR`, `HF_HOME` and `HF_HUB_CACHE` point into a
+  disk-backed folder of the run's workspace mounted at `/runtime`. A step
+  runs in its work folder `/inlumen/runtime`. The single-step container had
+  none of these limits before; the pipeline container had 128 processes and
+  a 128 MB `/tmp`. The container that installs requirements keeps its
+  network and now drops all capabilities.
 - The design agent answers an edit that is not valid on its own without a
   repair round, and undoes a turn whose changes were all flagged as not valid
   alone (#217, #231). The tool results of such an edit end with a note, which

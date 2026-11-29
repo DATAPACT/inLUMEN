@@ -1,3 +1,20 @@
+"""Implementation plans: which runtime and which pinned model a node uses.
+
+An implementation plan (schema ``inlumen.implementation-plan@1``) names an
+execution profile, a framework, and for model nodes a model id with a pinned
+revision that is downloaded before deployment. This module holds the reviewed
+plans (faster-whisper speech recognition, RoBERTa sentiment, classical
+scikit-learn training) and two entry points:
+
+- :func:`resolve_implementation_plan` maps a node's proposed plan, label and
+  declared outputs to a reviewed plan, or keeps the proposal as it is.
+  ``graph_records.step_properties`` calls it when a STEP is stored.
+- :func:`infer_implementation_plan_from_python_source` and
+  :func:`unresolved_model_plan_errors_from_python_source` read uploaded Python
+  code (without running it) to find a reviewed model it loads. The backend
+  deployment export (``backend/export/deployment_agents.py``) uses them.
+"""
+
 from __future__ import annotations
 
 import ast
@@ -104,6 +121,14 @@ def infer_implementation_plan_from_python_source(
     This is deliberately conservative: we only infer models when the library,
     constructor and literal model identifier are all unambiguous.  Unknown or
     dynamically selected models remain user-managed rather than being guessed.
+
+    The source is parsed, never run. String values may come from literals,
+    simple assignments, ``params.get(name, default)``-style calls and argparse
+    ``--name`` defaults; a value configured in ``parameters`` under the same
+    name replaces the default. Recognized: ``faster_whisper.WhisperModel`` with
+    a known model size, and Transformers ``from_pretrained``/``pipeline`` calls
+    with an explicit ``revision`` or a reviewed model id. Returns the plan, or
+    an empty dict when nothing is recognized or the source does not parse.
     """
     if not isinstance(source, str):
         return {}
@@ -131,6 +156,10 @@ def unresolved_model_plan_errors_from_python_source(
     prefetched by the platform.  The caller reports this as an operational
     warning: arbitrary Task code remains valid and is responsible for making
     its own model available at runtime.
+
+    Returns at most one message: when no plan can be inferred but the code
+    calls a faster-whisper ``WhisperModel`` or a Transformers ``pipeline``.
+    Returns an empty list otherwise, and when the source does not parse.
     """
     if not isinstance(source, str):
         return []
@@ -304,6 +333,12 @@ def _string_default_from_expression(
     bindings: dict[str, str],
     parameters: dict[str, Any],
 ) -> str:
+    """Return the string an expression evaluates to by default, or ``""``.
+
+    Handles a string literal, a name bound in ``bindings``, ``str(x)``, and
+    ``x.get(name, default)`` or ``os.getenv(name, default)``; for the last two
+    a non-blank value in ``parameters[name]`` wins over the default.
+    """
     if isinstance(expression, ast.Constant) and isinstance(expression.value, str):
         return expression.value.strip()
     if isinstance(expression, ast.Name):
@@ -339,6 +374,12 @@ def _literal_whisper_model_argument(
     cli_defaults: dict[str, str],
     parameters: dict[str, Any],
 ) -> str:
+    """Return the model name passed to a ``WhisperModel(...)`` call, or ``""``.
+
+    The first positional argument is read (``args.<option>`` through the
+    argparse defaults), then the ``model_size_or_path`` or ``model_size``
+    keyword.
+    """
     if call.args:
         if (
             isinstance(call.args[0], ast.Attribute)
@@ -367,6 +408,12 @@ def _literal_whisper_model_argument(
 
 
 def _faster_whisper_plan_for_literal(model: str) -> dict[str, Any]:
+    """Return the faster-whisper plan pinned to the variant that ``model`` names.
+
+    Accepts the sizes tiny, small, medium, large-v3 and large-v3-turbo, or the
+    matching Systran model ids (case ignored); large-v3-turbo maps to the
+    large-v3 variant. Returns an empty dict for any other name.
+    """
     normalized = model.strip().lower()
     variant_aliases = {
         "tiny": "fastest",
@@ -744,7 +791,16 @@ def _resolve_plan(
     description: str = "",
     trains_model: bool | None = None,
 ) -> dict[str, Any]:
-    """Resolve recognized model tasks without rejecting unknown modalities."""
+    """Resolve recognized model tasks without rejecting unknown modalities.
+
+    Order of checks: a training node (``trains_model``, or training words in
+    the label and description when it is None) gets the classical ML plan, or
+    its own proposal when it asks for a neural model. Then the label (or the
+    description when there is no label) is checked for a report, sentiment or
+    speech-recognition task, and then the plan's own task fields are checked
+    for sentiment or speech recognition. A report node drops a reviewed
+    whisper or sentiment plan. Anything else returns a copy of the proposal.
+    """
     candidate = dict(plan) if isinstance(plan, dict) else {}
     node_text = " ".join((str(label or ""), str(description or ""))).lower()
     responsibility_text = str(label or description or "").strip().lower()
@@ -818,6 +874,13 @@ def _explicit_heavy_model_request(text: str) -> bool:
 
 
 def _resolve_classical_ml_plan(candidate: dict[str, Any]) -> dict[str, Any]:
+    """Return the classical ML plan with the candidate's allowed settings.
+
+    Kept from the candidate: ``kind``, ``task``, ``domain``, a known
+    ``estimator_family`` and the ``inference_parameters`` the plan already has
+    (``random_state``, ``test_size``). A proposed ``model_id`` is dropped and
+    recorded in ``resolution``.
+    """
     resolved = {key: _copy_value(value) for key, value in CLASSICAL_ML_PLAN.items()}
     if str(candidate.get("kind") or "").strip():
         resolved["kind"] = str(candidate["kind"]).strip()

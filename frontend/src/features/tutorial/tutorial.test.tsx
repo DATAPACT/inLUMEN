@@ -1,8 +1,8 @@
-import React, { act } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installTestStorage } from '@/test-utils/storage';
-import { Tutorial, TutorialHelpEntry } from './Tutorial';
+import { Tutorial, TutorialHelpEntry } from '@/components/tutorial/Tutorial';
 import { TOUR_STEPS, type TourStep } from './tourSteps';
 import {
   TOUR_SEEN_KEY,
@@ -82,15 +82,36 @@ describe('tour state', () => {
 });
 
 describe('tour steps', () => {
-  it('has six to eight steps with their own ids and data-tour targets', () => {
-    expect(TOUR_STEPS.length).toBeGreaterThanOrEqual(6);
-    expect(TOUR_STEPS.length).toBeLessThanOrEqual(8);
+  it('has eight to ten steps with their own ids and data-tour targets', () => {
+    expect(TOUR_STEPS.length).toBeGreaterThanOrEqual(8);
+    expect(TOUR_STEPS.length).toBeLessThanOrEqual(10);
     expect(new Set(TOUR_STEPS.map(step => step.id)).size).toBe(TOUR_STEPS.length);
     for (const step of TOUR_STEPS) {
       expect(step.title).not.toBe('');
       expect(step.text).not.toBe('');
       for (const target of step.targets) expect(target).toMatch(/^\[data-tour="[a-z-]+"\]$/);
     }
+  });
+});
+
+describe('steps on adding and deleting', () => {
+  const ids = TOUR_STEPS.map(step => step.id);
+  const byId = (id: string) => TOUR_STEPS.find(step => step.id === id)!;
+
+  it('explains adding a step right after the library, with the mouse and the keyboard', () => {
+    expect(ids.indexOf('add-step')).toBe(ids.indexOf('library') + 1);
+    const step = byId('add-step');
+    expect(step.text).toMatch(/drag/i);
+    expect(step.text).toMatch(/Enter or Space/);
+    expect(step.targets[0]).toBe('[data-tour="library"]');
+  });
+
+  it('explains deleting right after the canvas, by right click and by key', () => {
+    expect(ids.indexOf('delete-step')).toBe(ids.indexOf('canvas') + 1);
+    const step = byId('delete-step');
+    expect(step.text).toMatch(/right-click/i);
+    expect(step.text).toMatch(/Delete or Backspace/);
+    expect(step.targets).toEqual(['[data-tour="canvas"]']);
   });
 });
 

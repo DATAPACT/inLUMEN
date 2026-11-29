@@ -1,29 +1,30 @@
-# Deterministic prototype walkthrough
+# Deterministic walkthrough
 
 This example needs no LLM provider or API key. It uses supplied Python code,
 three orders, and the native Dagster runner. It exercises the supported
 design → save/reopen → run → inspect → download workflow.
 
-## Start a local evaluation installation
+## Start a local installation
 
-Use a fresh checkout on a controlled local evaluation machine with Docker
-Compose and a running Docker daemon. Initial builds require network access.
-Beta 6 does not certify an in-place upgrade; if you have existing data, first
-read the [compatibility statement](releases/beta6/compatibility.md) and the
-[preservation limits](releases/beta3/compatibility.md).
+Use a fresh checkout on a local machine with Docker Compose and a running
+Docker daemon. Initial builds require network access. If you have an
+installation with data, do not use these steps: follow the
+[upgrade guide](upgrade.md) instead.
 Do not run these commands over an existing installation's storage. The default
 Compose file has fixed container/network names and ports, so a second simultaneous
 installation needs explicitly isolated names, ports and storage.
 
-Use the published `v1.0.0-beta.6` tag. Its accepted source SHA and checksums are
-listed in the [release](https://github.com/DATAPACT/inLUMEN/releases/tag/v1.0.0-beta.6).
-For prepublication verification, substitute the exact candidate SHA. Run:
+Use the tag of the release you install. The current release is 1.0.0, tag
+`v1.0.0` ([release notes](releases/v1.0.0/release-notes.md)). If the tag does
+not exist, `git checkout` below fails with the message
+`--detach does not take a path argument`, which does not say that the tag is
+missing. To check a commit that has no tag, use its exact commit SHA. Run:
 
 ```sh
-# Use the published tag; release verification uses the exact candidate SHA.
-INLUMEN_REF=v1.0.0-beta.6
-git clone https://github.com/DATAPACT/inLUMEN.git inlumen-beta6
-cd inlumen-beta6
+# The tag of the release, or the exact commit SHA of a commit without a tag.
+INLUMEN_REF=v1.0.0
+git clone https://github.com/DATAPACT/inLUMEN.git inlumen
+cd inlumen
 git checkout --detach "$INLUMEN_REF"
 git rev-parse HEAD
 python3 - <<'PYCONFIG'
@@ -56,7 +57,7 @@ an existing `.env`. It creates three distinct service tokens without printing
 them. Open [the local editor](http://localhost:8080) after readiness succeeds.
 If readiness is still starting, inspect `docker compose logs backend runner
 codegen` and retry the readiness request. This development topology uses one
-shared local workspace and is intended for a controlled host, not public access.
+shared local workspace and is meant for one computer, not for public access.
 The [multi-user guide](production-multi-user.md) covers the separate Keycloak
 production topology.
 
@@ -71,12 +72,13 @@ On first use the app opens a short tour of the main parts of the workspace:
 the component library, the canvas, the chat, the inspector, Save, Import and
 JSON export, the Run tab, and Help. Use **Next** and **Back** to move through
 it, or **Skip** (or the Escape key) to close it. It opens by itself only once
-per browser. To open it again, click **Help** in the header and then
+per browser, and not in a browser driven by test automation
+(`navigator.webdriver`); there, open it from **Help**. To open it again, click **Help** in the header and then
 **Start the tour**.
 
 ## Import, attach, and save
 
-1. On an empty evaluation canvas, use **Import** to select
+1. On an empty canvas, use **Import** to select
    [`pipeline.json`](../examples/order-summary/pipeline.json). It contains three
    connected components: Orders CSV → Summarize orders → Summary JSON.
 2. Select **Orders CSV**, open **Inspector**, and upload
@@ -97,7 +99,7 @@ per browser. To open it again, click **Help** in the header and then
 
 The JSON file contains the design only. Uploading the files is intentional:
 design JSON import does not package or restore code and data. An existing canvas
-is replaced on import; use a fresh evaluation workspace or save its version first.
+is replaced on import; use an empty workspace or save its version first.
 
 ## Run and check the result
 
@@ -165,8 +167,8 @@ parent execution works.
 - **Depth-limit error:** remove Subpipeline components from the canvas before
   saving it as a reusable pipeline; save the enclosing graph as an ordinary
   pipeline version instead.
-- **Repeat the example:** import its design JSON into an empty evaluation
-  canvas and attach the three files again. **Clear canvas** affects the drawing;
+- **Repeat the example:** import its design JSON into an empty canvas and
+  attach the three files again. **Clear canvas** affects the drawing;
   **Clear all** removes the workspace's history and saved reusable pipelines.
 - **Stop the installation:** `docker compose down` stops its services while
   retaining persisted data. Keep storage and encryption credentials when
@@ -192,12 +194,14 @@ directory, including `verification.json` with the execution report. Omitting
 On September 9, 2026, this example passed real Docker execution on an ARM64 host
 with Docker Engine 29.7.2 and Dagster 1.13.12. The selected runtime profile was
 `lightweight` (1 CPU, 1 GiB). The output was 3 orders totaling 49.75. This is
-generated-bundle evidence, not a claim that the live UI walkthrough or full
-evaluation topology has passed.
+generated-bundle evidence, not a claim that the walkthrough in the browser or
+a full installation has passed.
 
 On November 26, 2026, the same check passed again for Beta 6 on an ARM64 host
 with Docker Engine 29.8.0; see the
-[Beta 6 verification](releases/beta6/verification.md).
+[Beta 6 verification](releases/beta6/verification.md). The check on the
+release candidate `v1.0.0-rc.1` is recorded in its
+[verification record](releases/v1.0.0-rc.1/verification.md).
 
 Record the candidate SHA, host/Docker versions, readiness result, saved version,
 run ID/status, downloaded output, and tested-snapshot checksum when performing
@@ -205,13 +209,12 @@ the live walkthrough. Automated browser tests use a simulated gateway; the
 database integration tests and a generated-bundle execution are separate checks.
 They do not establish live Keycloak login, two-user deployment isolation,
 restart recovery, or a full application restore. Those remain release gates in
-the [release plan](release-plan.md).
+the [plan for the first stable release](stable-release-plan.md).
 
-## Beta 3 verification follow-ups
+## Earlier records
 
-See the [real authentication and recovery record](releases/beta3/auth-recovery.md)
-for two-user Keycloak login, API isolation, and representative same-revision data
-restoration. The [compatibility policy](releases/beta3/compatibility.md)
-describes fresh installation and preservation limits; no Beta 2 upgrade or
-concurrent-user capacity is certified. Beta 3 acceptance issue #129 is historical;
-Beta 6 release gates are in the [Beta 6 release plan](releases/beta6/plan.md).
+The [authentication and recovery record of Beta 3](releases/beta3/auth-recovery.md)
+covers two-user Keycloak login, API isolation, and data restoration at the same
+revision. The release gates of Beta 6 are in the
+[Beta 6 release plan](releases/beta6/plan.md); those of 1.0.0 in the
+[plan for the first stable release](stable-release-plan.md).

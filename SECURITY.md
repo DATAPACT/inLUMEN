@@ -11,9 +11,19 @@ expected impact and a minimal example with synthetic data. Redact secrets and
 personal information. Do not test against someone else's deployment without
 permission.
 
-This project is a prototype prerelease. Maintainers assess reports against
-current main and the latest prerelease; there is no guaranteed response time,
-long-term-support commitment, or backport promise for older versions.
+## Supported versions
+
+| Version | Security fixes |
+|---|---|
+| Latest 1.x release (now 1.0.0, released on 2026-11-29) | Yes |
+| Older 1.x releases | No; upgrade to the latest 1.x release |
+| 1.0.0 betas and release candidates | No |
+
+Security fixes are made for the latest 1.x release. A fix is published as a
+new patch or minor release; older releases, including the betas and the
+release candidates, get no backports. Maintainers assess reports against the
+latest 1.x release and `main`. There is no guaranteed response time. What 1.x keeps stable is described in the
+[support and versioning policy](docs/support-policy.md).
 
 For ordinary bugs without sensitive security details, use
 [GitHub issues](https://github.com/DATAPACT/inLUMEN/issues).

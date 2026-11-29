@@ -1,8 +1,18 @@
-"""Validate canvas document shape before any destructive graph synchronization."""
+"""Validate canvas document shape before any destructive graph synchronization.
+
+neo4j_api calls validate_graph_document before neo4j_sync_graph and
+neo4j_restore_graph_history replace the stored graph.
+"""
 import math
 
 
 def validate_graph_document(graph):
+    """Raise ValueError with a user-facing message when ``graph`` is malformed.
+
+    Checks the nodes and edges lists, the size limits (2000 nodes, 10000
+    edges), unique non-empty node ids, object ``data``, finite x and y
+    positions, and that every edge source and target is a known node id.
+    """
     if not isinstance(graph, dict) or not isinstance(graph.get('nodes'), list) or not isinstance(graph.get('edges'), list):
         raise ValueError('graph must contain nodes and edges arrays')
     if len(graph['nodes']) > 2000 or len(graph['edges']) > 10000:

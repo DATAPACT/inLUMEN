@@ -1,3 +1,9 @@
+"""Flask route that generates a node's runtime files deterministically.
+
+Reads the pipeline graph through graph/graph_client, generates files through
+registry.py, and by default stores them in the node's MinIO bucket and
+records them on the node in Neo4j.
+"""
 from __future__ import annotations
 
 from io import BytesIO
@@ -11,7 +17,7 @@ from export.deployment_artifacts import extract_pipeline_steps
 from graph.graph_client import dispatch_graph_request, fetch_pipeline_graph
 from storage.minio_gateway import get_minio_client
 from export.runtime_environment import runtime_environment_from_files
-from flask_setup import internal_error_response
+from flask_setup import LIBRARY_VALUE_ERRORS, internal_error_response, library_error_response
 from workspaces.workspace_store import WORKSPACE_HEADER
 from workspaces.workspace_storage import node_bucket_name
 
@@ -40,6 +46,12 @@ def _load_graph() -> dict:
 
 
 def _persist_artifacts(bundle: GeneratedRuntimeArtifacts) -> dict:
+    """Store the generated files and record them on the node.
+
+    Creates the node's MinIO bucket when missing, uploads each file, registers
+    each file with ``neo4j_add_file`` and writes the artifact record (without file content)
+    to the node through the graph API. HTTP errors from the graph API raise.
+    """
     client = get_minio_client()
     bucket = node_bucket_name(bundle.flow_id)
     if not client.bucket_exists(bucket):
@@ -104,6 +116,11 @@ def create_generator_blueprint(
     graph_loader: GraphLoader | None = None,
     artifact_persister: ArtifactPersister | None = None,
 ) -> Blueprint:
+    """Create the blueprint for ``POST /api/nodes/<flow_id>/generate``.
+
+    ``graph_loader`` and ``artifact_persister`` replace the graph read and the
+    MinIO/Neo4j writes, for tests.
+    """
     generators = Blueprint("generators", __name__)
     load_graph = graph_loader or _load_graph
     persist_artifacts = artifact_persister or _persist_artifacts
@@ -114,6 +131,12 @@ def create_generator_blueprint(
     )
     @require_auth
     def generate_node_artifacts(flow_id: str):
+        """Generate the node's files and return them with their content.
+
+        Requires auth. Persists the result unless the body has
+        ``"persist": false``. Returns 404 for an unknown node and 422 when no
+        generator matches or the input is invalid.
+        """
         if request.method == "OPTIONS":
             return make_response("", 200)
 
@@ -149,6 +172,8 @@ def create_generator_blueprint(
                     ]),
                 }
             return jsonify(payload), 200
+        except LIBRARY_VALUE_ERRORS as exc:
+            return library_error_response(exc, 422)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 422
         except Exception as exc:

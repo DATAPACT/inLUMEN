@@ -46,9 +46,13 @@ _PIPELINE_FIELDS = (
 
 
 def _records_provenance(operation):
-    """After a graph mutation the backend records a provenance event, which ensures
-    a design pipeline exists and normalizes its version (``_ensure_design_pipeline``).
-    Mirror that, whether or not the mutation matched anything."""
+    """Run ``_ensure_design_pipeline`` after a write operation, as the backend does.
+
+    After a graph write the backend records a provenance event, which ensures
+    that a design pipeline exists and normalizes its version. This decorator
+    mirrors that, whether or not the write matched anything, and also when it
+    raised. The wrapper keeps the operation's name and docstring.
+    """
 
     async def wrapper(self, *args, **kwargs):
         try:
@@ -135,6 +139,11 @@ class InMemoryGraphStore:
     ``graph`` (a canvas graph, as :meth:`get_graph` returns) seeds the design
     pipeline. ``reusable_pipelines`` seeds the catalog: each item has a
     ``name``, a ``graph`` and optionally a ``description`` and ``uid``.
+
+    The methods implement :class:`~inlumen.design.store.GraphStore`; see the
+    protocol for what each one does and returns. Nothing is written to disk
+    and no network is used. :meth:`graph` is a synchronous form of
+    :meth:`get_graph`.
     """
 
     def __init__(
@@ -310,10 +319,18 @@ class InMemoryGraphStore:
     # Reads
 
     async def get_graph(self) -> dict:
+        """The design pipeline as a canvas graph; see :meth:`graph`."""
         return self.graph()
 
     def graph(self) -> dict:
-        """The design pipeline as a canvas graph (the synchronous :meth:`get_graph`)."""
+        """The design pipeline as a canvas graph (the synchronous :meth:`get_graph`).
+
+        The graph has ``updated_at``, ``pipeline``, ``settings``, ``nodes``,
+        ``edges`` and ``viewport``. Without a design pipeline it is an empty
+        graph with no ``pipeline`` and no ``settings`` key. When there are
+        several design pipelines, the one with the most steps (then the latest
+        update) is shown.
+        """
         empty = {"updated_at": None, "nodes": [], "edges": [], "viewport": {"x": 0, "y": 0, "zoom": 1}}
         pipeline_record = self._active_design()
         if pipeline_record is None:
@@ -366,6 +383,13 @@ class InMemoryGraphStore:
         }
 
     async def overview(self) -> Rows:
+        """One row per (pipeline, step, outgoing connection), sorted by label and flow id.
+
+        Unlike the other reads, it covers every stored pipeline, reusable ones
+        included, as the backend query does. A pipeline without steps, and a
+        step without outgoing connections, still give one row with None in
+        the missing parts.
+        """
         rows = []
         for pipeline in self._pipelines:
             projected = {key: pipeline.get(key) for key in (
@@ -392,6 +416,7 @@ class InMemoryGraphStore:
         return _rows(rows)
 
     async def find_predecessor(self, flow_id: str) -> Rows:
+        """The step ``flow_id`` of the active design pipeline, as a ``predecessor`` row."""
         pipeline = self._active_design()
         step = self._step(pipeline, flow_id=flow_id) if pipeline else None
         if step is None:
@@ -403,6 +428,10 @@ class InMemoryGraphStore:
         }}])
 
     async def connection_context(self, source_flow_id: str, target_flow_id: str) -> Rows:
+        """Port context of the two steps, one row per design pipeline that holds both.
+
+        No row when the source is a Destination or the target is a Source.
+        """
         rows = []
         for pipeline in self._design_pipelines():
             source = self._step(pipeline, flow_id=source_flow_id)
@@ -417,6 +446,7 @@ class InMemoryGraphStore:
         return _rows(rows)
 
     async def list_reusable_pipelines(self) -> Rows:
+        """Every catalog pipeline, sorted by name, as ``reusable_pipeline`` rows."""
         records = sorted(self._reusable(), key=lambda p: (p.get("name") is None, p.get("name") or ""))
         return _rows([{"reusable_pipeline": {
             "pipeline_uid": p.get("uid"), "pipeline_name": p.get("name"), "description": p.get("description"),
@@ -425,6 +455,7 @@ class InMemoryGraphStore:
         }} for p in records])
 
     async def find_reusable_pipeline_by_name(self, name: str) -> Rows:
+        """The first catalog pipeline whose name equals ``name`` (trimmed, any case)."""
         wanted = name.strip().lower()
         for record in self._reusable():
             if str(record.get("name") or "").strip().lower() == wanted:
@@ -440,6 +471,12 @@ class InMemoryGraphStore:
         version_uid: str,
         version_name: str,
     ) -> Rows:
+        """Up to two catalog pipelines matching ``pipeline_uid``, or else ``pipeline_name``.
+
+        A name matches when it equals ``pipeline_name`` or is contained in it
+        (trimmed, any case); an exact match sorts first. ``version_uid`` and
+        ``version_name`` are ignored: pipelines kept here have no versions.
+        """
         wanted = pipeline_name.strip().lower()
 
         def matches(record: dict[str, Any]) -> bool:
@@ -456,13 +493,15 @@ class InMemoryGraphStore:
         return _rows([{"reusable_pipeline": self._reusable_row(r)} for r in found[:2]])
 
     async def get_reusable_pipeline(self, pipeline_uid: str, version_uid: str) -> Rows:
+        """The catalog pipeline ``pipeline_uid``; ``version_uid`` is ignored here."""
         for record in self._reusable():
             if record.get("uid") == pipeline_uid and record.get("graph_json") is not None:
                 return _rows([{"reusable_pipeline": self._reusable_row(record)}])
         return _rows([])
 
     async def inspect_subpipeline_step(self, flow_id: str) -> Rows:
-        found = self._design_step(flow_id=flow_id, type="subpipeline")
+        """Ports and connected handle ids of the Subpipeline step ``flow_id``."""
+        found =self._design_step(flow_id=flow_id, type="subpipeline")
         if found is None:
             return _rows([])
         _, step = found
@@ -483,6 +522,7 @@ class InMemoryGraphStore:
 
     @_records_provenance
     async def upsert_pipeline(self, name: str, description: str, version: str) -> Rows:
+        """Create the design pipeline, or update the active one; see the protocol."""
         existing = self._active_design()
         design_pipeline_count = len(self._design_pipelines())
         now = _now()
@@ -559,6 +599,15 @@ class InMemoryGraphStore:
         target_port: str,
         predecessor: Predecessor | None = None,
     ) -> Rows:
+        """Create a step and place it; see :meth:`GraphStore.create_step`.
+
+        A new step is placed 300 units right of the step it follows. After a
+        Condition it goes 180 units up for ``when_true`` and down for
+        ``when_false``. A Source without a predecessor is placed at x 0 and
+        y 220 times the number of Sources already there. Any other step without
+        a predecessor gets no row when the graph has more than one tail or its
+        tail is a Destination.
+        """
         if predecessor is not None:
             pipeline = next((
                 p for p in self._design_pipelines() if p["uid"] == predecessor.pipeline_uid
@@ -645,6 +694,7 @@ class InMemoryGraphStore:
         target_port: str,
         allow_fan_out: bool,
     ) -> Rows:
+        """Connect two steps; see :meth:`GraphStore.connect_steps`."""
         for pipeline in self._design_pipelines():
             source = self._step(pipeline, flow_id=source_flow_id)
             target = self._step(pipeline, flow_id=target_flow_id)
@@ -703,6 +753,7 @@ class InMemoryGraphStore:
         source_port: str,
         target_port: str,
     ) -> Rows:
+        """Remove connections between two steps; see :meth:`GraphStore.disconnect_steps`."""
         for pipeline in self._design_pipelines():
             source = self._step(pipeline, flow_id=source_flow_id)
             target = self._step(pipeline, flow_id=target_flow_id)
@@ -733,7 +784,8 @@ class InMemoryGraphStore:
 
     @_records_provenance
     async def configure_flow_step(self, configuration: FlowConfiguration) -> Rows:
-        found = self._design_step(flow_id=configuration.flow_id, type="flow")
+        """Set a Flow step's behavior; see :meth:`GraphStore.configure_flow_step`."""
+        found =self._design_step(flow_id=configuration.flow_id, type="flow")
         if found is None:
             return _rows([])
         pipeline, step = found
@@ -765,6 +817,11 @@ class InMemoryGraphStore:
         interface: dict,
         public_ports: dict,
     ) -> Rows:
+        """Add a pipeline to the catalog; see :meth:`GraphStore.create_reusable_pipeline`.
+
+        The given ``interface`` and ``public_ports`` replace the ones derived
+        from ``graph``.
+        """
         record = self._add_reusable(name, description, graph)
         record["interface_json"] = json.dumps(interface, ensure_ascii=True, sort_keys=True)
         record["public_ports_json"] = json.dumps(public_ports, ensure_ascii=True, sort_keys=True)
@@ -774,7 +831,8 @@ class InMemoryGraphStore:
         }}])
 
     async def configure_subpipeline_step(self, configuration: SubpipelineConfiguration) -> Rows:
-        found = self._design_step(flow_id=configuration.flow_id, type="subpipeline")
+        """Point a Subpipeline step at a reference; see :meth:`GraphStore.configure_subpipeline_step`."""
+        found =self._design_step(flow_id=configuration.flow_id, type="subpipeline")
         if found is None:
             return _rows([])
         pipeline, step = found
@@ -808,6 +866,11 @@ class InMemoryGraphStore:
         new_input_port: str,
         new_output_port: str,
     ) -> Rows:
+        """Insert a step before another; see :meth:`GraphStore.insert_step`.
+
+        The new step takes the position of ``before_flow_id``; that step and
+        every step reachable from it move 300 units right.
+        """
         found = self._design_step(flow_id=before_flow_id)
         if found is None:
             return _rows([])
@@ -858,7 +921,8 @@ class InMemoryGraphStore:
 
     @_records_provenance
     async def delete_step(self, step_uid: str) -> Rows:
-        found = self._design_step(uid=step_uid)
+        """Delete a step by uid; see :meth:`GraphStore.delete_step`."""
+        found =self._design_step(uid=step_uid)
         if found is None:
             return _rows([])
         pipeline, step = found
@@ -893,7 +957,8 @@ class InMemoryGraphStore:
 
     @_records_provenance
     async def delete_all_steps(self) -> Rows:
-        pipeline = self._active_design()
+        """Delete every step of the active design pipeline; see the protocol."""
+        pipeline =self._active_design()
         if pipeline is None:
             return _rows([])
         steps = self._steps_of(pipeline)
@@ -908,10 +973,17 @@ class InMemoryGraphStore:
         }}])
 
     async def restore_graph(self, graph: dict) -> None:
+        """Replace the design pipeline with ``graph``; see :meth:`_restore`."""
         self._restore(graph)
 
     def _restore(self, graph: dict) -> None:
-        """Replace the design pipeline with ``graph``, as the backend's graph sync does."""
+        """Replace the design pipeline with ``graph``, as the backend's graph sync does.
+
+        Steps are matched by flow id: a stored step whose flow id is not in
+        ``graph`` is deleted, a matching one is updated in place (it keeps its
+        uid) and the others are created. All connections are replaced by the
+        edges of ``graph``, and the graph's ``settings`` are stored.
+        """
         raw_nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
         raw_edges = graph.get("edges") if isinstance(graph.get("edges"), list) else []
         nodes, seen = [], set()

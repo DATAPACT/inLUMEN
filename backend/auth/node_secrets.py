@@ -1,3 +1,13 @@
+"""Encrypted storage of secret node parameters, scoped to the current workspace.
+
+Values are encrypted with Fernet and stored in the ``node_secrets`` table of
+DATABASE_URL (PostgreSQL), or of a local SQLite file when it is not set. The
+key comes from INLUMEN_SECRET_ENCRYPTION_KEY or a key file that is created on
+first use (mode 0600). inlumen_api sets, lists and clears secrets but never
+reads their values back; only ``runtime_secret_environment`` decrypts them,
+for analytics_api to pass to a pipeline run as environment variables.
+The workspace comes from auth.auth_middleware.current_workspace_id.
+"""
 from __future__ import annotations
 
 import json
@@ -12,6 +22,7 @@ from sqlalchemy import create_engine, text
 
 from auth.auth_middleware import current_workspace_id
 from inlumen.contracts.node_parameters import normalize_secret_param_keys
+from inlumen.contracts.plugin_manifest import is_plugin_template
 
 
 _PARAMETER_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
@@ -107,6 +118,7 @@ def _engine():
 
 
 def normalize_parameter_name(value: Any) -> str:
+    """Return the stripped name; raises ValueError unless it is a letter or "_" followed by [A-Za-z0-9_.-]."""
     name = str(value or "").strip()
     if not _PARAMETER_NAME_RE.fullmatch(name):
         raise ValueError("invalid parameter name")
@@ -114,6 +126,11 @@ def normalize_parameter_name(value: Any) -> str:
 
 
 def runtime_secret_name(node_id: Any, parameter_name: Any) -> str:
+    """Return the environment variable name ``INLUMEN_SECRET_<NODE>_<PARAM>`` for a secret.
+
+    Characters other than letters and digits become "_". Raises ValueError
+    for an empty node id or an invalid parameter name.
+    """
     node_fragment = re.sub(r"[^A-Za-z0-9]+", "_", str(node_id or "")).upper().strip("_")
     parameter_fragment = (
         re.sub(r"[^A-Za-z0-9]+", "_", normalize_parameter_name(parameter_name))
@@ -126,6 +143,7 @@ def runtime_secret_name(node_id: Any, parameter_name: Any) -> str:
 
 
 def set_node_secret(node_id: Any, parameter_name: Any, value: Any) -> None:
+    """Encrypt and insert or replace one secret; raises ValueError for empty or invalid input."""
     clean_node_id = str(node_id or "").strip()
     if not clean_node_id:
         raise ValueError("node id is required")
@@ -157,6 +175,7 @@ def set_node_secret(node_id: Any, parameter_name: Any, value: Any) -> None:
 
 
 def delete_node_secret(node_id: Any, parameter_name: Any) -> bool:
+    """Delete one secret; returns True when a row was removed."""
     engine = _engine()
     with engine.begin() as connection:
         result = connection.execute(
@@ -175,6 +194,10 @@ def delete_node_secret(node_id: Any, parameter_name: Any) -> bool:
 
 
 def clear_node_secrets(node_id: Any | None = None) -> int:
+    """Delete the secrets of one node, or of the whole workspace when ``node_id`` is empty.
+
+    Returns the number of rows deleted.
+    """
     clean_node_id = str(node_id or "").strip()
     engine = _engine()
     parameters = {"workspace_id": current_workspace_id()}
@@ -201,6 +224,7 @@ def clear_node_secrets(node_id: Any | None = None) -> int:
 
 
 def configured_node_secrets(node_id: Any) -> list[str]:
+    """Return the sorted names (never the values) of the secrets set for a node."""
     engine = _engine()
     with engine.connect() as connection:
         rows = connection.execute(
@@ -242,10 +266,15 @@ def _node_secret_value(node_id: str, parameter_name: str) -> str | None:
         ) from exc
 
 
-def runtime_secret_environment(graph: Any) -> dict[str, str]:
+def _graph_secret_parameters(graph: Any):
+    """Yield (node_id, data, secret names) for each node of a pipeline graph.
+
+    Reads nodes from ``graph["nodes"]`` and ``graph["step_rows"][*]["step"]``;
+    a node's secret parameter names come from ``secret_params`` or
+    ``secret_params_json``.
+    """
     if not isinstance(graph, dict):
-        return {}
-    environment: dict[str, str] = {}
+        return
     raw_nodes = list(graph.get("nodes") or [])
     raw_nodes.extend(
         row.get("step")
@@ -266,11 +295,47 @@ def runtime_secret_environment(graph: Any) -> dict[str, str]:
                 parameters = decoded if isinstance(decoded, dict) else {}
             except (TypeError, ValueError):
                 parameters = {}
+        # An empty list means "no secrets" (a parameter marked "Not
+        # sensitive"); only a missing value lets the names be guessed.
+        declared = data.get("secret_params")
         secret_names = normalize_secret_param_keys(
-            data.get("secret_params") or data.get("secret_params_json"), parameters
+            declared if declared is not None else data.get("secret_params_json"), parameters
         )
+        yield node_id, data, secret_names
+
+
+def runtime_secret_environment(graph: Any) -> dict[str, str]:
+    """Return decrypted secrets of all nodes in a pipeline graph, keyed by ``runtime_secret_name``.
+
+    Nodes and secret names are read as in :func:`_graph_secret_parameters`.
+    Secrets that were never set are left out (:func:`missing_node_secrets`
+    lists them). Raises RuntimeError when a stored value cannot be decrypted
+    (for example after a key change).
+    """
+    environment: dict[str, str] = {}
+    for node_id, _data, secret_names in _graph_secret_parameters(graph):
         for name in secret_names:
             value = _node_secret_value(node_id, name)
             if value is not None:
                 environment[runtime_secret_name(node_id, name)] = value
     return environment
+
+
+def missing_node_secrets(graph: Any) -> list[dict[str, Any]]:
+    """The declared secret parameters of a graph that have no stored value.
+
+    Returns ``[{"node_id", "label", "names"}]`` in graph order. A step that
+    declares a secret parameter needs its value to run; a step imported from
+    a bundle is in this state, because a bundle never holds secret values.
+    Plugin steps are left out: their adapter checks which of the plugin's
+    secrets are required when the step runs. No value is decrypted.
+    """
+    missing = []
+    for node_id, data, secret_names in _graph_secret_parameters(graph):
+        if not node_id or not secret_names or is_plugin_template(data.get("template_label")):
+            continue
+        stored = set(configured_node_secrets(node_id))
+        names = [name for name in secret_names if name not in stored]
+        if names:
+            missing.append({"node_id": node_id, "label": str(data.get("label") or node_id), "names": names})
+    return missing

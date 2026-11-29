@@ -1,10 +1,21 @@
 # Release plan and roadmap
 
-Reviewed 2026-11-28. This page is the **proposed** plan for the release after
-Beta 6. Nothing in it is agreed yet: the open decisions are listed in
-[Decisions to take](#decisions-to-take). Earlier plans are kept for history:
-[Beta 6](releases/beta6/plan.md), [Beta 5](releases/beta5/plan.md),
-[Beta 3](releases/beta3/plan.md).
+Reviewed 2026-11-28; status updated 2026-11-29, when 1.0.0 was released.
+
+> **The current release is 1.0.0**, released on 2026-11-29
+> ([release notes](releases/v1.0.0/release-notes.md)). It followed the
+> release candidate `v1.0.0-rc.1`, tagged the same day, which replaced the
+> planned `v1.0.0-beta.7`. The plan, criteria and decisions are in the
+> [plan for the first stable release](stable-release-plan.md); the
+> candidate's release notes are in [`docs/releases/v1.0.0-rc.1/`](releases/v1.0.0-rc.1/release-notes.md).
+> This page is kept as the record of the plan for the release after Beta 6:
+> the features below are part of the candidate and of 1.0.0, and the
+> [decisions](#decisions-to-take) say which questions the decisions of the
+> stable plan answer. The rest of this page is kept as it was written before
+> the candidate.
+
+Earlier plans are kept for history: [Beta 6](releases/beta6/plan.md),
+[Beta 5](releases/beta5/plan.md), [Beta 3](releases/beta3/plan.md).
 
 ## Where we are
 
@@ -14,9 +25,12 @@ Beta 6. Nothing in it is agreed yet: the open decisions are listed in
 | `main` today | `705dc35` (merge of #235). Test suite, container images and deployment succeeded for each of the five merges of 2026-11-28: #233 (`36c336b`), #231 (`4ac75a6`), #232 (`605fa20`), #234 (`0d75bec`) and #235 (`705dc35`) |
 | Deployed instance | follows `main`: every merge is deployed after its tests pass |
 | Agents library | `inlumen-agents` 1.0.0b6 is built from the release commit but not on PyPI; the latest version there is 1.0.0b6.dev6 (checked 2026-11-28) |
-| Next release | proposed: `v1.0.0-beta.7`. No milestone, tag or release exists for it yet |
+| Next release | `v1.0.0-rc.1` (Decision 1 of the [stable plan](stable-release-plan.md#decisions)); `v1.0.0-beta.7` will not be made. No milestone, tag or release exists for it yet |
 
 ## Proposed milestone
+
+Replaced: the stable plan names one milestone, `v1.0.0` (Decision 15), which
+Roberto creates. The proposal below is kept as it was written.
 
 Name: **v1.0.0-beta.7 — Design from existing code and artifacts, faster edits**.
 The title was proposed before the tour (#234) was merged; whether it should name the tour is part of the first decision below.
@@ -88,6 +102,14 @@ the new features were merged without a full check (see
 
 ## Release gates
 
+These gates were written for Beta 7. They apply to the candidate
+`v1.0.0-rc.1` through criterion S11 of the
+[stable plan](stable-release-plan.md#s11-release-checks); the results on the
+candidate are written in its verification record
+(`docs/releases/v1.0.0-rc.1/verification.md`), not in the boxes below. For
+the candidate, the release notes and the compatibility statement are in
+`docs/releases/v1.0.0-rc.1/`, and the library version is 1.0.0rc1.
+
 Same gates as Beta 6, with the checks for the new features added. "Who" says
 what a check needs: **CI** runs by itself; **Local** needs a local stack and no
 model; **Model** needs a real model and so an API key; **VM** needs the
@@ -130,25 +152,30 @@ deployed instance; **Roberto** needs his account, his data or his decision.
 
 ## Decisions to take
 
-| Question | Proposal |
-|---|---|
-| Version and title | `v1.0.0-beta.7` — "Design from existing code and artifacts, faster edits" |
-| Date | No fixed date; tag when the release gates pass |
-| Gate issues | None. The proposal was written when #194, #195, #205 and #92 were open; all four are closed since 2026-11-28, with the points left listed above. Decide whether any of those points must be done before the tag |
-| Milestone | Create the milestone with the name above. Put the closed issues #98, #213, #222 and #224 in it. Decide whether #194, #195, #92 and #205, now closed, move to it or stay in their current milestones |
-| Upgrade from Beta 6 | Decide whether Beta 7 certifies an in-place upgrade or, like Beta 6, only reports what was checked |
-| Private tool network on the VM | Decide whether the deployed instance gets an `inlumen_tools` network. Without it, runs there behave as in Beta 6 |
-| Self-hosted model | Decide whether a measurement on the self-hosted model is needed before the tag. It was the open point of both #194 and #195 and was not done before they were closed |
-| Real usage of plain edits | Decide whether the stored chat messages may be read to measure the share of plain edits (#195, step 2, not done). They may hold personal data |
-| Tutorial (#92) | The tour of #234 is merged and deployed, without a specification beyond the issue text. Decide whether it ships in Beta 7 as it is |
+The owner delegated the open decisions of the
+[stable plan](stable-release-plan.md#decisions). The column
+"State" says which of its decisions answers each question. The questions that
+it does not answer are still open; they are not answered here.
 
-Raised by the work of 2026-11-28, also open:
+| Question | Proposal | State |
+|---|---|---|
+| Version and title | `v1.0.0-beta.7` — "Design from existing code and artifacts, faster edits" | Answered by Decision 1: the release is `v1.0.0-rc.1` |
+| Date | No fixed date; tag when the release gates pass | **Still open**: the stable plan sets no date |
+| Gate issues | None. The proposal was written when #194, #195, #205 and #92 were open; all four are closed since 2026-11-28, with the points left listed above. Decide whether any of those points must be done before the tag | **Still open**: the stable plan does not say whether any point left of #194, #195, #205 or #92 must be done before the tag |
+| Milestone | Create the milestone with the name above. Put the closed issues #98, #213, #222 and #224 in it. Decide whether #194, #195, #92 and #205, now closed, move to it or stay in their current milestones | Answered by Decision 15: one milestone `v1.0.0`, created by Roberto; the closed issues stay where they are |
+| Upgrade from Beta 6 | Decide whether Beta 7 certifies an in-place upgrade or, like Beta 6, only reports what was checked | Answered by Decision 3: one in-place upgrade of a Beta 6 installation with realistic data is checked and recorded |
+| Private tool network on the VM | Decide whether the deployed instance gets an `inlumen_tools` network. Without it, runs there behave as in Beta 6 | Answered by Decision 11: create it (the deploy script now creates it when it is missing) |
+| Self-hosted model | Decide whether a measurement on the self-hosted model is needed before the tag. It was the open point of both #194 and #195 and was not done before they were closed | Answered by Decision 6: not needed; the release states that it was measured with `openai/gpt-oss-120b` only |
+| Real usage of plain edits | Decide whether the stored chat messages may be read to measure the share of plain edits (#195, step 2, not done). They may hold personal data | Answered by Decision 12: no |
+| Tutorial (#92) | The tour of #234 is merged and deployed, without a specification beyond the issue text. Decide whether it ships in Beta 7 as it is | Answered by Decision 13: it ships as it is, with its limits in the release notes |
 
-| Question | What depends on it |
-|---|---|
-| Undo every turn that ends invalid after a flagged edit, without a repair round? | It would bound the model calls of a Flow behaviour switch (#194). It can also discard a compound edit that the repair round would have finished. Not decided and not implemented |
-| May a user leave the canvas invalid on purpose (#194, open question 2)? | Today every single edit that is not valid alone is undone |
-| Is a ServiceCraftBench run needed before the tag? | It was not run after #218 or #232; nothing may be tuned on it |
+Raised by the work of 2026-11-28, also open at the time:
+
+| Question | What depends on it | State |
+|---|---|---|
+| Undo every turn that ends invalid after a flagged edit, without a repair round? | It would bound the model calls of a Flow behaviour switch (#194). It can also discard a compound edit that the repair round would have finished. Not decided and not implemented | Answered by Decision 14: keep today's behaviour for 1.0.0 |
+| May a user leave the canvas invalid on purpose (#194, open question 2)? | Today every single edit that is not valid alone is undone | Answered by Decision 14: keep today's behaviour for 1.0.0 |
+| Is a ServiceCraftBench run needed before the tag? | It was not run after #218 or #232; nothing may be tuned on it | Answered by Decision 5: one run on the candidate, one repetition, nothing tuned on it |
 
 ## Steps that only Roberto can take
 
@@ -220,8 +247,11 @@ No issue is open for the items below; they are listed so that they are not lost.
 
 ## Towards 1.0
 
-A release candidate or stable 1.0 needs its own agreed compatibility and support
-scope; none is defined yet. The README lists four expected KPIs. No measurement
+The compatibility and support scope of 1.x is now defined in the
+[support and versioning policy](support-policy.md). Which KPIs are measured
+before 1.0.0 is Decision 4 of the [stable plan](stable-release-plan.md#decisions)
+(the deployment success rate only, on `evals/pipeline-intents`, one
+repetition). The README lists four expected KPIs. No measurement
 of them is recorded against a release so far:
 
 | KPI | Target in the README |
@@ -230,9 +260,6 @@ of them is recorded against a release so far:
 | Usability | Mean SUS score of at least 80 |
 | Deployment success rate | More than 90% of generated pipeline designs executable |
 | Compliance by design | Expert-confirmed successful refinement for more than 90% of mutations (with LexAlign) |
-
-Deciding which of these must be measured before 1.0, and on what data, is the
-first step towards a 1.0 plan.
 
 ## How this page is kept
 

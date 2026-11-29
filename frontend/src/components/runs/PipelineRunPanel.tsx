@@ -1,3 +1,9 @@
+/**
+ * Side panel that starts, follows and cancels background pipeline runs, and
+ * shows their stages, step events, logs and outputs. All server access goes
+ * through features/runs/pipelineRuns; the output preview is RunOutputViewer.
+ * It does not change the pipeline graph.
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { startPolling } from '@/lib/polling';
 import {
@@ -51,6 +57,7 @@ import {
   type PresentedRunOutput,
 } from '@/features/runs/runPresentation';
 import { RunOutputViewer } from '@/components/runs/RunOutputViewer';
+import { randomId } from '@/lib/randomId';
 import { cn } from '@/lib/utils';
 
 type StageState = 'pending' | 'active' | 'complete' | 'error';
@@ -67,8 +74,7 @@ const mergeRun = (runs: PipelineRunRecord[], next: PipelineRunRecord) => [
   ...runs.filter((run) => run.run_id !== next.run_id),
 ];
 
-const newIdempotencyKey = () =>
-  globalThis.crypto?.randomUUID?.() || `run-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+const newIdempotencyKey = () => randomId("run-");
 
 const formatDate = (value?: string | null) => {
   if (!value) return '';
@@ -169,6 +175,11 @@ const RunOutputRow = ({
   );
 };
 
+/**
+ * Run panel. Polls the run list every 5 s, the workload every 3 s, and the selected
+ * run with its events every 3 s while it is active (15 s when the tab is hidden).
+ * Follows runs started elsewhere through PIPELINE_RUN_STARTED_EVENT.
+ */
 export const PipelineRunPanel = () => {
   const [capabilities, setCapabilities] = useState<RunnerCapabilities | null>(null);
   const [runs, setRuns] = useState<PipelineRunRecord[]>([]);

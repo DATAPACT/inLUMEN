@@ -7,6 +7,9 @@ layer(base);
 
 @plugin 'tailwindcss-animate';
 
+/* The default theme is dark (:root) and `.light` switches to the light one; no
+   element gets a `.dark` class, so `dark:` utilities never apply. Do not use them:
+   put theme colours in the tokens below. */
 @custom-variant dark (&:is(.dark *));
 
 @utility container {
@@ -29,6 +32,8 @@ layer(base);
 
   --color-primary: hsl(var(--primary));
   --color-primary-foreground: hsl(var(--primary-foreground));
+  /* Primary as a text or icon colour on surfaces (text-primary-text). */
+  --color-primary-text: hsl(var(--primary-text));
 
   --color-secondary: hsl(var(--secondary));
   --color-secondary-foreground: hsl(var(--secondary-foreground));
@@ -47,6 +52,10 @@ layer(base);
 
   --color-card: hsl(var(--card));
   --color-card-foreground: hsl(var(--card-foreground));
+
+  /* Hover background of primary buttons (hover:bg-primary-hover), solid so that
+     the text keeps 4.5:1; a transparent bg-primary/90 mixed with the surface. */
+  --color-primary-hover: hsl(var(--primary-hover));
 
   --color-node: #232326;
   --color-node-highlight: #2a2a2e;
@@ -174,8 +183,12 @@ layer(base);
     --popover: 220 25% 15%;
     --popover-foreground: 210 20% 98%;
 
-    --primary: 250 80% 70%;
+    /* 64% lightness: white text on primary buttons reaches 4.77:1 (WCAG AA 4.5:1). */
+    --primary: 250 80% 64%;
     --primary-foreground: 0 0% 100%;
+    /* Text and icons in the primary colour on background, card, popover, muted and
+       secondary: 5.03:1 or more. --primary is too dark for that on dark surfaces. */
+    --primary-text: 250 80% 76%;
 
     --secondary: 220 30% 20%;
     --secondary-foreground: 210 20% 98%;
@@ -183,7 +196,8 @@ layer(base);
     --muted: 220 25% 20%;
     --muted-foreground: 220 10% 70%;
 
-    --accent: 250 80% 70%;
+    /* Hover and focus background with white text: 4.77:1. */
+    --accent: 250 80% 64%;
     --accent-foreground: 0 0% 100%;
 
     --destructive: 0 80% 60%;
@@ -195,6 +209,8 @@ layer(base);
     --ring: 250 80% 70%;
     --brand-foreground: 100 100% 71%;
     --success-foreground: 154 70% 68%;
+    /* Primary button hover, darker than --primary: white text 5.78:1. */
+    --primary-hover: 250 80% 60%;
 
     --radius: 0.5rem;
   }
@@ -209,8 +225,11 @@ layer(base);
     --popover: 0 0% 100%;
     --popover-foreground: 222 28% 13%;
 
-    --primary: 158 64% 35%;
+    /* 30% lightness: text on primary buttons reaches 4.92:1 (WCAG AA 4.5:1). */
+    --primary: 158 64% 30%;
     --primary-foreground: 160 45% 98%;
+    /* Text and icons in the primary colour on surfaces: 5.07:1 or more. */
+    --primary-text: 158 64% 27%;
 
     --secondary: 210 22% 93%;
     --secondary-foreground: 222 28% 13%;
@@ -218,7 +237,8 @@ layer(base);
     --muted: 210 22% 93%;
     --muted-foreground: 218 12% 42%;
 
-    --accent: 158 58% 38%;
+    /* Hover and focus background with --accent-foreground: 5.16:1. */
+    --accent: 158 58% 30%;
     --accent-foreground: 160 45% 98%;
 
     --destructive: 0 72% 50%;
@@ -230,6 +250,8 @@ layer(base);
     --ring: 158 58% 38%;
     --brand-foreground: 158 68% 28%;
     --success-foreground: 158 72% 24%;
+    /* Primary button hover, darker than --primary: --primary-foreground 6.11:1. */
+    --primary-hover: 158 64% 26%;
   }
 
   * {

@@ -1,3 +1,18 @@
+"""Implementation plans as the code generator uses them.
+
+An implementation plan (schema ``inlumen.implementation-plan@1``) says which
+runtime a node uses and, for a model node, which pinned model. This module
+holds the reviewed plans (faster-whisper speech recognition, RoBERTa
+sentiment, classical scikit-learn training), :func:`resolve_implementation_plan`
+to map a node to one of them, and the checks that
+:mod:`inlumen.codegen.task_profiles` and :mod:`inlumen.codegen.trusted_adapters`
+use on a resolved plan.
+
+:mod:`inlumen.contracts.model_plans` holds a separate copy of the plans and of
+the resolution, used by the contracts modules (for example when a step is
+stored). The two copies differ in details (for example the
+``resolution.source`` names and the handling of ``kind``).
+"""
 from __future__ import annotations
 
 from typing import Any
@@ -8,6 +23,9 @@ IMPLEMENTATION_PLAN_SCHEMA = "inlumen.implementation-plan@1"
 QUALITY_POLICY_SCHEMA = "inlumen.quality-policy@1"
 MODEL_ARTIFACT_POLICY_SCHEMA = "inlumen.model-artifact-policy@1"
 
+# How a pinned model reaches a node: downloaded from Hugging Face before
+# deployment, checked by a SHA-256 tree hash, and read at run time from
+# INLUMEN_MODEL_ROOT with the network off.
 LOCAL_MODEL_ARTIFACT_POLICY: dict[str, Any] = {
     "schema_version": MODEL_ARTIFACT_POLICY_SCHEMA,
     "acquisition": "deployment-preflight",
@@ -70,8 +88,9 @@ FASTER_WHISPER_PLAN: dict[str, Any] = {
         "vad_filter": True,
         "vad_parameters": {"min_silence_duration_ms": 500},
         "condition_on_previous_text": True,
-        # Preserve CPU capacity for Dagster and adjacent pipeline services.
-        # Users can override this without changing the pinned model plan.
+        # Leaves CPU capacity for Dagster and the other pipeline services.
+        # The trusted adapter reads INLUMEN_ASR_CPU_THREADS to override it
+        # without a change to the pinned plan.
         "cpu_threads": 2,
         "num_workers": 1,
     },
@@ -170,6 +189,20 @@ def resolve_implementation_plan(
     Whether the node trains a model follows from its declared outputs (an
     artifact or output port of kind model) when it declares any; `trains_model`
     states it outright. Only a node that declares nothing is judged by its words.
+
+    A training node gets :data:`CLASSICAL_ML_PLAN`, unless its label or
+    description asks for a heavy model (transformer, PyTorch, BERT, ...); then
+    its proposal is kept. Otherwise the label (or, without one, the
+    description) is checked in this order: a report gets an empty plan when its
+    proposal names a reviewed adapter and keeps the proposal otherwise;
+    sentiment gets :data:`ROBERTA_SENTIMENT_PLAN`; speech recognition gets
+    :data:`FASTER_WHISPER_PLAN`. When none matches, the label together with
+    the proposal's task, domain, adapter, framework and model id is checked
+    for sentiment and speech recognition. Any other proposal is returned as a
+    copy. The sentiment and speech plans keep the proposal's ``device`` (auto,
+    cpu or cuda) and the ``inference_parameters`` they know; the classical
+    plan keeps its task, domain, a known ``estimator_family`` and the
+    ``inference_parameters`` it knows.
     """
     candidate = dict(plan) if isinstance(plan, dict) else {}
     if trains_model is None:
@@ -226,6 +259,12 @@ def _resolve_plan(
 
 
 def trusted_adapter_id(plan: Any) -> str:
+    """The plan's adapter id when it is one of the two reviewed adapters, else "".
+
+    The reviewed adapters are ``faster-whisper`` and
+    ``transformers-roberta-sentiment``; the plan must also carry the
+    implementation-plan schema version.
+    """
     candidate = plan if isinstance(plan, dict) else {}
     adapter_id = str(candidate.get("adapter_id") or "").strip()
     if candidate.get("schema_version") != IMPLEMENTATION_PLAN_SCHEMA:
@@ -236,6 +275,11 @@ def trusted_adapter_id(plan: Any) -> str:
 
 
 def model_plan_requires_exact_model(plan: Any) -> bool:
+    """Whether generated code must load exactly the plan's ``model_id``.
+
+    True when the plan names a model and either uses a reviewed adapter or is
+    a resolved ``trusted_heavy_model`` plan.
+    """
     candidate = plan if isinstance(plan, dict) else {}
     model_id = str(candidate.get("model_id") or "").strip()
     if not model_id:

@@ -1,3 +1,10 @@
+"""Per-session agent state (the AutoGen team checkpoint) of the pipeline editor.
+
+The state is stored in the ``chat_sessions`` table when ``DATABASE_URL`` is
+set, otherwise as JSON files under ``CHAT_STATE_DIR``. Rows and files are
+scoped to the workspace of the current request (auth.auth_middleware).
+User-visible messages are kept in chat.conversations, not here.
+"""
 from __future__ import annotations
 
 import json
@@ -10,6 +17,7 @@ from typing import Any
 from sqlalchemy import create_engine, text
 
 from auth.auth_middleware import current_workspace_id
+from workspaces.workspace_paths import contained_path, safe_workspace_id
 from workspaces.workspace_store import LOCAL_WORKSPACE_ID
 
 
@@ -58,17 +66,29 @@ def _engine():
 
 
 def state_file(session_id: str) -> Path:
+    """Return the state file path of a session in the current workspace.
+
+    Creates the workspace directory. Raises ValueError for an unsafe session
+    id and workspaces.workspace_paths.UnsafeWorkspacePath (400) for an unsafe
+    workspace id.
+    """
     workspace_id = current_workspace_id()
-    workspace_dir = (
-        STATE_DIR
-        if workspace_id == LOCAL_WORKSPACE_ID
-        else STATE_DIR / "chat-sessions" / workspace_id
-    )
-    workspace_dir.mkdir(parents=True, exist_ok=True)
-    return workspace_dir / f"{_session_id(session_id)}.json"
+    filename = f"{_session_id(session_id)}.json"
+    if workspace_id == LOCAL_WORKSPACE_ID:
+        path = contained_path(STATE_DIR, filename)
+    else:
+        path = contained_path(
+            STATE_DIR, "chat-sessions", safe_workspace_id(workspace_id), filename
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def load_state_from_disk(session_id: str) -> Any:
+    """Return the stored agent state of a session, or None if there is none.
+
+    Reads the database when ``DATABASE_URL`` is set, otherwise the file.
+    """
     session_id = _session_id(session_id)
     if _database_url():
         engine = _engine()
@@ -91,6 +111,7 @@ def load_state_from_disk(session_id: str) -> Any:
 
 
 def save_state_to_disk(session_id: str, team_state: Any) -> None:
+    """Store the agent state of a session as JSON, replacing an older one."""
     session_id = _session_id(session_id)
     encoded = json.dumps(team_state, ensure_ascii=False)
     if _database_url():
@@ -118,6 +139,7 @@ def save_state_to_disk(session_id: str, team_state: Any) -> None:
 
 
 def clear_state_from_disk(session_id: str) -> None:
+    """Delete the stored agent state of a session; no error if there is none."""
     session_id = _session_id(session_id)
     if _database_url():
         engine = _engine()
@@ -150,7 +172,9 @@ def clear_workspace_chat_states() -> int:
     # directories can be cleared in bulk without touching unrelated state.
     if workspace_id == LOCAL_WORKSPACE_ID:
         return 0
-    directory = STATE_DIR / "chat-sessions" / workspace_id
+    directory = contained_path(
+        STATE_DIR, "chat-sessions", safe_workspace_id(workspace_id)
+    )
     removed = 0
     if directory.is_dir():
         for path in directory.glob("*.json"):

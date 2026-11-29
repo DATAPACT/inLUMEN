@@ -35,6 +35,8 @@ COLLECT_TEMPLATE = "collect"
 
 
 class Connection(NamedTuple):
+    """One graph edge between two node ports."""
+
     source: str
     source_port: str
     target: str
@@ -42,26 +44,36 @@ class Connection(NamedTuple):
 
 
 class MapScope(NamedTuple):
+    """One resolved scope: the Map and Collect node ids and the body node ids.
+
+    ``body`` lists the per-item steps in dependency order (ties sorted by id).
+    """
+
     map: str
     collect: str
     body: list[str]
 
 
 class ScopeIssue(NamedTuple):
+    """A broken scope rule: a stable ``code``, a user-facing message and the node it concerns."""
+
     code: str
     message: str
     node_id: str
 
 
 def template_key(value: object) -> str:
+    """Lower-case a template label and collapse its whitespace, for comparison."""
     return " ".join(str(value or "").strip().lower().split())
 
 
 def is_map(template: object) -> bool:
+    """Whether a Flow template label names a Parallel Map (case and spacing ignored)."""
     return template_key(template) == MAP_TEMPLATE
 
 
 def is_collect(template: object) -> bool:
+    """Whether a Flow template label names a Collect (case and spacing ignored)."""
     return template_key(template) == COLLECT_TEMPLATE
 
 
@@ -70,7 +82,15 @@ def map_scopes(
     connections: Iterable[Connection],
     labels: dict[str, str] | None = None,
 ) -> tuple[list[MapScope], list[ScopeIssue]]:
-    """Resolve every Parallel Map's scope; ``templates`` maps node id -> Flow template."""
+    """Resolve every Parallel Map's scope; ``templates`` maps node id -> Flow template.
+
+    ``connections`` are edges as :class:`Connection` or 4-tuples
+    ``(source, source_port, target, target_port)``. ``labels`` (node id ->
+    label) only make the messages readable. Returns the scopes and the rule
+    violations found (see the module docstring for the rules). A Map that
+    reaches no Collect, or more than one, gets an issue and no scope. Nothing is
+    raised for an invalid graph.
+    """
     labels = labels or {}
     edges = [Connection(*item) for item in connections]
     outgoing: dict[str, list[Connection]] = {}
@@ -202,6 +222,8 @@ def map_scopes(
 
 
 def _topological(body: list[str], edges: list[Connection]) -> list[str]:
+    # Kahn's algorithm with ties sorted by id; nodes left on a cycle are
+    # appended in their original order.
     members = set(body)
     indegree = {node: 0 for node in body}
     for edge in edges:

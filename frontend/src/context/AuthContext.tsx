@@ -1,3 +1,9 @@
+/**
+ * Sign-in provider for the app. With auth disabled it gives a fixed local session.
+ * With auth enabled it gets a token from Keycloak, or from the parent window when
+ * embedded in an iframe, checks it against GET /api/session, and sets the API token,
+ * active workspace and workspace storage scope. Renders nothing else until ready.
+ */
 import React, { useEffect, useRef, useState } from 'react';
 import Keycloak from 'keycloak-js';
 import {
@@ -13,6 +19,12 @@ import { SessionInitializationError, sessionResponseError } from '@/lib/sessionE
 import { AuthSessionContext, LOCAL_SESSION, type AuthSession } from './authSession';
 import { setWorkspaceStorageScope } from '@/lib/workspaceStorage';
 
+/**
+ * Provides AuthSessionContext to its children and shows a full-page message while
+ * signing in, signing out, or after an error. Children are re-mounted when the user
+ * or active workspace changes. In Keycloak mode the token is checked every 30 s and
+ * refreshed when it expires within 60 s.
+ */
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [ready, setReady] = useState(!AUTH_ENABLED);
   const [error, setError] = useState<string | null>(null);

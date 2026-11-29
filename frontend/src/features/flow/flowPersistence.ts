@@ -1,3 +1,9 @@
+/**
+ * API client for the saved pipeline: graph nodes and edges, versions, workspace clear,
+ * provenance exports and code generation runs. Each function makes one backend request
+ * through apiFetch, which adds auth and, for graph writes, the If-Match revision.
+ * Does not touch React state or the canvas, and does not show toasts; callers handle errors.
+ */
 import { rememberGraphRead, persistenceEpoch } from "./persistenceState";
 import { Connection, Edge, Node } from 'reactflow';
 import { apiFetch } from '@/lib/apiFetch';
@@ -11,8 +17,10 @@ import {
   pickBackendUpdatableProps,
 } from '@/features/nodes/nodeSchema';
 
+/** Version uid of the Main pipeline. */
 export const MAIN_PIPELINE_VERSION_UID = 'main';
 
+/** Graph as stored for a pipeline version; extra backend fields are kept as they are. */
 export type PipelineVersionGraph = {
   updated_at?: string | null;
   nodes?: Node[];
@@ -21,6 +29,7 @@ export type PipelineVersionGraph = {
   [key: string]: unknown;
 };
 
+/** Version metadata returned by the versions endpoints. Timestamps are ISO strings. */
 export type PipelineVersionSummary = {
   uid: string;
   name: string;
@@ -36,16 +45,19 @@ export type PipelineVersionSummary = {
   pipeline_updated_at?: string | null;
 };
 
+/** Result of restoring a version: its metadata, its graph and the restored file references. */
 export type PipelineVersionRestore = {
   version: PipelineVersionSummary;
   graph: PipelineVersionGraph;
   file_restore?: Array<Record<string, unknown>>;
 };
 
+/** Result of copying a version to Main; `source_version` is the version that was copied. */
 export type PipelineVersionSetMainResult = PipelineVersionRestore & {
   source_version?: PipelineVersionSummary;
 };
 
+/** Result of clearing the workspace: counts of deleted items and the new, empty Main graph. */
 export type PipelineWorkspaceClearResult = {
   status?: string;
   message?: string;
@@ -62,6 +74,7 @@ export type PipelineWorkspaceClearResult = {
   run_cleanup?: Record<string, unknown>;
 };
 
+/** Pipeline-level version label, description and active version uid. */
 export type PipelineOverviewMetadata = {
   version?: string;
   description?: string;
@@ -70,9 +83,12 @@ export type PipelineOverviewMetadata = {
   updated_at?: string | null;
 };
 
+/** Code generation mode, sent as `generation_mode`; the default is "validated". */
 export type PipelineScriptGenerationMode = "draft" | "validated";
+/** Which steps get new code: only missing or changed ones, the selected ones, or all. */
 export type PipelineScriptGenerationScope = "missing_changed" | "selected" | "all";
 
+/** Code status of one step before generation: whether its code is current and who owns it. */
 export type PipelineGenerationPreflightNode = {
   flow_id: string;
   label: string;
@@ -84,6 +100,7 @@ export type PipelineGenerationPreflightNode = {
   validation_status?: string;
 };
 
+/** Backend plan for a generation run: target, reused and protected steps, and available sample data. */
 export type PipelineGenerationPreflight = {
   scope: PipelineScriptGenerationScope;
   nodes: PipelineGenerationPreflightNode[];
@@ -112,6 +129,7 @@ export type PipelineGenerationPreflight = {
   };
 };
 
+/** Options for a code generation request. Missing values get the defaults in buildPipelineGenerationPayload. */
 export type PipelineScriptGenerationOptions = {
   mode?: PipelineScriptGenerationMode;
   scope?: PipelineScriptGenerationScope;
@@ -128,6 +146,7 @@ export type PipelineScriptGenerationOptions = {
   userInstruction?: string;
 };
 
+/** Progress and validation result of one step in a generation run. */
 export type PipelineGenerationRunStep = {
   flow_id?: string;
   status?: string;
@@ -140,6 +159,7 @@ export type PipelineGenerationRunStep = {
   } | null;
 };
 
+/** Progress of a generation run: per-step results, stage timings (ms) and token usage. */
 export type PipelineGenerationRun = {
   run_id?: string;
   status?: string;
@@ -162,6 +182,7 @@ export type PipelineGenerationRun = {
   } | null;
 };
 
+/** Background generation job as returned by /api/pipeline/generation-runs. Durations are in ms. */
 export type PipelineGenerationJob = {
   run_id?: string;
   status?: string;
@@ -196,6 +217,7 @@ export type PipelineGenerationJob = {
   timing_interrupted?: boolean;
 };
 
+/** Prompt text that describes the pipeline for use with an external coding tool. */
 export type ExternalRuntimePrompt = {
   prompt: string;
   filename?: string;
@@ -203,6 +225,7 @@ export type ExternalRuntimePrompt = {
   input_policy?: "user_supplied" | string;
 };
 
+/** Creates a node on the server with its editable properties and position. Logs and rethrows on error. */
 export const addNodeToBackend = async (node: Node) => {
   try {
     const nodeType = normalizeType(node.data?.type);
@@ -227,6 +250,7 @@ export const addNodeToBackend = async (node: Node) => {
   }
 };
 
+/** Saves the canvas position of one node. Logs a warning and rethrows on error. */
 export const updateNodePositionInBackend = async (node: Node) => {
   try {
     const response = await apiFetch(`${INLUMEN_API_URL}/api/graph/nodes/position`, {
@@ -245,6 +269,7 @@ export const updateNodePositionInBackend = async (node: Node) => {
   }
 };
 
+/** Creates an edge between two nodes, including the source and target ports when given. Rethrows on error. */
 export const addEdgeToBackend = async (
   sourceNode: Node,
   targetNode: Node,
@@ -273,6 +298,7 @@ export const addEdgeToBackend = async (
   }
 };
 
+/** Deletes the edge between two nodes (matched by ports). Throws if the server deleted nothing. */
 export const deleteEdgeFromBackend = async (
   sourceNode: Node,
   targetNode: Node,
@@ -303,6 +329,7 @@ export const deleteEdgeFromBackend = async (
   return result;
 };
 
+/** Deletes one node by flow id. Logs and rethrows on error. */
 export const deleteNodeFromBackend = async (nodeId: string) => {
   try {
     const response = await apiFetch(
@@ -318,6 +345,7 @@ export const deleteNodeFromBackend = async (nodeId: string) => {
   }
 };
 
+/** Deletes all nodes of the current graph on the server. Logs and rethrows on error. */
 export const clearBackendGraph = async () => {
   try {
     const response = await apiFetch(`${INLUMEN_API_URL}/api/graph/nodes`, {
@@ -332,6 +360,7 @@ export const clearBackendGraph = async () => {
   }
 };
 
+/** Last update time of the saved pipeline as an ISO string, or null. */
 export const fetchPipelineUpdatedAt = async (): Promise<string | null> => {
   const res = await apiFetch(`${INLUMEN_API_URL}/api/pipeline/updated-at`, { method: "GET" });
   if (!res.ok) throw new Error("Failed to fetch pipeline updated_at");
@@ -339,6 +368,7 @@ export const fetchPipelineUpdatedAt = async (): Promise<string | null> => {
   return data?.updated_at ?? null;
 };
 
+/** Reads the saved graph and records its revision (see rememberGraphRead) for later writes. */
 export const fetchPipelineGraph = async () => {
   const epoch = persistenceEpoch();
   const res = await apiFetch(`${INLUMEN_API_URL}/api/pipeline/graph`, { method: "GET" });
@@ -348,6 +378,7 @@ export const fetchPipelineGraph = async () => {
   return graph;
 };
 
+/** Lists the saved versions; returns [] when the response has no list. */
 export const fetchPipelineVersions = async (): Promise<PipelineVersionSummary[]> => {
   const res = await apiFetch(`${INLUMEN_API_URL}/api/pipeline/versions`, { method: "GET" });
   if (!res.ok) {
@@ -358,6 +389,7 @@ export const fetchPipelineVersions = async (): Promise<PipelineVersionSummary[]>
   return Array.isArray(data?.versions) ? data.versions : [];
 };
 
+/** Saves the given graph as a new named version. Throws if the response has no version uid. */
 export const savePipelineVersion = async (
   name: string,
   graph: PipelineVersionGraph,
@@ -378,6 +410,7 @@ export const savePipelineVersion = async (
   return data.version;
 };
 
+/** Saves the given graph as the Main version. Throws if the response has no version uid. */
 export const savePipelineMain = async (
   graph: PipelineVersionGraph,
 ): Promise<PipelineVersionSummary> => {
@@ -397,6 +430,35 @@ export const savePipelineMain = async (
   return data.version;
 };
 
+/** The server refused an autosave because the named version is no longer the active one (409). */
+export class InactiveVersionError extends Error {
+  constructor(message: string, readonly activeVersionUid: string | null) { super(message); }
+}
+
+/** Reads the stored graph of one version without changing anything; null when the version does not exist. */
+export const fetchPipelineVersionGraph = async (versionUid: string): Promise<PipelineVersionGraph | null> => {
+  const res = await apiFetch(
+    `${INLUMEN_API_URL}/api/pipeline/versions/graph?uid=${encodeURIComponent(versionUid)}`,
+    { method: "GET" },
+  );
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Failed to read pipeline version (${res.status})`);
+  const data = await res.json().catch(() => ({}));
+  return data?.graph && Array.isArray(data.graph.nodes) ? data.graph : { nodes: [], edges: [] };
+};
+
+/** Reads the pipeline overview: version name, description and active version uid. */
+export const fetchPipelineOverviewMetadata = async (): Promise<PipelineOverviewMetadata> => {
+  const res = await apiFetch(`${INLUMEN_API_URL}/api/pipeline/overview`, { method: "GET" });
+  if (!res.ok) throw new Error(`Failed to fetch overview (${res.status})`);
+  return res.json().catch(() => ({}));
+};
+
+/**
+ * Saves the given graph into the version with this uid and name. Throws
+ * InactiveVersionError when the server says that version is not active (409),
+ * and an Error when the response has no version uid.
+ */
 export const savePipelineActiveVersion = async (
   graph: PipelineVersionGraph,
   versionUid: string,
@@ -407,6 +469,15 @@ export const savePipelineActiveVersion = async (
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ graph, uid: versionUid, name: versionName }),
   });
+  if (res.status === 409) {
+    const problem = await res.json().catch(() => ({}));
+    if (problem?.code === "inactive_version") {
+      throw new InactiveVersionError(
+        typeof problem.error === "string" ? problem.error : "The version is no longer active.",
+        typeof problem.active_version_uid === "string" ? problem.active_version_uid : null,
+      );
+    }
+  }
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
     throw new Error(`Failed to save active pipeline version (${res.status}): ${txt}`);
@@ -418,6 +489,7 @@ export const savePipelineActiveVersion = async (
   return data.version;
 };
 
+/** Saves the pipeline version label, description and active version uid. */
 export const updatePipelineOverviewMetadata = async (
   metadata: {
     version: string;
@@ -441,6 +513,7 @@ export const updatePipelineOverviewMetadata = async (
   return res.json().catch(() => ({}));
 };
 
+/** Loads a saved version as the current graph on the server and returns its graph. */
 export const restorePipelineVersion = async (
   versionUid: string,
 ): Promise<PipelineVersionRestore> => {
@@ -460,6 +533,7 @@ export const restorePipelineVersion = async (
   return data as PipelineVersionRestore;
 };
 
+/** Copies a saved version into Main on the server and returns the new Main graph. */
 export const setPipelineVersionAsMain = async (
   versionUid: string,
 ): Promise<PipelineVersionSetMainResult> => {
@@ -479,6 +553,7 @@ export const setPipelineVersionAsMain = async (
   return data as PipelineVersionSetMainResult;
 };
 
+/** Deletes a saved version. */
 export const deletePipelineVersion = async (
   versionUid: string,
 ): Promise<{ deleted_uid?: string; remaining_count?: number; pipeline_updated_at?: string | null }> => {
@@ -494,6 +569,10 @@ export const deletePipelineVersion = async (
   return res.json().catch(() => ({}));
 };
 
+/**
+ * Clears the whole workspace on the server (graph, versions, files, runs, provenance)
+ * and resets the given chat session. Cannot be undone. Returns the empty Main graph.
+ */
 export const clearPipelineWorkspace = async (
   chatSessionId?: string | null,
 ): Promise<PipelineWorkspaceClearResult> => {
@@ -513,6 +592,7 @@ export const clearPipelineWorkspace = async (
   return data as PipelineWorkspaceClearResult;
 };
 
+/** Downloads the provenance PDF report, for one version when a uid is given. */
 export const fetchProvenanceReport = async (
   versionUid?: string | null,
 ): Promise<Blob> => {
@@ -529,6 +609,7 @@ export const fetchProvenanceReport = async (
   return res.blob();
 };
 
+/** Downloads the provenance as PROV-O JSON-LD, for one version when a uid is given. */
 export const fetchProvenanceProvO = async (
   versionUid?: string | null,
 ): Promise<Blob> => {
@@ -545,6 +626,7 @@ export const fetchProvenanceProvO = async (
   return res.blob();
 };
 
+/** Restores an undo or redo snapshot on the server and records one provenance event for it. */
 export const restoreBackendGraphHistory = async (
   graph: PipelineVersionGraph,
   direction: "undo" | "redo",
@@ -562,6 +644,7 @@ export const restoreBackendGraphHistory = async (
   return res.json().catch(() => ({}));
 };
 
+/** Replaces the saved graph with the given nodes, edges and optional settings. */
 export const rebuildBackendFromFlow = async (
   nodes: Node[],
   edges: Edge[],
@@ -575,6 +658,10 @@ export const rebuildBackendFromFlow = async (
   return response.json();
 };
 
+/**
+ * Saves an accepted AI graph proposal, but only if the server graph still has
+ * `expectedGraphRevision`. On a 409 conflict it throws a message asking for a new proposal.
+ */
 export const applyPipelineGraphPreview = async (
   graph: PipelineVersionGraph,
   versionUid: string,
@@ -626,6 +713,7 @@ const buildPipelineGenerationPayload = (
   };
 };
 
+/** Asks the server which steps a generation run would change, without generating code. */
 export const preparePipelineScriptGeneration = async (
   options: Pick<
     PipelineScriptGenerationOptions,
@@ -654,6 +742,7 @@ export const preparePipelineScriptGeneration = async (
   return response.json();
 };
 
+/** Builds a prompt that describes the pipeline for an external coding tool. */
 export const prepareExternalRuntimePrompt = async (
   highLevelPrompt = "",
 ): Promise<ExternalRuntimePrompt> => {
@@ -684,6 +773,10 @@ export const prepareExternalRuntimePrompt = async (
   return response.json();
 };
 
+/**
+ * Generates step code in one blocking request. Throws if no LLM configuration is given;
+ * on a server error the thrown Error carries the response body in `payload`.
+ */
 export const generatePipelineScripts = async (
   activeChatbotConfig?: ChatbotConfig,
   options: PipelineScriptGenerationOptions = {},
@@ -711,6 +804,10 @@ export const generatePipelineScripts = async (
   return response.json();
 };
 
+/**
+ * Starts code generation as a background job and returns it; poll it with
+ * fetchPipelineScriptGenerationRun. Errors carry the response body in `payload`.
+ */
 export const startPipelineScriptGenerationRun = async (
   activeChatbotConfig?: ChatbotConfig,
   options: PipelineScriptGenerationOptions = {},
@@ -738,6 +835,7 @@ export const startPipelineScriptGenerationRun = async (
   return response.json();
 };
 
+/** Lists the most recent generation jobs, at most `limit`. */
 export const listPipelineScriptGenerationRuns = async (
   limit = 20,
 ): Promise<PipelineGenerationJob[]> => {
@@ -761,6 +859,7 @@ export const listPipelineScriptGenerationRuns = async (
   return Array.isArray(payload?.runs) ? payload.runs : [];
 };
 
+/** Deletes the generation run history on the server. */
 export const clearPipelineScriptGenerationRuns = async (): Promise<void> => {
   const response = await apiFetch(
     `${INLUMEN_API_URL}/api/pipeline/generation-runs`,
@@ -780,6 +879,7 @@ export const clearPipelineScriptGenerationRuns = async (): Promise<void> => {
   }
 };
 
+/** Reads the current state of one generation job. Errors carry the response body in `payload`. */
 export const fetchPipelineScriptGenerationRun = async (
   runId: string,
 ): Promise<PipelineGenerationJob> => {
@@ -803,6 +903,7 @@ export const fetchPipelineScriptGenerationRun = async (
   return response.json();
 };
 
+/** Cancels a generation job and returns its final state. Errors carry the response body in `payload`. */
 export const cancelPipelineScriptGenerationRun = async (
   runId: string,
 ): Promise<PipelineGenerationJob> => {
@@ -826,6 +927,10 @@ export const cancelPipelineScriptGenerationRun = async (
   return response.json();
 };
 
+/**
+ * Resumes a generation job to repair code, from `flowId` when given, using the
+ * code generation model. Throws if no LLM configuration is given.
+ */
 export const resumePipelineScriptGenerationRun = async (
   runId: string,
   activeChatbotConfig?: ChatbotConfig,
@@ -950,6 +1055,7 @@ const formatPipelineGenerationError = (
   return lines.join("\n");
 };
 
+/** Uploads a pipeline source file. Does not throw on a server error; it only logs a warning. */
 export const uploadPipelineSourceFile = async (file: File): Promise<void> => {
   const form = new FormData();
   form.append("file", file);

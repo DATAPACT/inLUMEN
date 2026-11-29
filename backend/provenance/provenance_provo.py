@@ -1,3 +1,9 @@
+"""Convert recorded provenance into W3C PROV-O JSON-LD documents.
+
+``build_prov_o_jsonld`` describes the edit history of one pipeline version;
+``build_run_prov_o_jsonld`` the lineage of one pipeline run. Both are pure
+functions over payloads built by inlumen_api; they do no I/O.
+"""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -131,12 +137,20 @@ def _agent_definition(actor: str, agent_id: str, operator_id: str) -> dict[str, 
 
 
 def provenance_prov_o_filename(version_name: str | None, version_uid: str | None) -> str:
+    """Return a download file name (``.jsonld``) from the version name, uid or ``main``."""
     label = _text(version_name, _text(version_uid, "main")).lower()
     safe = "".join(ch if ch.isalnum() else "-" for ch in label).strip("-")
     return f"inlumen-provenance-{safe or 'main'}.jsonld"
 
 
 def build_prov_o_jsonld(payload: dict[str, Any]) -> dict[str, Any]:
+    """Describe a version's edit history as a PROV-O bundle.
+
+    ``payload`` holds ``pipeline``, ``version`` and ``events`` (oldest
+    first). Each event becomes an activity that turns the previous pipeline
+    state into the next one; the last state is the version itself. User
+    queries in event details become entities attributed to the operator.
+    """
     pipeline = payload.get("pipeline") if isinstance(payload.get("pipeline"), dict) else {}
     version = payload.get("version") if isinstance(payload.get("version"), dict) else {}
     events = payload.get("events") if isinstance(payload.get("events"), list) else []
@@ -179,6 +193,7 @@ def build_prov_o_jsonld(payload: dict[str, Any]) -> dict[str, Any]:
     _set_time(initial_state, "generatedAtTime", version.get("created_at"))
     graph.append(initial_state)
 
+    # One agent node per distinct actor; added to the graph at the end.
     agents: dict[str, dict[str, Any]] = {}
     previous_state_id = initial_state_id
 
@@ -198,6 +213,8 @@ def build_prov_o_jsonld(payload: dict[str, Any]) -> dict[str, Any]:
                 _agent_definition("manual", operator_id, operator_id),
             )
 
+        # The state after the last event uses the version IRI, so the chain
+        # of states ends at the version entity.
         is_last_event = index == len(normalized_events) - 1
         next_state_id = (
             version_id
@@ -273,6 +290,7 @@ def build_prov_o_jsonld(payload: dict[str, Any]) -> dict[str, Any]:
         graph.extend([activity, state])
         previous_state_id = next_state_id
 
+    # Without events, the version is linked directly to the initial state.
     if not normalized_events:
         version_node = _typed_node(
             version_id,
@@ -341,6 +359,7 @@ def build_run_prov_o_jsonld(run: dict[str, Any]) -> dict[str, Any]:
     entities: dict[str, dict[str, Any]] = {}
 
     def entity(digest: str, path: str, size: Any = None) -> str:
+        """Return the IRI of the artifact with this digest, adding its node once."""
         entity_id = f"{BASE_IRI}artifact:sha256:{digest}"
         node = entities.setdefault(
             entity_id, _typed_node(entity_id, "prov:Entity", "inlumen:RunArtifact")

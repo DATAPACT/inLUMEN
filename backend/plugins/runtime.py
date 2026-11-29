@@ -1,4 +1,10 @@
-"""Build the deterministic runtime (main.py + contracts) for plugin-backed steps."""
+"""Build the deterministic runtime (main.py + contracts) for plugin-backed steps.
+
+The generated main.py is the text of adapter_runtime.py with its
+``PLUGIN_SPEC`` line replaced by the step's specification. The specification
+never holds secret values; the adapter reads those from the environment at
+run time.
+"""
 from __future__ import annotations
 
 import json
@@ -23,7 +29,12 @@ ADAPTER_VALUE_NAMES = ("operation", "timeout", "output_filename", "output_mode")
 
 
 def plugin_runtime_spec(step: dict[str, Any], manifest: dict[str, Any]) -> dict[str, Any]:
-    """Pinned, secret-free specification embedded into the plugin adapter."""
+    """Pinned, secret-free specification embedded into the plugin adapter.
+
+    Keeps only declared parameter values that are not secret or sensitive and
+    not empty. Raises ValueError when the step type does not match the plugin
+    or ``output_mode`` is not allowed.
+    """
     kind = str(step.get("type") or "").strip().lower()
     if kind != manifest["step_type"]:
         raise ValueError(
@@ -80,6 +91,10 @@ def enrich_mode(spec: dict[str, Any]) -> bool:
 
 
 def plugin_main_source(spec: dict[str, Any]) -> str:
+    """Return the adapter source with ``spec`` embedded as JSON on the PLUGIN_SPEC line.
+
+    Raises RuntimeError when adapter_runtime.py no longer has the marker line.
+    """
     template = ADAPTER_TEMPLATE_PATH.read_text(encoding="utf-8")
     lines = template.splitlines(keepends=True)
     embedded = json.dumps(json.dumps(spec, sort_keys=True))

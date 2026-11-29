@@ -1,10 +1,21 @@
+"""Resolve LLM settings from requests and build AutoGen model clients.
+
+Request configs may select the shared application LLM
+(llm.application_llm) or a saved credential (llm.llm_credential_store).
+Request rules per model and URL come from inlumen.llm_requests, clients from
+inlumen.llm_autogen. The API key is never logged or shown in repr.
+"""
+import logging
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
 
 from autogen_core.models import ChatCompletionClient
+from flask_setup import mask_credentials
 from llm.application_llm import application_llm_request_config
 from inlumen.llm_requests import request_policy
 from inlumen.llm_autogen import OpenAIResponsesClient, ProviderAwareChatClient as OpenAIChatCompletionClient
+
+LOGGER = logging.getLogger(__name__)
 
 # OpenAI-compatible LLM providers. The app no longer starts or depends on a
 # local Ollama daemon; cloud and on-prem endpoints are selected by base URL.
@@ -34,6 +45,8 @@ OPENROUTER_MODEL_ALIASES = {
 
 @dataclass(frozen=True)
 class LLMConfig:
+    """Resolved settings for one model endpoint; ``max_tokens`` None means the provider default."""
+
     provider: str
     model: str
     base_url: str
@@ -103,6 +116,12 @@ def _raw_config_value(raw: Mapping[str, Any], *keys: str) -> Any:
 
 
 def resolve_llm_config(raw_config: Optional[Mapping[str, Any]] = None) -> LLMConfig:
+    """Build an LLMConfig from a request config with camel or snake case keys.
+
+    Without an inline key, reads the saved credential of the current
+    workspace. Raises ValueError when provider, model, base URL or key is
+    missing; request_policy may also reject the model and URL.
+    """
     raw = application_llm_request_config(raw_config or {})
     provider = _normalize_provider(
         raw.get("provider") or raw.get("llm_provider") or raw.get("providerName")
@@ -206,6 +225,7 @@ def resolve_llm_config(raw_config: Optional[Mapping[str, Any]] = None) -> LLMCon
 
 
 def llm_config_from_payload(payload: Mapping[str, Any]) -> LLMConfig:
+    """Resolve the payload's ``llm_config`` mapping, or the payload itself if there is none."""
     raw_config = payload.get("llm_config")
     if isinstance(raw_config, Mapping):
         return resolve_llm_config(raw_config)
@@ -213,6 +233,7 @@ def llm_config_from_payload(payload: Mapping[str, Any]) -> LLMConfig:
 
 
 def model_info(llm_config: LLMConfig) -> dict:
+    """Return the AutoGen ``model_info`` capability flags of a config."""
     return {
         "vision": llm_config.supports_vision,
         "function_calling": llm_config.supports_function_calling,
@@ -227,6 +248,11 @@ def select_model_client(
     *,
     parallel_tool_calls: Optional[bool] = None,
 ) -> ChatCompletionClient:
+    """Create the chat client for a config: a Responses API client or a chat completions client.
+
+    OpenRouter requests get attribution headers and, if set, a provider
+    allow-list. No network call is made here.
+    """
     resolved_config = llm_config or resolve_llm_config()
     kwargs: dict[str, Any] = {
         "model": resolved_config.model,
@@ -267,14 +293,15 @@ def select_model_client(
 
 
 def log_llm_selection(prefix: str, llm_config: LLMConfig) -> None:
+    """Log provider, model, URL (credentials in it masked) and limits at INFO; never the key."""
     openrouter_route = (
         f", openrouter_provider_only={','.join(llm_config.openrouter_provider_only)}"
         if llm_config.openrouter_provider_only
         else ""
     )
-    print(
+    LOGGER.info(
         f"[llm_config.py] {prefix}: provider={llm_config.provider}, "
-        f"model={llm_config.model}, base_url={llm_config.base_url}"
+        f"model={llm_config.model}, base_url={mask_credentials(str(llm_config.base_url or ''))}"
         f"{f', max_tokens={llm_config.max_tokens}' if llm_config.max_tokens is not None else ''}"
         f"{openrouter_route}"
     )

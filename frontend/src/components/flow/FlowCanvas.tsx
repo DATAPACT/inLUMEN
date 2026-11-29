@@ -1,3 +1,9 @@
+/**
+ * The pipeline editor canvas: renders the graph with ReactFlow and keeps it in
+ * step with the backend (load, polling, per-edit writes, undo and redo).
+ * It also owns the code generation, version save, validation and import dialogs.
+ * Pure helpers live in features/flow; add new logic there rather than here.
+ */
 import { GraphSaveStatus } from '@/components/flow/GraphSaveStatus';
 import { TaskPackageHelp } from '@/components/properties/TaskPackageHelp';
 import { checkTaskPackages, taskPackageFolder, taskDisplayName, taskConnections, copyExternalPrompt, pipelinePackageIssues, PackageImportError, importTaskPackages as commitTaskPackages, type PackageReport } from '@/features/flow/taskPackages';
@@ -31,6 +37,8 @@ import { PortDisplayContext } from '@/features/nodes/PortDisplayContext';
 import { toast } from 'sonner';
 import { cn } from "@/lib/utils";
 import { FlowCanvasActionsPanel } from '@/components/flow/FlowCanvasActionsPanel';
+import { CanvasContextMenu } from '@/components/flow/CanvasContextMenu';
+import { useCanvasContextMenu } from '@/components/flow/useCanvasContextMenu';
 import {
   addEdgeToBackend,
   addNodeToBackend,
@@ -53,6 +61,7 @@ import {
   type PipelineGenerationPreflight,
   type PipelineScriptGenerationMode,
   type PipelineScriptGenerationScope,
+  MAIN_PIPELINE_VERSION_UID,
   rebuildBackendFromFlow,
   savePipelineVersion,
   updateNodePositionInBackend,
@@ -67,9 +76,10 @@ import {
   type NormalizedGraph,
 } from '@/features/flow/flowGraph';
 import { createProjectDocument, projectDocumentToGraph } from '@/features/flow/projectIr';
-import { artifactKindLabel, designFromArtifact, isArtifactFile, isArtifactJson, needsModelConsent, type ArtifactDesign, type CodeZipConsentRequest } from '@/features/flow/designFromArtifact';
+import { artifactKindLabel, designFromArtifact, isArtifactFile, isArtifactJson, needsModelConsent, secretsToEnterMessage, withSecretsToEnter, type ArtifactDesign, type CodeZipConsentRequest } from '@/features/flow/designFromArtifact';
 import { CodeImportConsentDialog, ImportSummaryDialog } from './ArtifactImportDialogs';
 import { attachBundleFiles, attachSourceFiles } from '@/features/flow/bundleAttachments';
+import { findMissingFiles, missingFilesMessage, withoutMissingFiles } from '@/features/flow/importFileCheck';
 import {
   effectiveGenerationStatus,
   GENERATION_TERMINAL_STATUSES,
@@ -89,7 +99,6 @@ import {
   type ValidationIssue,
 } from '@/features/flow/flowValidation';
 import { normalizeNodePorts, normalizeType } from '@/features/nodes/nodeSchema';
-import { uploadNodeFile } from '@/features/nodes/nodePersistence';
 import { remapSubpipelineParentEdges } from '@/features/flow/subpipeline';
 import { checkConnection, effectivePortType, inferOutputTypes } from '@/features/flow/portTypes';
 import {
@@ -122,6 +131,9 @@ import {
   Loader2,
   Zap,
 } from 'lucide-react';
+import { hasUploadedSampleData, getSnapshotFileRef } from '@/features/flow/canvasNodeFiles';
+import { modeToGenerationOptions, generationFailureMessage, failedGenerationStep, generationStageLabel, generationStatusLabel, formatGenerationCost, formatGenerationTokens } from '@/features/flow/generationDisplay';
+import { graphLayoutSignature, GRAPH_HISTORY_LIMIT, GRAPH_HISTORY_COALESCE_MS, type GraphHistorySnapshot, normalizeViewport, cleanHistoryNodes, cleanHistoryEdges, graphHistorySignature, graphHistoryFingerprint, buildGraphHistorySnapshot } from '@/features/flow/graphHistory';
 
 // Start existing workspaces in Details too: the old key persisted Compact
 // automatically. Explicit choices made after this change remain remembered.
@@ -130,13 +142,19 @@ const PORT_DETAILS_STORAGE_KEY = 'inlumen-show-port-details-v2';
 interface FlowCanvasProps {
   onNodeSelect: (node: Node | null, options?: { openInspector?: boolean }) => void;
   onNodesChange?: (nodes: Node[]) => void;
-  onRemoveNode?: (nodeId: string) => void;
   onRemoveEdge?: (edgeId: string) => void;
   isLightMode?: boolean;
   activeChatbotConfig?: ChatbotConfig;
   pipelinePrompt?: string;
   onVersionSaved?: (version: PipelineVersionSummary) => void;
   onCanvasEdited?: () => void;
+  /**
+   * Runs before an import replaces the canvas: saves pending edits into the
+   * active version and throws when that fails (the import then stops). When a
+   * saved version is open, returns a function that undoes the import: Main
+   * gets back its earlier content and that version is opened again.
+   */
+  onBeforeImport?: () => Promise<(() => Promise<void>) | null>;
   onActiveVersionChange?: (versionUid: string) => void;
   onActiveVersionNameChange?: (versionName: string) => void;
   onPipelineDescriptionChange?: (description: string) => void;
@@ -147,6 +165,12 @@ interface FlowCanvasProps {
   onPreviewGraphChangesChange?: (enabled: boolean) => void;
 }
 
+/**
+ * Imperative handle of FlowCanvas, used by the workspace page (pages/Index.tsx).
+ * updateNode and replaceCurrentGraph record an undo step first; syncFromBackend does
+ * so only when it is given a graph that differs from the canvas.
+ * restoreGraphLocally applies a graph in the browser only and records none.
+ */
 export interface FlowCanvasRef {
   updateNode: (
     id: string,
@@ -157,10 +181,12 @@ export interface FlowCanvasRef {
     graphData?: unknown,
     options?: { fitView?: boolean },
   ) => Promise<NormalizedGraph>;
+  /** Apply a graph without writing it; polling is paused for backendSyncPauseMs (default 35000 ms). */
   restoreGraphLocally: (
     graphData: unknown,
     backendSyncPauseMs?: number,
   ) => NormalizedGraph;
+  /** Stop polling from replacing the canvas for durationMs (default 35000 ms). */
   pauseBackendSync: (durationMs?: number) => void;
   replaceCurrentGraph: (graphData: unknown) => Promise<NormalizedGraph>;
   getCurrentGraph: () => AgentGraphSnapshot;
@@ -171,48 +197,10 @@ export interface FlowCanvasRef {
   addLibraryNode: (nodeData: LibraryNodeInput) => string;
 }
 
+/** A component library item to place on the canvas: the ReactFlow node type and its initial data. */
 export type LibraryNodeInput = { type: string; data: Record<string, unknown> & { type?: string } };
 
 let nodeId = 1;
-
-const CODEGEN_RUNTIME_FILENAMES = new Set([
-  "main.py",
-  "requirements.txt",
-  "inlumen.task.json",
-  "node-manifest.json",
-  "validation-report.json",
-]);
-
-const isCodegenRuntimeFile = (filename: unknown) => {
-  const normalized = String(filename || "").trim();
-  const lower = normalized.toLowerCase();
-  return CODEGEN_RUNTIME_FILENAMES.has(lower)
-    || lower.startsWith("dockerfile.")
-    || [".py", ".pyi", ".sh", ".bash", ".js", ".mjs", ".cjs", ".ts", ".tsx"]
-      .some((suffix) => lower.endsWith(suffix));
-};
-
-const nodeFiles = (node: Node): Array<{ filename?: string; name?: string } | string> => {
-  const raw = Array.isArray(node.data?.file_buckets)
-    ? node.data.file_buckets
-    : Array.isArray(node.data?.files)
-      ? node.data.files
-      : [];
-  return raw as Array<{ filename?: string; name?: string } | string>;
-};
-
-const hasUploadedSampleData = (nodes: Node[]) =>
-  nodes.some((node) =>
-    nodeFiles(node).some((file) => {
-      const filename = typeof file === "string" ? file : file.filename || file.name;
-      return Boolean(filename && !isCodegenRuntimeFile(filename));
-    }),
-  );
-
-const graphLayoutSignature = (graphNodes: Node[]) => graphNodes
-  .map((node) => `${node.id}:${Math.round(node.position.x)}:${Math.round(node.position.y)}`)
-  .sort()
-  .join("|");
 
 type TaskPackageReview = { archive: File; report: PackageReport };
 
@@ -237,253 +225,23 @@ const generationModeOptions: Array<{
   },
 ];
 
-const modeToGenerationOptions = (
-  mode: PipelineScriptGenerationMode,
-  hasInputFiles: boolean,
-) => {
-  if (mode === "draft") {
-    return {
-      mode,
-      includeSampleData: false,
-      validationMode: "static" as const,
-      generationStrategy: "single_pass" as const,
-      allowDeterministicFallback: false,
-      repairAttempts: 0,
-    };
-  }
-  return {
-    mode,
-    includeSampleData: hasInputFiles,
-    validationMode: "pipeline_sample" as const,
-    generationStrategy: "single_pass" as const,
-    allowDeterministicFallback: false,
-    repairAttempts: 4,
-  };
-};
-
 const ACTIVE_GENERATION_RUN_STORAGE_KEY = "inlumen-active-codegen-run-id";
 
-const generationFailureMessage = (job: PipelineGenerationJob) => {
-  const runError = Array.isArray(job.generation_run?.errors)
-    ? job.generation_run?.errors.find((item) => typeof item === "string")
-    : undefined;
-  return (
-    job.error ||
-    runError ||
-    job.persistence?.reason ||
-    "Pipeline script generation did not complete successfully."
-  );
-};
-
-const failedGenerationStep = (job: PipelineGenerationJob | null) => {
-  const steps = job?.generation_run?.steps || [];
-  const failed = steps.filter((step) =>
-    ["invalid", "failed"].includes(String(step.status || "").toLowerCase()),
-  );
-  return failed.length === 1 ? failed[0] : undefined;
-};
-
-const generationStageLabel = (stage: unknown) => {
-  const key = String(stage || "pending").toLowerCase();
-  const labels: Record<string, string> = {
-    pending: "waiting",
-    preparing_nodes: "preparing nodes",
-    generating: "generating node code",
-    static_validation: "running static validation",
-    replaying: "replaying validated package",
-    pipeline_planning: "planning pipeline",
-    pipeline_generation: "generating canonical pipeline",
-    pipeline_validation: "validating canonical pipeline",
-    pipeline_repair: "repairing canonical pipeline",
-    dependency_validation: "validating dependencies",
-    dependency_installation: "installing dependencies",
-    sandbox_execution: "executing sample in sandbox",
-    node_compilation: "extracting independent nodes",
-    compiled_independent_bundle: "complete",
-    reused_validated_bundle: "reused validated package",
-    validated_cache_hit: "reused validated result",
-    complete: "complete",
-    cancelled: "cancelled",
-  };
-  return labels[key] || key.replace(/_/g, " ");
-};
-
-const generationStatusLabel = (status: unknown) => {
-  const key = String(status || "running").toLowerCase();
-  return {
-    queued: "Queued",
-    running: "In progress",
-    valid: "Validated",
-    invalid: "Validation failed",
-    failed: "Failed",
-    cancelled: "Stopped",
-  }[key] || key.replace(/_/g, " ");
-};
-
-const formatGenerationCost = (cost: number | null | undefined) => {
-  if (typeof cost !== "number" || !Number.isFinite(cost)) return "Not reported";
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: cost > 0 && cost < 0.01 ? 4 : 2,
-    maximumFractionDigits: cost > 0 && cost < 0.0001 ? 8 : cost > 0 && cost < 0.01 ? 6 : 2,
-  }).format(cost);
-};
-
-const formatGenerationTokens = (tokens: number | null | undefined) => {
-  if (typeof tokens !== "number" || !Number.isFinite(tokens)) return "Not reported";
-  return new Intl.NumberFormat("en-US").format(tokens);
-};
-
-const getSnapshotFileRef = (file: unknown, nodeIdValue: string) => {
-  if (typeof file === "string") return file;
-  if (typeof File !== "undefined" && file instanceof File) return file.name;
-  if (file && typeof file === "object") {
-    const entry = file as { filename?: unknown; name?: unknown; bucket?: unknown; role?: unknown; snapshot_bucket?: unknown; snapshot_object?: unknown };
-    const filename = typeof entry.filename === "string"
-      ? entry.filename
-      : typeof entry.name === "string"
-        ? entry.name
-        : "";
-    if (!filename) return null;
-    const bucket = typeof entry.bucket === "string" && entry.bucket.trim()
-      ? entry.bucket.trim()
-      : undefined;
-    const role = entry.role === "code" || entry.role === "data" ? entry.role : undefined;
-    return { filename, ...(bucket ? { bucket } : {}), ...(role ? { role } : {}),
-      ...(typeof entry.snapshot_bucket === "string" && typeof entry.snapshot_object === "string"
-        ? { snapshot_bucket: entry.snapshot_bucket, snapshot_object: entry.snapshot_object } : {}) };
-  }
-  return null;
-};
-
-const GRAPH_HISTORY_LIMIT = 25;
-const GRAPH_HISTORY_COALESCE_MS = 1200;
-
-type GraphViewport = { x: number; y: number; zoom: number };
-
-type GraphHistorySnapshot = {
-  nodes: Node[];
-  edges: Edge[];
-  viewport: GraphViewport;
-  updated_at: string | null;
-  signature: string;
-  coalesceKey?: string;
-  timestamp: number;
-};
-
-const cloneGraphValue = <T,>(value: T): T => {
-  if (typeof globalThis.structuredClone === "function") {
-    return globalThis.structuredClone(value);
-  }
-  return JSON.parse(JSON.stringify(value)) as T;
-};
-
-const normalizeViewport = (viewport: unknown): GraphViewport => {
-  const candidate = viewport && typeof viewport === "object"
-    ? viewport as Partial<GraphViewport>
-    : {};
-  return {
-    x: Number.isFinite(Number(candidate.x)) ? Number(candidate.x) : 0,
-    y: Number.isFinite(Number(candidate.y)) ? Number(candidate.y) : 0,
-    zoom: Number.isFinite(Number(candidate.zoom)) ? Number(candidate.zoom) : 1,
-  };
-};
-
-const normalizeForHistorySignature = (value: unknown): unknown => {
-  if (typeof File !== "undefined" && value instanceof File) {
-    return {
-      name: value.name,
-      size: value.size,
-      type: value.type,
-      lastModified: value.lastModified,
-    };
-  }
-  if (Array.isArray(value)) {
-    return value.map(normalizeForHistorySignature);
-  }
-  if (value && typeof value === "object") {
-    return Object.keys(value as Record<string, unknown>)
-      .sort()
-      .reduce<Record<string, unknown>>((acc, key) => {
-        acc[key] = normalizeForHistorySignature((value as Record<string, unknown>)[key]);
-        return acc;
-      }, {});
-  }
-  return value ?? null;
-};
-
-const cleanHistoryNodes = (nodes: Node[]): Node[] =>
-  cloneGraphValue(nodes).map((node) => ({
-    ...node,
-    selected: false,
-    dragging: false,
-  }));
-
-const cleanHistoryEdges = (edges: Edge[]): Edge[] =>
-  cloneGraphValue(edges).map((edge) => ({
-    ...edge,
-    selected: false,
-  }));
-
-const graphHistorySignature = (nodes: Node[], edges: Edge[]) => JSON.stringify({
-  nodes: nodes.map((node) => ({
-    id: String(node.id),
-    type: node.type ?? null,
-    position: {
-      x: Number.isFinite(Number(node.position?.x)) ? Number(node.position?.x) : 0,
-      y: Number.isFinite(Number(node.position?.y)) ? Number(node.position?.y) : 0,
-    },
-    data: normalizeForHistorySignature(node.data || {}),
-  })),
-  edges: edges.map((edge) => ({
-    id: edge.id ?? "",
-    source: String(edge.source || ""),
-    target: String(edge.target || ""),
-    sourceHandle: edge.sourceHandle ?? null,
-    targetHandle: edge.targetHandle ?? null,
-    type: edge.type ?? null,
-    data: normalizeForHistorySignature(edge.data || {}),
-  })),
-});
-
-const graphHistoryFingerprint = (signature: string) => {
-  let hash = 2166136261;
-  for (let index = 0; index < signature.length; index += 1) {
-    hash ^= signature.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return `fnv1a-${(hash >>> 0).toString(16).padStart(8, "0")}`;
-};
-
-const buildGraphHistorySnapshot = (
-  nodes: Node[],
-  edges: Edge[],
-  viewport: unknown,
-  updatedAt: string | null,
-): GraphHistorySnapshot => {
-  const cleanNodes = cleanHistoryNodes(nodes);
-  const cleanEdges = cleanHistoryEdges(edges);
-  return {
-    nodes: cleanNodes,
-    edges: cleanEdges,
-    viewport: normalizeViewport(viewport),
-    updated_at: updatedAt,
-    signature: graphHistorySignature(cleanNodes, cleanEdges),
-    timestamp: Date.now(),
-  };
-};
-
+/**
+ * The pipeline canvas. Must be rendered inside a ReactFlowProvider (see WrappedFlowCanvas).
+ * Side effects: loads and polls the backend graph, writes each edit to the backend,
+ * and keeps nodes, edges and the port display choice in workspace storage.
+ */
 export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
   onNodeSelect,
   onNodesChange,
-  onRemoveNode,
   onRemoveEdge,
   isLightMode,
   activeChatbotConfig,
   pipelinePrompt,
   onVersionSaved,
   onCanvasEdited,
+  onBeforeImport,
   onActiveVersionChange,
   onActiveVersionNameChange,
   onPipelineDescriptionChange,
@@ -1104,7 +862,6 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     }
   }, [fetchGraphAndApply, generationJob, markLocalWrite]);
 
-  // Expose updateNode 
   const updateNode = useCallback((
     id: string,
     data: Record<string, unknown>,
@@ -1236,7 +993,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
         delete data.connected_ports;
         if (Array.isArray(data.files)) {
           data.files = data.files
-            .map((file: unknown) => getSnapshotFileRef(file, node.id))
+            .map((file: unknown) => getSnapshotFileRef(file))
             .filter(Boolean);
         }
         return {
@@ -1690,7 +1447,6 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
       setEdges((eds) => addEdge(params, eds));
       onCanvasEdited?.();
 
-      // Find the actual Node objects
       if (!sourceNode || !targetNode) {
         console.warn("[FlowCanvas.tsx] Could not find source/target nodes for edge creation.");
         return;
@@ -1732,6 +1488,8 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     selectedNodeIdRef.current = null;
     onNodeSelect(null);
   }, [onNodeSelect]);
+
+  const contextMenu = useCanvasContextMenu(reactFlowWrapper);
 
   const onDragOver = useCallback((event: React.DragEvent) => {
     event.preventDefault();
@@ -2009,20 +1767,51 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     afterSave?: () => Promise<string[]>,
   ) => {
     const normalizedImport = projectDocumentToGraph(flowData);
-    const importedNodes = normalizedImport.nodes;
+    const declaredNodes = withSecretsToEnter(normalizedImport.nodes, artifact?.secrets_to_enter);
+    // Files named by the design that are not in this installation (a Project
+    // JSON of another installation) are left out before anything changes.
+    const missingFiles = await findMissingFiles(declaredNodes);
+    const importedNodes = withoutMissingFiles(declaredNodes, missingFiles);
+    const leftOut = missingFilesMessage(missingFiles);
     const importedEdges = normalizedImport.edges;
-    // The import replaces the canvas at once; the toast offers the way back.
     const replacedSteps = nodes.length;
-    const undoImport = replacedSteps > 0
-      ? { label: 'Undo', onClick: () => { void undoGraphChange(); } }
-      : undefined;
     const replaced = replacedSteps > 0
       ? ` It replaced ${replacedSteps} step${replacedSteps === 1 ? '' : 's'}.`
       : '';
+    // Pending edits still belong to the active version: they are saved first,
+    // and the import stops (nothing changed) when that fails. When a saved
+    // version was open, this also returns how to undo the import truthfully.
+    const restoreBeforeImport = (await onBeforeImport?.()) || null;
     pushHistorySnapshot();
-    onCanvasEdited?.();
+    const importUndoDepth = undoStackRef.current.length;
+    // The import replaces the canvas at once; the toast offers the way back.
+    const undoImport = replacedSteps > 0 || restoreBeforeImport
+      ? {
+        label: 'Undo',
+        onClick: () => {
+          if (!restoreBeforeImport) {
+            // Main was active: the history snapshot is Main's earlier content.
+            void undoGraphChange();
+            return;
+          }
+          // A saved version was open: Main gets back its earlier content and
+          // that version is opened again. The import's history step is used up.
+          if (undoStackRef.current.length === importUndoDepth) undoStackRef.current.pop();
+          syncHistoryAvailability();
+          void restoreBeforeImport().then(
+            () => toast.success('Undo applied', { description: 'The version that was open before the import is open again, and Main has its earlier content.' }),
+            (error: unknown) => toast.error('Undo failed', { description: error instanceof Error ? error.message : 'The state before the import could not be restored.' }),
+          );
+        },
+      }
+      : undefined;
     markLocalWrite(1200); // avoid immediate poll-refresh
     await rebuildBackendFromFlow(importedNodes, importedEdges);
+    // The backend saves a whole graph as the working state and makes Main the
+    // active version. The canvas follows before the next autosave, so the
+    // import is never written into a saved version that was active.
+    onActiveVersionChange?.(MAIN_PIPELINE_VERSION_UID);
+    onCanvasEdited?.();
     setNodes(importedNodes);
     setEdges(importedEdges);
     nodeId = getNextNumericNodeId(importedNodes, 1);
@@ -2038,8 +1827,10 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
           ...artifact,
           notes: artifact.kind === 'code-zip' ? [...artifact.notes, ...notes] : [...notes, ...artifact.notes],
         };
-        // The attachments changed the saved graph; show them on the canvas.
+        // The attachments changed the saved graph; show them on the canvas
+        // and save the working state again, now with the attached files.
         await syncFromBackend();
+        onCanvasEdited?.();
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'unknown error';
         const failed = `The files were not attached (${reason}).`;
@@ -2056,14 +1847,14 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
       toast.success(`Design imported from ${artifactKindLabel(artifact.kind)}`, {
         description: `${artifact.step_count} steps and ${artifact.connection_count} connections.`
           + (artifact.kind === 'code-zip' ? ' Inferred by the model: check each step.' : '') + attached
-          + replaced,
+          + secretsToEnterMessage(artifact.secrets_to_enter) + leftOut + replaced,
         action: { label: 'Details', onClick: () => setImportSummary(summary) },
         cancel: undoImport,
         duration: 12000,
       });
     } else {
       toast.success('Project JSON imported', {
-        description: 'The Pipeline IR was migrated and the design state was reconstructed.' + replaced,
+        description: 'The Pipeline IR was migrated and the design state was reconstructed.' + leftOut + replaced,
         cancel: undoImport,
         duration: undoImport ? 12000 : undefined,
       });
@@ -2254,6 +2045,11 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
         onConnect={onConnect}
         onNodeClick={onNodeClick}
         onPaneClick={onPaneClick}
+        onNodeContextMenu={contextMenu.onNodeContextMenu}
+        onEdgeContextMenu={contextMenu.onEdgeContextMenu}
+        onSelectionContextMenu={contextMenu.onSelectionContextMenu}
+        // Delete and Backspace are handled by useCanvasContextMenu, only on the canvas.
+        deleteKeyCode={null}
         onInit={setReactFlowInstance}
         onDrop={onDrop}
         onDragOver={onDragOver}
@@ -2369,6 +2165,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
           onPreviewGraphChangesChange={onPreviewGraphChangesChange}
         />
       </ReactFlow>
+      <CanvasContextMenu {...contextMenu.menuProps} />
       </PortDisplayContext.Provider>
 
       <input
@@ -2713,7 +2510,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
                             disabled={disabled}
                             className="mt-1"
                           />
-                          <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                          <Icon className="mt-0.5 h-4 w-4 shrink-0 text-primary-text" />
                           <span className="grid gap-1">
                             <span className="font-medium">{option.title}</span>
                             <span className="text-sm font-normal text-muted-foreground">{option.description}</span>
@@ -2726,7 +2523,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
 
                 {generationPreflight && generationPreflight.protected_count > 0 && (
                   <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-                    <p className="font-medium text-amber-600 dark:text-amber-300">
+                    <p className="font-medium text-amber-600">
                       {generationPreflight.protected_count} package{generationPreflight.protected_count === 1 ? " contains" : "s contain"} user-owned code
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
@@ -3050,16 +2847,17 @@ interface WrappedFlowCanvasProps extends FlowCanvasProps {
   flowCanvasRef?: React.RefObject<FlowCanvasRef>;
 }
 
+/** FlowCanvas inside its own ReactFlowProvider; the ref is passed as the flowCanvasRef prop. */
 export const WrappedFlowCanvas = ({
   onNodeSelect,
   onNodesChange,
-  onRemoveNode,
   onRemoveEdge,
   isLightMode,
   activeChatbotConfig,
   pipelinePrompt,
   onVersionSaved,
   onCanvasEdited,
+  onBeforeImport,
   onActiveVersionChange,
   onActiveVersionNameChange,
   onPipelineDescriptionChange,
@@ -3075,13 +2873,13 @@ export const WrappedFlowCanvas = ({
       ref={flowCanvasRef}
       onNodeSelect={onNodeSelect}
       onNodesChange={onNodesChange}
-      onRemoveNode={onRemoveNode}
       onRemoveEdge={onRemoveEdge}
       isLightMode={isLightMode}
       activeChatbotConfig={activeChatbotConfig}
       pipelinePrompt={pipelinePrompt}
       onVersionSaved={onVersionSaved}
       onCanvasEdited={onCanvasEdited}
+      onBeforeImport={onBeforeImport}
       onActiveVersionChange={onActiveVersionChange}
       onActiveVersionNameChange={onActiveVersionNameChange}
       onPipelineDescriptionChange={onPipelineDescriptionChange}

@@ -1,3 +1,13 @@
+"""In-process client of the Neo4j graph app (graph.neo4j_api).
+
+Requests do not go over the network: dispatch_graph_request runs them through
+the Flask test client of neo4j_api.app (local_api_client.dispatch_flask_request).
+Callers are the gateway (inlumen_api, public_api, analytics_api,
+generators.routes, chat.chat_routes) and the pipeline agent. The helpers
+forward the caller's Authorization header and the workspace of the current
+Flask request, so the graph app applies the same authentication and
+workspace scope as for a direct call.
+"""
 import asyncio
 import logging
 
@@ -64,6 +74,15 @@ def dispatch_graph_request(
     internal_workspace_id: str | None = None,
     preview_cleanup: bool = False,
 ) -> LocalApiResponse:
+    """Run one request against the graph app in this process and return its response.
+
+    ``query_capability`` (workspace_queries.INTERNAL_QUERY_CAPABILITY) unlocks
+    /neo4j_run_query. ``internal_workspace_id`` makes the request use that
+    workspace instead of the caller's, and ``preview_cleanup`` lets
+    /neo4j_clear_pipeline_workspace also delete the workspace revision row.
+    These values travel in the WSGI environ, so a browser cannot set them.
+    Errors are not raised; check ``ok`` or call ``raise_for_status``.
+    """
     return dispatch_flask_request(
         _neo4j_app(),
         backend_path,
@@ -87,6 +106,7 @@ def _neo4j_app():
 
 
 def check_graph_health() -> bool:
+    """Return True when /health of the graph app answers 2xx or 3xx."""
     return dispatch_graph_request("health").ok
 
 
@@ -95,6 +115,11 @@ def update_pipeline_overview(
     payload: dict,
     authorization: str | None = None,
 ) -> LocalApiResponse:
+    """POST ``payload`` to /neo4j_update_pipeline_overview in the current workspace.
+
+    ``_graph_backend`` is ignored. The response is returned without raising
+    on an error status.
+    """
     workspace_id = _request_workspace_id()
     return dispatch_graph_request(
         "neo4j_update_pipeline_overview",
@@ -109,7 +134,11 @@ async def fetch_pipeline_graph(
     authorization: str | None = None,
     workspace_id: str | None = None,
 ) -> dict:
-    """Fetch the current pipeline nodes, files and flows from Neo4j."""
+    """Fetch the current pipeline nodes, files and flows from Neo4j.
+
+    ``workspace_id``, when given, replaces the caller's workspace. Raises
+    RuntimeError when the request fails or answers an error status.
+    """
     api_name = "in-process Neo4j adapter"
     try:
         request_workspace_id = _request_workspace_id()
@@ -135,7 +164,11 @@ async def fetch_pipeline_versions(
     include_graph: bool = False,
     authorization: str | None = None,
 ) -> list[dict]:
-    """Fetch available pipeline versions, optionally including each saved graph."""
+    """Fetch available pipeline versions, optionally including each saved graph.
+
+    Returns an empty list when the answer has no ``versions`` list. Raises
+    RuntimeError when the request fails or answers an error status.
+    """
     params = {"include_graph": "true"} if include_graph else None
     api_name = "in-process Neo4j adapter"
     try:
@@ -166,7 +199,11 @@ async def sync_backend_to_canvas_graph(
     authorization: str | None = None,
     workspace_id: str | None = None,
 ) -> dict:
-    """Make Neo4j match the visible canvas graph before an agent turn."""
+    """Make Neo4j match the visible canvas graph before an agent turn.
+
+    Steps and connections not in ``graph`` are deleted (/neo4j_sync_graph).
+    Raises RuntimeError when the request fails or answers an error status.
+    """
     payload = {"graph": graph}
     if active_version_uid:
         payload["active_version_uid"] = active_version_uid
@@ -201,7 +238,11 @@ async def save_active_pipeline_version(
     authorization: str | None = None,
     workspace_id: str | None = None,
 ) -> dict:
-    """Persist the current live graph into the requested active pipeline version."""
+    """Persist the current live graph into the requested active pipeline version.
+
+    Also copies the graph's files into version snapshots in MinIO
+    (/neo4j_save_pipeline_active_version). Raises RuntimeError on failure.
+    """
     payload = {
         "graph": graph,
         "uid": active_version_uid,
@@ -233,7 +274,10 @@ async def clear_preview_workspace(
     workspace_id: str,
     authorization: str | None = None,
 ) -> dict:
-    """Delete an isolated agent preview graph and its temporary revision row."""
+    """Delete an isolated agent preview graph and its temporary revision row.
+
+    Raises RuntimeError when the request fails or answers an error status.
+    """
     try:
         request_workspace_id = _request_workspace_id()
         loop = asyncio.get_event_loop()
@@ -255,7 +299,10 @@ async def clear_preview_workspace(
 
 
 def record_applied_preview_tool_calls(tool_calls: dict, authorization: str | None = None) -> None:
-    """Write an accepted preview turn's tool calls to the current workspace's provenance."""
+    """Write an accepted preview turn's tool calls to the current workspace's provenance.
+
+    Synchronous. Raises local_api_client.LocalApiHTTPError on an error status.
+    """
     from workspaces.workspace_queries import INTERNAL_QUERY_CAPABILITY
     response = dispatch_graph_request(
         "neo4j_run_query",
@@ -273,12 +320,22 @@ async def run_neo4j_query(
     authorization: str | None = None,
     provenance_context: dict | None = None,
     workspace_id: str | None = None,
+    parameters: dict | None = None,
 ) -> str:
-    """Run a Cypher query through the Neo4j API and return a string payload."""
+    """Run a Cypher query through the Neo4j API and return a string payload.
+
+    ``parameters`` are passed to the driver as query parameters (``$name`` in
+    the query); values must be JSON-serialisable. The payload is the JSON text
+    of the result rows. A write ``query_type`` with ``provenance_context`` is
+    also recorded as an agent provenance event (see
+    neo4j_api.neo4j_run_query). Raises RuntimeError on failure.
+    """
     from workspaces.workspace_queries import INTERNAL_QUERY_CAPABILITY
     try:
         LOGGER.debug("[graph_client.py] Executing Neo4J query of type: %s", query_type)
         payload = {"query": query, "query_type": query_type}
+        if parameters:
+            payload["parameters"] = parameters
         if provenance_context:
             payload["provenance_context"] = provenance_context
         headers = _json_headers(authorization, _request_workspace_id())

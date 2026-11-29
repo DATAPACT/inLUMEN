@@ -7,8 +7,45 @@ GitHub.
 
 ## Unreleased
 
-Merged to `main` since Beta 6 and deployed to the reference instance; not in
-a release yet. Taken from the [release plan](docs/release-plan.md).
+Nothing yet after 1.0.0.
+
+## 1.0.0 — 2026-11-29
+
+The first stable version. [Release notes](docs/releases/v1.0.0/release-notes.md),
+[compatibility](docs/releases/v1.0.0/compatibility.md), and what was
+[not verified](docs/releases/v1.0.0/release-notes.md#not-verified-in-this-release).
+The library, the code generation service, the runner and the frontend carry
+the version `1.0.0`; the backend has no version field. From this release on,
+the [support and versioning policy](docs/support-policy.md) applies: semantic
+versioning, the formats and the public API listed there are kept for all of
+1.x, and security fixes are made for the latest 1.x release.
+
+Changes since the release candidate:
+
+- Version numbers set to 1.0.0; the library classifier is
+  "Development Status :: 5 - Production/Stable".
+- Documentation states 1.0.0 as the current release; release notes and a
+  compatibility statement for 1.0.0.
+
+The changes since Beta 6 are those of the release candidate below. They
+include deletion of steps and connections by right click and with the Delete
+key, and two new tour steps (#279), which were merged after the candidate's
+release notes were written.
+
+## 1.0.0 release candidate 1 (`v1.0.0-rc.1`) — 2026-11-29
+
+The first release candidate of the stable version 1.0.0, tagged on
+2026-11-29. [Release notes](docs/releases/v1.0.0-rc.1/release-notes.md),
+[compatibility](docs/releases/v1.0.0-rc.1/compatibility.md). The library,
+the code generation service and the runner carry the version `1.0.0rc1`, the
+frontend `1.0.0-rc.1`; the backend has no version field.
+
+Changes since Beta 6. The first part was merged to `main` and deployed to the
+reference instance (from the [release plan](docs/release-plan.md)); the second
+part is the work for the first stable release
+([plan](docs/stable-release-plan.md)).
+
+### Features merged since Beta 6
 
 - **Design from a deployment artifact.** **Import** accepts an inLUMEN bundle
   ZIP (or its manifest) and an Argo workflow of any origin. Conditions,
@@ -24,13 +61,68 @@ a release yet. Taken from the [release plan](docs/release-plan.md).
   requests use one small model call; `INLUMEN_DESIGN_FAST_EDITS=0` turns this
   off (#218). The prompt of the full agent is shorter (#232).
 - **First-use tour** of the workspace, started again from **Help** (#234).
+- **Delete by right click.** A right click on a step or a connection opens a
+  menu with **Delete**; the Delete key now works next to Backspace. The tour
+  has two new steps, on adding a step by drag and drop (or Enter) and on
+  deleting it (#279).
 - **Plugins.** A pipeline run joins the Docker network named by
   `INLUMEN_RUN_TOOL_NETWORK` (default `inlumen_tools`) when it exists (#215).
 - **Maintenance.** The code that passes files between steps in a bundle exists once (#219,
   #235); one CORS hook for the Flask applications (#233); settings shared by
   the two Compose files are in `docker-compose.base.yml` (#235).
 
-No change to the database schema or the artifact contract was found.
+### Work for the first stable release
+
+- **Upgrade.** The database records its schema version in the table
+  `schema_version`; `migrate.py` applies numbered steps and waits at most
+  60 seconds for its locks. Step 1 is the schema of 1.0.0; on a Beta 6
+  database it only adds missing tables and changes no data. CI upgrades a
+  frozen Beta 6 schema and compares it with a new one. New
+  [upgrade guide](docs/upgrade.md) and [rule for schema steps](docs/migrations/README.md) (#241).
+- **Formats.** Frozen Project JSON files, a frozen OpenAPI document
+  (`contracts/openapi-v1.json`) and tests that fail on an incompatible change.
+  The new bundle import refuses a manifest version other than
+  `inlumen.deployment-bundle@1` to `@3`.
+  The rule for changes within Task package v1 is written down (#241).
+- **Library.** `inlumen-agents` declares its public API (`__all__`, a test
+  that pins names and signatures), ships `py.typed`, has a changelog, and is
+  tested on Python 3.11 and 3.12 (#244, #237). See
+  [its changelog](packages/agents/CHANGELOG.md).
+- **Security.** Every route under `/api/admin/` needs the admin role, and a
+  test checks the routes of all four applications. With authentication on, the
+  backend refuses to start without `CORS_ALLOWED_ORIGINS`. Server errors no
+  longer return the text of an exception. The design agent passes values to
+  Neo4j as query parameters. Dependency updates for advisories in the three
+  Python locks (#240, #242, #247, #265).
+- **Sandbox.** Generated code checked during code generation runs as a user
+  without root rights, with a read-only root file system, no capabilities and
+  limits on processes and `/tmp`. `CODEGEN_SANDBOX_USER` sets the user (#261).
+- **Errors.** Every error of the backend is answered in JSON with a request
+  id. A failed server request shows a reference in the editor, which finds the
+  request in the log. Failures that were only written to the console are
+  shown. Reads stop after 30 seconds without an answer (#239, #240, #253).
+- **Accessibility.** A library item can be added with the keyboard.
+  Accessibility checks cover the dialogs and the tour; browser tests check the
+  widths 1024 px and 768 px. The primary colour reaches a contrast of 4.5:1 in
+  both themes, checked by a test (#239, #245, #255).
+- **Deployment and CI.** The deploy puts the previous version back when the
+  job is cancelled, has a time limit for each step, and creates the
+  `inlumen_tools` network. It takes no backup, so that it stays short:
+  backups stay weekly, and `scripts/backup_vm.sh` is run by hand before a
+  risky migration. `migrate.py --pending` shows by hand whether a deploy
+  will apply a schema step. Images of a release
+  tag get the version as tag. The Python dependency audit blocks; actionlint
+  and shellcheck block; ruff reports; Dependabot and CodeQL are set up
+  (#237, #238, #260, #262, #263, #264).
+- **Documentation.** Root README, requirements, user guide, format reference,
+  upgrade guide, troubleshooting, contribution guide, this changelog, and the
+  [support and versioning policy](docs/support-policy.md). Release records are
+  in `docs/releases/` (#243, #246).
+- **Code base.** The deployment export is split into modules; helper
+  functions of the large frontend components are in their own modules;
+  docstrings and comments in the backend, the library, the services and the
+  frontend; dead code and `print()` calls removed; unused-code checks in the
+  frontend (#248, #250, #251, #252, #253, #254, #256, #257, #258, #259).
 
 ## 1.0.0 Beta 6 — 2026-11-27
 

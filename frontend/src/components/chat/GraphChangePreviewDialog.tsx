@@ -1,3 +1,9 @@
+/**
+ * Dialog that compares the current graph with an AI-proposed graph before it is applied.
+ * Shows the proposal on a read-only canvas plus a list of added, updated and removed
+ * steps and connections. Does not call the API or change the canvas; apply and
+ * discard are callbacks.
+ */
 import React, { useMemo } from "react";
 import ReactFlow, {
   Background,
@@ -142,6 +148,12 @@ const ChangeSection = ({
   );
 };
 
+/**
+ * Review dialog for a graph proposal. Nodes are matched by id and compared on their
+ * `data` only, so position and selection changes do not count. Closing the dialog
+ * calls `onDiscard`; clicks outside are ignored. Apply is disabled when the proposal
+ * is stale, has no changes, or is being applied.
+ */
 export const GraphChangePreviewDialog = ({
   open,
   baseline,
@@ -206,7 +218,7 @@ export const GraphChangePreviewDialog = ({
             Your saved pipeline is unchanged. Review the proposal, then apply it or discard it.
           </DialogDescription>
           {stale && (
-            <p role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
+            <p role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700">
               <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
               This proposal is out of date because the saved graph changed. Ask the assistant for a fresh proposal before applying it.
             </p>

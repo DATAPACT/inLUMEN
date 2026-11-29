@@ -14,6 +14,10 @@ Collection layout, shared by all three:
 
 The wrapper is the step's entrypoint, so the same mechanism works in every
 engine (Dagster, Argo, local) without engine-specific mapping.
+
+export.deployment_agents calls this module after it has built every step's
+runtime package; the scopes come from inlumen.contracts.map_scope. The
+functions here change those packages in memory and read no files.
 """
 from __future__ import annotations
 
@@ -46,15 +50,18 @@ def collection_name(label: object, fallback: str = "collected") -> str:
 
 
 def item_declaration(declaration: dict[str, Any]) -> dict[str, Any]:
+    """Copy the fields of an artifact declaration that describe one item."""
     return {key: copy.deepcopy(declaration[key]) for key in ITEM_FIELDS if key in declaration}
 
 
 def map_items_output() -> dict[str, Any]:
+    """Declaration of a Parallel Map's output: the ``items`` folder on port ``item``."""
     return {"name": "items", "filename": "items", "representation": "directory",
             "kind": "directory", "port": "item", "semantic_role": "map_items"}
 
 
 def collect_output(label: object, item: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Declaration of a Collect's output folder ``<name>_items`` on port ``items``."""
     name = collection_name(label)
     output = {"name": name, "filename": f"{name}_items", "representation": "directory",
               "kind": "directory", "port": "items", "semantic_role": "collection"}
@@ -140,7 +147,13 @@ def _max_concurrency(scope: MapScope, settings: dict) -> int:
 
 
 def lift_step(runtime_artifact: dict, dockerfile: dict, scope: MapScope, settings: dict) -> None:
-    """Wrap a per-item step so its engine runs it once per item of the collection."""
+    """Wrap a per-item step so its engine runs it once per item of the collection.
+
+    Changes ``runtime_artifact`` and ``dockerfile`` in place: adds the item
+    runner file, makes it the entrypoint and replaces the contract with the
+    lifted one. Raises ValueError when the step has no declared artifact
+    contract or the map's max concurrency is not a whole number.
+    """
     inner = copy.deepcopy(runtime_artifact.get("data_contract") or {})
     if inner.get("contract_id") != CONTRACT_ID:
         raise ValueError(
@@ -188,6 +201,7 @@ def _dockerfile_with_runner(content: str, command: list[str]) -> str:
 
 
 def set_collect_item(runtime_artifact: dict, dockerfile: dict, item: dict[str, Any]) -> None:
+    """Record in place what one item of each Collect output holds."""
     contract = copy.deepcopy(runtime_artifact.get("data_contract") or {})
     for output in contract.get("outputs", []):
         output["item"] = item_declaration(item)

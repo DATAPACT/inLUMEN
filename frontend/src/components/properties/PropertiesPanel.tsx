@@ -1,3 +1,10 @@
+/**
+ * Inspector for the selected canvas node: name, template, parameters, secrets,
+ * ports, files and reusable pipelines. Edits go to the canvas through
+ * onNodeUpdate and to the backend through the node persistence helpers.
+ * Secret values are never kept in the node parameters; they go to the
+ * backend secret store.
+ */
 import JSZip from 'jszip';
 import { checkTaskPackages, importTaskPackages } from '@/features/flow/taskPackages';
 import { TaskPackageHelp } from '@/components/properties/TaskPackageHelp';
@@ -34,14 +41,12 @@ import { toast } from "sonner";
 import { reportNodePropertySaveError, reportSecretRemovalError } from "@/components/properties/propertyErrors";
 import { FilePreviewDialog, PreviewType } from '@/components/properties/FilePreviewDialog';
 import { TaskOutputsEditor } from '@/components/properties/TaskOutputsEditor';
-import { OUTPUT_ARTIFACTS_PARAMETER, type OutputArtifactDeclaration } from '@/features/nodes/outputArtifacts';
+import { OUTPUT_ARTIFACTS_PARAMETER } from '@/features/nodes/outputArtifacts';
 import { NodeRunOutputs } from '@/components/runs/NodeRunOutputs';
 import {
   FILES_AS_COLLECTION,
   FILES_AS_PARAMETER,
   FILES_AS_SEPARATE,
-  dataFilenames,
-  filePortIds,
   filesAs,
   type FilesAs,
 } from '@/features/flow/portTypes';
@@ -109,12 +114,17 @@ import {
   type ReusablePipelineSummary,
   type ReusablePipelineDefinition,
 } from '@/features/flow/subpipelinePersistence';
+import { type NodeParamMap, declaredOutputArtifacts } from '@/features/nodes/nodeParameters';
+import { normalizeFileReferences, uploadedFileReference, withNodeFileRole } from '@/features/nodes/nodeFileReferences';
+import { separateSourcePorts } from '@/features/nodes/sourcePorts';
 
-type NodeParamMap = Record<string, unknown>;
 const FLOW_PARAMETER_KEYS = new Set(["expression", "max_concurrency", "failure_policy"]);
 const USER_PARAMETER_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
-const USER_CODE_FILE_PATTERN = /^[^/\\]+$/;
 
+/**
+ * Data of a canvas node as read and written by the inspector. Extra keys are
+ * allowed and kept. `has_files` is derived from `files` ("yes" or "no").
+ */
 export type PropertyNodeData = {
   label?: string;
   description?: string;
@@ -144,34 +154,6 @@ export type PropertyNodeData = {
     resolution_error?: string;
   };
   [key: string]: unknown;
-};
-
-const normalizeFileReferences = (value: unknown): NodeFileReference[] => {
-  if (!Array.isArray(value)) return [];
-  return value.filter((file): file is NodeFileReference => {
-    return getNodeFileName(file as NodeFileReference).length > 0;
-  });
-};
-
-const uploadedFileReference = (
-  result: { file_reference?: NodeFileReference } | null,
-  role: NodeFileRole,
-): NodeFileReference => {
-  const ref = result?.file_reference;
-  if (!ref || typeof ref !== "object" || !("bucket" in ref) || !ref.bucket || !getNodeFileName(ref)) {
-    throw new Error("The backend did not return a canonical file reference.");
-  }
-  return { filename: getNodeFileName(ref), bucket: ref.bucket, role };
-};
-
-const withNodeFileRole = (
-  file: NodeFileReference,
-  role: NodeFileRole,
-): NodeFileReference => {
-  if (typeof file === "string" || isBrowserFile(file)) {
-    return { filename: getNodeFileName(file), role };
-  }
-  return { ...file, role };
 };
 
 const InspectorSection = ({
@@ -208,17 +190,6 @@ const InspectorSection = ({
   </section>
 );
 
-const declaredOutputArtifacts = (param: NodeParamMap): OutputArtifactDeclaration[] => {
-  const value = param[OUTPUT_ARTIFACTS_PARAMETER];
-  return Array.isArray(value)
-    ? value.filter((item): item is OutputArtifactDeclaration => (
-      Boolean(item) && typeof item === "object"
-      && typeof (item as OutputArtifactDeclaration).port === "string"
-      && typeof (item as OutputArtifactDeclaration).filename === "string"
-    ))
-    : [];
-};
-
 interface PropertiesPanelProps {
   selectedNode: Node<PropertyNodeData> | null;
   onNodeUpdate: (
@@ -226,32 +197,21 @@ interface PropertiesPanelProps {
     data: PropertyNodeData,
     options?: { remapSubpipeline?: boolean },
   ) => void;
-  onRemoveNode?: (nodeId: string) => void;
   onGenerateCode?: (nodeId: string) => void;
   activeChatbotConfig?: ChatbotConfig | null;
   className?: string;
 }
 
 
-/** Output ports of a Source that publishes each data file on its own port. */
-const separateSourcePorts = (files: unknown): NodePorts => {
-  const names = dataFilenames(files);
-  return {
-    inputs: [],
-    outputs: filePortIds(names).map((id, index) => ({
-      id,
-      name: id,
-      type: "any",
-      required: false,
-      description: `File ${names[index]}.`,
-    })),
-  };
-};
-
+/**
+ * The node inspector. Each edit updates the canvas at once and sends the
+ * allowed properties to the backend after a 300 ms debounce. File, secret and
+ * pipeline actions call the backend directly; most failures show a toast.
+ * Renders an empty state when no node is selected.
+ */
 export function PropertiesPanel({
   selectedNode,
   onNodeUpdate,
-  onRemoveNode,
   onGenerateCode,
   activeChatbotConfig,
   className,
@@ -278,6 +238,8 @@ export function PropertiesPanel({
   const [configuredSecretParams, setConfiguredSecretParams] = useState<Set<string>>(
     () => new Set(),
   );
+  // The node whose stored secret names were read; until then no secret is shown as missing.
+  const [secretStatusNodeId, setSecretStatusNodeId] = useState<string | null>(null);
   const [newParameterName, setNewParameterName] = useState("");
   const parameterToFocus = useRef<string | null>(null);
   const [revealedSecretParams, setRevealedSecretParams] = useState<Set<string>>(
@@ -369,7 +331,7 @@ export function PropertiesPanel({
   const [previewFileIndex, setPreviewFileIndex] = useState<number>(-1);
   const [isGeneratingScript, setIsGeneratingScript] = useState(false);
 
-  // Debounce backend updates to avoid POST per keystroke
+  // Debounce backend updates (300 ms) so that typing does not send a request per keystroke.
   const backendDebounceRef = useRef<number | null>(null);
   const debouncedUpdatePropertyToBackend = useCallback((nodeId: string, properties: Record<string, unknown>) => {
     if (backendDebounceRef.current) window.clearTimeout(backendDebounceRef.current);
@@ -393,21 +355,21 @@ export function PropertiesPanel({
     // node, so completion cannot restore properties captured before an edit.
     const next: PropertyNodeData = { ...currentNode.data, ...patch, type: nodeType };
 
-    // Content is boundary metadata only for sources and destinations.
+    // Only Destinations store a free-text content field.
     if (!typeHasContent(nodeType)) {
       delete next.content;
     } else {
       if (next.content == null) next.content = "";
     }
 
-    // Files are supported on every runtime node; has_files is internal/derived.
+    // Only Sources and Tasks keep files; has_files is derived from them.
     if (!typeHasFiles(nodeType)) {
       delete next.files;
       delete next.has_files;
     } else {
       const filesArr = normalizeFileReferences(next.files);
       next.files = filesArr;
-      next.has_files = filesArr.length > 0 ? "yes" : "no"; // internal
+      next.has_files = filesArr.length > 0 ? "yes" : "no";
     }
 
     next.param = next.param && typeof next.param === "object" && !Array.isArray(next.param)
@@ -455,7 +417,6 @@ export function PropertiesPanel({
       setLabel(selectedNode.data.label || '');
       setDescription(selectedNode.data.description || '');
 
-      // Runtime artifacts can be attached to any structural component.
       setFiles(typeHasFiles(nodeType) ? normalizeFileReferences(selectedNode.data.files) : []);
 
       const p = selectedNode.data.param;
@@ -502,7 +463,6 @@ export function PropertiesPanel({
       setPorts(normalizeNodePorts(undefined, nodeType));
     }
 
-    // reset preview dialog
     setPreviewFile(null);
     setPreviewFileName('');
     setPreviewContent('');
@@ -517,10 +477,12 @@ export function PropertiesPanel({
   useEffect(() => {
     if (!selectedNode?.id) return;
     let cancelled = false;
-    void fetchConfiguredNodeSecrets(selectedNode.id)
+    const nodeIdForStatus = selectedNode.id;
+    void fetchConfiguredNodeSecrets(nodeIdForStatus)
       .then((names) => {
         if (!cancelled) {
           setConfiguredSecretParams((current) => new Set([...current, ...names]));
+          setSecretStatusNodeId(nodeIdForStatus);
         }
       })
       .catch(() => {
@@ -746,7 +708,9 @@ export function PropertiesPanel({
     }
   };
 
-  // Upload newly added files through the backend. Same filename replaces older entry.
+  // Code files are zipped, validated and imported as one Task package that
+  // replaces the previous code. Data files are uploaded one by one; a file with
+  // the same name replaces the older entry, and each failure shows a toast.
   const handleFileUpload = async (
     e: React.ChangeEvent<HTMLInputElement>,
     role: NodeFileRole,
@@ -775,7 +739,6 @@ export function PropertiesPanel({
       return;
     }
     const existing = files;
-    // Map filename -> index in existing array
     const nameToIndex = new Map<string, number>();
     existing.forEach((f, idx) => {
       const fileName = getNodeFileName(f);
@@ -902,7 +865,7 @@ export function PropertiesPanel({
     }
   };
 
-  // Save edited text file through the backend
+  // Saves the edited text file through the backend. On failure the error is only logged.
   const saveFileChanges = async () => {
     if (!selectedNode) return;
     if (previewFileIndex === -1 || previewType !== 'text') return;
@@ -1297,6 +1260,10 @@ export function PropertiesPanel({
               </label>
               {isSecret && configuredSecretParams.has(key) && (
                 <Badge variant="outline" className="text-[10px]">Stored securely</Badge>
+              )}
+              {isSecret && !configuredSecretParams.has(key) && secretStatusNodeId === selectedNode?.id && (
+                // A run is refused while a secret parameter has no stored value.
+                <Badge variant="destructive" className="text-[10px]">Required, not entered</Badge>
               )}
             </div>
             <div className="relative">
@@ -1790,7 +1757,7 @@ export function PropertiesPanel({
                   description="This component invokes a saved reusable pipeline. Its definition cannot be edited."
                 >
                   <div className="rounded-md border border-cyan-400/20 bg-cyan-500/5 p-3 text-xs">
-                    <div className="font-medium text-cyan-600 dark:text-cyan-300">
+                    <div className="font-medium text-cyan-600">
                       {selectedNode.data.subpipeline?.reference?.pipeline_name || 'No reusable pipeline attached'}
                     </div>
                     <div className="mt-1 text-muted-foreground">
@@ -1832,7 +1799,7 @@ export function PropertiesPanel({
                     Create reusable pipelines from <strong className="text-foreground">Lab → Reusable pipelines → Manage</strong> using the main canvas. Reusable pipelines cannot contain another Subpipeline.
                   </div>
                   {selectedNode.data.subpipeline?.graph && !selectedNode.data.subpipeline?.reference && (
-                    <p role="alert" className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
+                    <p role="alert" className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700">
                       This component contains a legacy embedded pipeline. Rebuild it on the main canvas, save it for reuse, then select the saved pipeline here. The embedded metadata remains preserved.
                     </p>
                   )}
@@ -1888,12 +1855,12 @@ export function PropertiesPanel({
                 </div>
               </div>
               {pendingAttachment.compatibility.conflicts.length === 0 ? (
-                <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-emerald-700 dark:text-emerald-300">
+                <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-emerald-700">
                   Connected ports have an unambiguous compatible mapping. No connections will be lost.
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <p className="text-xs text-amber-600 dark:text-amber-300">
+                  <p className="text-xs text-amber-600">
                     Choose where each existing connection should move. Only type-compatible ports are available.
                   </p>
                   {pendingAttachment.compatibility.conflicts.map((conflict) => {

@@ -1,3 +1,8 @@
+/**
+ * Dialog that lists the available plugins, checks their endpoints, and lets
+ * administrators add a plugin from a JSON definition or remove one.
+ * Plugin data comes from the plugin registry and plugin API modules.
+ */
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Loader2, Plus, Puzzle, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
@@ -28,6 +33,11 @@ const STEP_TYPE_LABEL: Record<string, string> = {
 
 const BUILT_IN = 'built-in';
 
+/**
+ * Plugin manager dialog. Reloads the plugin registry each time it opens.
+ * Add and Remove are shown only when the registry says the user can manage
+ * plugins; built-in plugins cannot be removed. Results are reported with toasts.
+ */
 export function PluginManagerDialog({ open, onOpenChange }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;

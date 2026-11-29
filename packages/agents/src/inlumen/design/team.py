@@ -67,6 +67,11 @@ class TolerantFunctionTool(FunctionTool):
     models send that JSON as an object instead, or send the object without the
     ``params`` wrapper. Both would be rejected before the tool runs and cost a
     full retry, so they are turned into the declared form here.
+
+    The tool description sent to the model is the docstring of ``func``
+    (``inspect.getdoc``), so the docstrings of the functions that
+    :func:`~inlumen.design.tools.build_pipeline_editor_tools` returns are
+    part of the prompt.
     """
 
     def __init__(self, func: Any, store: Any = None) -> None:
@@ -103,6 +108,11 @@ class TolerantFunctionTool(FunctionTool):
                         pass  # the record is missing; the tool's own result stands
 
     def normalized(self, args: Mapping[str, Any]) -> Mapping[str, Any]:
+        """``args`` in the declared form ``{"params": "<JSON text>"}``.
+
+        Arguments of a tool without a ``params`` argument, and arguments that
+        are not a mapping, are returned unchanged.
+        """
         if not self._takes_params or not isinstance(args, Mapping):
             return args
         if "params" not in args:
@@ -115,18 +125,28 @@ class TolerantFunctionTool(FunctionTool):
 
 
 class ProviderAwareGroupChat(RoundRobinGroupChat):
+    """The design team: a round-robin chat that keeps provider details across runs.
+
+    With an :class:`~inlumen.llm_autogen.OpenAIResponsesClient`, the saved
+    state also holds the client's replay of earlier Responses output, under
+    ``responses_replay``. A run reports the model provider's own error when
+    one caused the failure (see ``inlumen.llm_requests.provider_error_scope``).
+    """
+
     def __init__(self, *args, model_client=None, **kwargs):
         super().__init__(*args, **kwargs)
         from inlumen.llm_autogen import OpenAIResponsesClient
         self._responses_client = model_client if isinstance(model_client, OpenAIResponsesClient) else None
 
     async def save_state(self):
+        """The team state, plus ``responses_replay`` with a Responses client."""
         state = dict(await super().save_state())
         if self._responses_client is not None:
             state["responses_replay"] = self._responses_client.save_replay()
         return state
 
     async def load_state(self, state):
+        """Load a state from :meth:`save_state`; the replay goes back to the client."""
         state = dict(state)
         replay = state.pop("responses_replay", {})
         await super().load_state(state)
@@ -134,6 +154,7 @@ class ProviderAwareGroupChat(RoundRobinGroupChat):
             self._responses_client.load_replay(replay)
 
     async def run_stream(self, **kwargs):
+        """Stream the run; a failure caused by the provider raises its ``ProviderRequestError``."""
         from inlumen.llm_requests import provider_error_scope
         with provider_error_scope():
             async for item in super().run_stream(**kwargs):
@@ -152,6 +173,11 @@ def build_design_team(
 
     Pipeline writes share ordering and flow-id state, so the model client must
     not make parallel tool calls.
+
+    ``preview_mode`` adds to the system message that a new reusable pipeline
+    cannot be created in a preview. ``node_definitions`` defaults to the
+    built-in registry. The returned team also carries ``edit_warnings`` and
+    ``fast_edit``, which :func:`~inlumen.design.turn.run_design_turn` reads.
     """
     edit_warnings = EditWarnings()
     tools = [

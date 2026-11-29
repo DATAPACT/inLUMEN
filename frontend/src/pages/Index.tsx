@@ -1,4 +1,12 @@
-import { getWorkspaceStorage, type WorkspaceStorage } from '@/lib/workspaceStorage';
+/**
+ * Main editor page: toolbar, node library, flow canvas, and the inspector, chat and
+ * versions panels, plus the Help and Settings dialogs and the guided tour.
+ * It owns chat turns (POST /simple_chat), AI graph proposals, version switching and
+ * workspace clear, and saves editor preferences in workspace storage.
+ * Graph and version requests go through features/flow/flowPersistence; only the chat
+ * endpoints (/simple_chat, /simple_chat/cancel) are called here directly.
+ */
+import { getWorkspaceStorage } from '@/lib/workspaceStorage';
 import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, lazy, Suspense } from 'react';
 import { apiFetch } from '@/lib/apiFetch';
 import { INLUMEN_API_URL } from '@/config/api';
@@ -7,32 +15,36 @@ const Sidebar = lazy(() => import('@/components/Sidebar').then((module) => ({ de
 import type { PropertyNodeData } from '@/components/properties/PropertiesPanel';
 const PropertiesPanel = lazy(() => import('@/components/properties/PropertiesPanel').then((module) => ({ default: module.PropertiesPanel })));
 import { Toolbar } from '@/components/Toolbar';
-import { Tutorial, TutorialHelpEntry } from '@/features/tutorial/Tutorial';
+import { Tutorial, TutorialHelpEntry } from '@/components/tutorial/Tutorial';
 import { useTutorial } from '@/features/tutorial/useTutorial';
 import { WrappedFlowCanvas, FlowCanvasRef } from '@/components/flow/FlowCanvas';
 import { ChatPanel } from '@/components/chat/ChatPanel';
 const GraphChangePreviewDialog = lazy(() => import('@/components/chat/GraphChangePreviewDialog').then((module) => ({ default: module.GraphChangePreviewDialog })));
 const VersionsPanel = lazy(() => import('@/components/versions/VersionsPanel').then((module) => ({ default: module.VersionsPanel })));
-import { CanvasSyncStatus, ChatMessage } from '@/features/chat/chatTypes';
+import { CanvasSyncStatus } from '@/features/chat/chatTypes';
 import { sanitizeAssistantMessage } from '@/features/chat/messageSafety';
 import { useConversationSync } from '@/features/chat/useConversationSync';
 import { clearConversation, updateProposal } from '@/features/chat/conversationService';
-import { graphPreviewDefault, graphPreviewPreference } from '@/features/chat/graphPreviewPreference';
+import { graphPreviewDefault } from '@/features/chat/graphPreviewPreference';
 import { CHAT_PROMPT_SUGGESTIONS } from '@/features/chat/promptSuggestions';
 import {
   MAIN_PIPELINE_VERSION_UID,
   applyPipelineGraphPreview,
   clearPipelineWorkspace,
+  fetchPipelineOverviewMetadata,
+  fetchPipelineVersionGraph,
   fetchProvenanceProvO,
+  InactiveVersionError,
   fetchProvenanceReport,
   restorePipelineVersion,
   savePipelineActiveVersion,
+  savePipelineMain,
   setPipelineVersionAsMain,
   type PipelineVersionSummary,
   type PipelineVersionGraph,
 } from '@/features/flow/flowPersistence';
 import { getGraphRevision } from '@/features/flow/persistenceState';
-import { hasGraphContentChanges, normalizeGraph } from '@/features/flow/flowGraph';
+import { hasGraphContentChanges } from '@/features/flow/flowGraph';
 import { notifyReusablePipelineCatalogChanged } from '@/features/flow/subpipelinePersistence';
 import { toast } from 'sonner';
 import {
@@ -84,28 +96,15 @@ import { ChatbotConfigForm } from '@/components/settings/ChatbotConfigForm';
 import { ApplicationLLMSettings } from '@/components/settings/ApplicationLLMSettings';
 import { useAuthSession } from '@/context/authSession';
 import { canManageApplicationLLM } from '@/lib/applicationAdmin';
+import { PANEL_STATE_KEY, THEME_KEY, GRAPH_PREVIEW_KEY, GRAPH_PREVIEW_DEFAULT_KEY, type RightPanel, type PanelPreferences, DEFAULT_PANEL_PREFERENCES, readPanelPreferences, readSavedTheme, readGraphPreviewPreference } from '@/features/editor/editorPreferences';
+import { createChatTurnId, graphProposalStatusLabel, graphNodeCount, type ChatApiResponse } from '@/features/chat/chatTurn';
+import { createDownloadTimestamp, safeDownloadLabel, downloadBlob } from '@/lib/fileDownload';
 
 const CHAT_SESSION_KEY = "chat-session-id";
 const CHAT_TRANSCRIPT_KEY = "inlumen-chat-transcript";
 const CHAT_HISTORY_KEY = "inlumen-chat-history";
 const PIPELINE_PROMPT_KEY = "inlumen-pipeline-high-level-prompt";
-const PANEL_STATE_KEY = "inlumen-panel-preferences";
-const THEME_KEY = "inlumen-theme";
-const GRAPH_PREVIEW_KEY = "inlumen-preview-graph-changes";
-const GRAPH_PREVIEW_DEFAULT_KEY = "inlumen-preview-graph-default";
 const CHAT_PROCESSING_TOAST_ID = "pipeline-chat-processing";
-const createChatTurnId = () => {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
-  return `turn-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-};
-type RightPanel = 'inspector' | 'chat' | 'versions' | null;
-
-type PanelPreferences = {
-  libraryOpen: boolean;
-  rightPanel: RightPanel;
-};
 
 type PendingGraphPreview = {
   messageId?: string;
@@ -119,79 +118,6 @@ type PendingGraphPreview = {
   conversationMessageIndex: number;
 };
 
-const DEFAULT_PANEL_PREFERENCES: PanelPreferences = {
-  libraryOpen: false,
-  rightPanel: null,
-};
-
-const readPanelPreferences = (workspaceStorage: WorkspaceStorage = getWorkspaceStorage()): PanelPreferences => {
-  try {
-    const saved = workspaceStorage.getItem(PANEL_STATE_KEY);
-    if (!saved) return DEFAULT_PANEL_PREFERENCES;
-    const parsed = JSON.parse(saved) as Partial<PanelPreferences>;
-    const rightPanel =
-      parsed.rightPanel === 'inspector' || parsed.rightPanel === 'chat' || parsed.rightPanel === 'versions'
-        ? parsed.rightPanel
-        : null;
-    return {
-      libraryOpen: typeof parsed.libraryOpen === 'boolean'
-        ? parsed.libraryOpen
-        : DEFAULT_PANEL_PREFERENCES.libraryOpen,
-      rightPanel,
-    };
-  } catch {
-    return DEFAULT_PANEL_PREFERENCES;
-  }
-};
-
-const readSavedTheme = (workspaceStorage: WorkspaceStorage = getWorkspaceStorage()) => {
-  try {
-    return workspaceStorage.getItem(THEME_KEY) === "light";
-  } catch {
-    return false;
-  }
-};
-
-const readGraphPreviewPreference = (workspaceStorage: WorkspaceStorage = getWorkspaceStorage()) => {
-  try {
-    return graphPreviewPreference(workspaceStorage.getItem(GRAPH_PREVIEW_KEY), workspaceStorage.getItem(GRAPH_PREVIEW_DEFAULT_KEY));
-  } catch {
-    return graphPreviewDefault();
-  }
-};
-
-const createDownloadTimestamp = () =>
-  new Date().toISOString().replace(/[:.]/g, "-");
-
-const safeDownloadLabel = (value: string) =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "") || "main";
-
-const graphProposalStatusLabel = (status: ChatMessage['graphProposalStatus']) => {
-  if (status === 'pending') return 'Draft proposal · awaiting review';
-  if (status === 'applied') return 'Proposal applied to canvas';
-  if (status === 'discarded') return 'Proposal discarded · canvas unchanged';
-  return '';
-};
-
-const graphNodeCount = (graph: unknown) =>
-  graph && typeof graph === "object" && Array.isArray((graph as { nodes?: unknown }).nodes)
-    ? (graph as { nodes: unknown[] }).nodes.length
-    : 0;
-
-const downloadBlob = (blob: Blob, filename: string) => {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-};
-
 type FlowNodeData = PropertyNodeData;
 
 type FlowNode = Node<FlowNodeData>;
@@ -201,31 +127,10 @@ type DragNodeType = {
   data: FlowNodeData;
 };
 
-type ChatApiResponse = {
-  assistant_message_id?: string;
-  user_message_id?: string;
-  turn_id?: string;
-  session_id?: string;
-  status?: string;
-  rollback_applied?: boolean;
-  assistant_message?: string;
-  graph?: unknown;
-  sync?: {
-    status?: string;
-    guardrail_passed?: boolean;
-    graph_safe_to_apply?: boolean;
-    rollback_applied?: boolean;
-    expected_graph_change?: boolean;
-    graph_changed?: boolean;
-    message?: string;
-    node_count?: number;
-    edge_count?: number;
-    updated_at?: string | null;
-    preview_pending?: boolean;
-    validation_errors?: string[];
-  };
-};
-
+/**
+ * Editor page component (default export, loaded lazily by App). Expects to run inside
+ * AuthProvider, which re-mounts it when the user or workspace changes.
+ */
 const Index = () => {
   const [workspaceStorage] = useState(() => getWorkspaceStorage());
   const [selectedNode, setSelectedNode] = useState<FlowNode | null>(null);
@@ -388,7 +293,6 @@ const Index = () => {
     writeSelectedChatbotConfigId(selectedConfig?.id ?? null);
   }, [selectedConfig?.id]);
 
-  // Compute pipeline overview from flowNodes
   const pipelineOverview = React.useMemo(() => {
     const fileCount = flowNodes.reduce((count, node) => {
       const files = node.data?.files || [];
@@ -406,13 +310,11 @@ const Index = () => {
   }, [activePipelineDescription, activeVersionName, flowNodes, pipelineLastUpdate, pipelineCreatedAt]);
 
   useEffect(() => {
-    // Load saved pipeline timestamp (last update)
     const savedTimestamp = workspaceStorage.getItem('saved-pipeline-timestamp');
     if (savedTimestamp) {
       setPipelineLastUpdate(new Date(savedTimestamp).toLocaleString());
     }
 
-    // Load created-at (if you have it)
     const savedCreatedAt = workspaceStorage.getItem('saved-pipeline-createdAt');
     if (savedCreatedAt) {
       setPipelineCreatedAt(new Date(savedCreatedAt).toLocaleString());
@@ -473,16 +375,29 @@ const Index = () => {
     }
     if (!activeVersionDirtyRef.current) return null;
     if (!flowCanvasRef.current) return null;
-    const version = await savePipelineActiveVersion(
-      flowCanvasRef.current.getCurrentVersionGraph(),
-      activeVersionUidRef.current,
-      activeVersionNameRef.current,
-    );
+    let version: PipelineVersionSummary;
+    try {
+      version = await savePipelineActiveVersion(
+        flowCanvasRef.current.getCurrentVersionGraph(),
+        activeVersionUidRef.current,
+        activeVersionNameRef.current,
+      );
+    } catch (error) {
+      if (!(error instanceof InactiveVersionError)) throw error;
+      // Another write made a different version active (the server refused
+      // to change this one). Read the overview again; do not retry the write.
+      activeVersionDirtyRef.current = false;
+      const overview = await fetchPipelineOverviewMetadata();
+      const activeUid = overview.active_version_uid || error.activeVersionUid || MAIN_PIPELINE_VERSION_UID;
+      updateActiveVersion(activeUid, overview.version);
+      setVersionsRefreshKey((key) => key + 1);
+      return null;
+    }
     activeVersionDirtyRef.current = false;
     setVersionsRefreshKey((key) => key + 1);
     applyActiveVersionTimestamps(version);
     return version;
-  }, [applyActiveVersionTimestamps]);
+  }, [applyActiveVersionTimestamps, updateActiveVersion]);
 
   const scheduleActiveVersionSnapshot = useCallback(() => {
     activeVersionDirtyRef.current = true;
@@ -496,6 +411,48 @@ const Index = () => {
       });
     }, 600);
   }, [flushActiveVersionSnapshot]);
+
+  // An import replaces the canvas and makes Main active. Edits made before it
+  // are saved into the version that was active then; when that fails the
+  // import stops. When a saved version is open, Main's stored graph is read
+  // first, so that Undo can give Main back its content and open that version.
+  const prepareImport = useCallback(async (): Promise<(() => Promise<void>) | null> => {
+    const previousUid = activeVersionUidRef.current;
+    const previousName = activeVersionNameRef.current;
+    try {
+      await flushActiveVersionSnapshot();
+    } catch (error) {
+      throw new Error(
+        `Your latest edits could not be saved into ${previousName || 'the open version'}, so the import was stopped. `
+        + `Nothing was changed. (${error instanceof Error ? error.message : String(error)})`,
+      );
+    }
+    if (previousUid === MAIN_PIPELINE_VERSION_UID) return null;
+    let mainGraph: PipelineVersionGraph;
+    try {
+      mainGraph = (await fetchPipelineVersionGraph(MAIN_PIPELINE_VERSION_UID)) ?? { nodes: [], edges: [] };
+    } catch (error) {
+      throw new Error(
+        `Main could not be read, so the import was stopped. Nothing was changed. (${error instanceof Error ? error.message : String(error)})`,
+      );
+    }
+    return async () => {
+      if (activeVersionSaveTimeoutRef.current) {
+        window.clearTimeout(activeVersionSaveTimeoutRef.current);
+        activeVersionSaveTimeoutRef.current = null;
+      }
+      activeVersionDirtyRef.current = false;
+      // Main gets back its content from before the import ...
+      await savePipelineMain(mainGraph);
+      // ... and the version that was open is opened again, with its files.
+      const restored = await restorePipelineVersion(previousUid);
+      await flowCanvasRef.current?.syncFromBackend(restored.graph, { fitView: true });
+      updateActiveVersion(restored.version.uid, restored.version.name ?? previousName);
+      setActivePipelineDescription(restored.version.description ?? '');
+      applyActiveVersionTimestamps(restored.version);
+      setVersionsRefreshKey((key) => key + 1);
+    };
+  }, [applyActiveVersionTimestamps, flushActiveVersionSnapshot, updateActiveVersion]);
 
   useEffect(() => {
     return () => {
@@ -1041,13 +998,6 @@ const Index = () => {
     });
   };
 
-  const handleSaveWorkflow = () => {
-    workspaceStorage.setItem('ai-workflow-nodes', JSON.stringify(flowNodes));
-    toast.success("Workflow saved", {
-      description: "Your AI workflow has been saved",
-    });
-  };
-
   const handleCreateConfig = () => {
     setIsConfigMenuOpen(false);
     setConfigToEdit(undefined);
@@ -1097,33 +1047,6 @@ const Index = () => {
 
   const handleSuggestionClick = (prompt: string) => {
     setUserInput(prompt);
-  };
-
-  const handleBlankPipeline = () => {
-    updateActiveVersion(MAIN_PIPELINE_VERSION_UID, 'Main');
-    setPipelineHighLevelPrompt("");
-    setFlowNodes([]);
-    setSelectedNode(null);
-    workspaceStorage.removeItem('ai-flow-nodes');
-    workspaceStorage.removeItem('ai-flow-edges');
-    toast.success("Blank pipeline created");
-  };
-
-  const handleSavePipeline = () => {
-    const timestamp = new Date().toISOString();
-    const existingCreatedAt = workspaceStorage.getItem('saved-pipeline-createdAt');
-    if (!existingCreatedAt) {
-      workspaceStorage.setItem('saved-pipeline-createdAt', timestamp);
-      setPipelineCreatedAt(new Date(timestamp).toLocaleString());
-    } else {
-      setPipelineCreatedAt(new Date(existingCreatedAt).toLocaleString());
-    }
-    workspaceStorage.setItem('saved-pipeline-nodes', JSON.stringify(flowNodes));
-    workspaceStorage.setItem('saved-pipeline-timestamp', timestamp);
-    setPipelineLastUpdate(new Date(timestamp).toLocaleString());
-    toast.success("Pipeline saved", {
-      description: "Your pipeline will persist on next visit"
-    });
   };
 
   const handleVersionSaved = (version: PipelineVersionSummary) => {
@@ -1382,15 +1305,7 @@ const Index = () => {
     }
   };
 
-  const handleRemoveNode = (nodeId: string) => {
-    setFlowNodes(prev => prev.filter(node => node.id !== nodeId));
-    if (selectedNode?.id === nodeId) {
-      setSelectedNode(null);
-    }
-    toast.success("Node removed");
-  };
-
-  const handleRemoveEdge = (edgeId: string) => {
+  const handleRemoveEdge = () => {
     toast.success("Connection removed");
   };
 
@@ -1444,12 +1359,9 @@ const Index = () => {
                   onAddNode={(nodeType) => flowCanvasRef.current?.addLibraryNode(nodeType)}
                   activeTab={activeTab}
                   onTabChange={handleTabChange}
-                  onBlankPipeline={handleBlankPipeline}
-                  onSavePipeline={handleSavePipeline}
                   pipelineOverview={pipelineOverview}
                   activeVersionUid={activeVersionUid}
                   onOverviewUpdated={handleOverviewUpdated}
-                  activeChatbotConfig={activeConfig}
                   workspaceResetKey={workspaceResetKey}
                   getCurrentPipelineGraph={() => flowCanvasRef.current?.getCurrentVersionGraph() || { nodes: [], edges: [] }}
                   currentPipelineName={activeVersionName}
@@ -1475,13 +1387,13 @@ const Index = () => {
                 <WrappedFlowCanvas
                   onNodeSelect={onNodeSelect}
                   onNodesChange={onNodesChange}
-                  onRemoveNode={handleRemoveNode}
                   onRemoveEdge={handleRemoveEdge}
                   isLightMode={isLightMode}
                   activeChatbotConfig={activeConfig}
                   pipelinePrompt={pipelineHighLevelPrompt || activePipelineDescription}
                   onVersionSaved={handleVersionSaved}
                   onCanvasEdited={scheduleActiveVersionSnapshot}
+                  onBeforeImport={prepareImport}
                   onActiveVersionChange={updateActiveVersion}
                   onActiveVersionNameChange={handleActiveVersionNameChange}
                   onPipelineDescriptionChange={setActivePipelineDescription}
@@ -1515,7 +1427,6 @@ const Index = () => {
                       className="bg-card/95"
                       selectedNode={selectedNode}
                       onNodeUpdate={onNodeUpdate}
-                      onRemoveNode={handleRemoveNode}
                       onGenerateCode={(nodeId) => {
                         flowCanvasRef.current?.openCodeGeneration([nodeId]);
                       }}
@@ -1535,7 +1446,6 @@ const Index = () => {
                   onLoadOlder={() => { void serverChat.loadOlder(); }}
                   userInput={userInput}
                       promptSuggestions={CHAT_PROMPT_SUGGESTIONS}
-                      formatConfigDescription={formatConfigDescription}
                       onUserInputChange={setUserInput}
                       onSendMessage={handleSendMessage}
                       onStopProcessing={handleStopProcessing}

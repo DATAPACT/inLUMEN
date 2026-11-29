@@ -3,6 +3,10 @@
 Agent checkpoints stay in chat_state; this store contains only user-visible
 messages and turn receipts. PostgreSQL transactions coordinate Gunicorn workers.
 SQLite is the durable development fallback and the isolated test implementation.
+
+Scope is always one workspace and one user (from auth.auth_middleware). Only
+one turn may be pending per workspace. Used by the pipeline editor routes
+and chat.chat_routes.
 """
 from __future__ import annotations
 
@@ -22,6 +26,8 @@ from auth.auth_middleware import current_principal, is_auth_enabled
 
 
 class ConversationError(Exception):
+    """A request the conversation state does not allow; carries an HTTP status and code."""
+
     def __init__(self, message: str, status: int = 409, code: str = "conversation_conflict"):
         super().__init__(message)
         self.status, self.code = status, code
@@ -32,16 +38,30 @@ def _now():
 
 
 def chat_scope():
+    """Return the workspace and user id of the authenticated caller."""
     principal = current_principal()
     return {"workspace_id": principal.workspace_id, "user_id": principal.user_id}
 
 
 def registry_turn_id(scope, turn_id):
+    """Return a SHA-256 hex id of a turn that is unique across workspaces and users."""
     return hashlib.sha256(f"{scope['workspace_id']}:{scope['user_id']}:{turn_id}".encode()).hexdigest()
 
 
 class ConversationStore:
+    """Conversations, messages, turn receipts and cancel requests in SQL.
+
+    ``revision`` counts every change to a conversation and lets clients poll
+    for changes; ``sequence`` orders its messages. A pending turn whose
+    heartbeat is older than 120 seconds is marked failed on the next access.
+    """
+
     def __init__(self, location: str):
+        """Connect and create the tables when missing.
+
+        ``location`` is a database URL, a SQLite file path or ``:memory:``.
+        Foreign keys to users and workspaces exist on PostgreSQL only.
+        """
         if location == ":memory:":
             url, options = "sqlite+pysqlite:///:memory:", {"poolclass": StaticPool, "connect_args": {"check_same_thread": False}}
         elif "://" in location:
@@ -56,6 +76,7 @@ class ConversationStore:
         if not self.postgres:
             @event.listens_for(self.engine, "connect")
             def sqlite_settings(connection, _record):
+                """Turn on foreign keys and WAL mode for every new SQLite connection."""
                 connection.execute("PRAGMA foreign_keys=ON")
                 connection.execute("PRAGMA journal_mode=WAL")
         identity = "UUID" if self.postgres else "TEXT"
@@ -100,6 +121,11 @@ class ConversationStore:
 
     @contextmanager
     def transaction(self, scope):
+        """Open a write transaction that excludes other writers of the same workspace.
+
+        PostgreSQL takes a transaction advisory lock on the workspace; SQLite
+        uses ``BEGIN IMMEDIATE``.
+        """
         with self.lock, self.engine.begin() as connection:
             if self.postgres:
                 # Serialize editors in a shared workspace as well as two tabs
@@ -112,6 +138,7 @@ class ConversationStore:
 
     @staticmethod
     def active(connection, scope):
+        """Return the caller's active conversation row, or None."""
         return connection.execute(text("""SELECT c.* FROM chat_conversations c
             JOIN chat_active_conversations a ON c.id=a.conversation_id
             WHERE a.workspace_id=:workspace_id AND a.user_id=:user_id"""), scope).mappings().first()
@@ -146,8 +173,16 @@ class ConversationStore:
             self._finish(connection, {"workspace_id": str(row["workspace_id"]), "user_id": str(row["user_id"])}, row["turn_id"], response, 500, "failed")
 
     def read(self, scope, *, after=0, before=None, limit=100, conversation_id=None):
+        """Return a page of messages of the active conversation and its pending turn.
+
+        ``after`` is a revision for polling changes; ``before`` a sequence
+        for older pages. ``reset`` is true when the client must replace its
+        list (first read, other conversation, or revision out of range).
+        Marks stale pending turns of the caller failed.
+        """
         limit = min(max(limit, 1), 100)
-        # Read-only, short queries; no workspace advisory lock on every poll.
+        # Short queries; no workspace advisory lock on every poll. Only
+        # _expire can write here (it fails stale pending turns).
         with self.lock, self.engine.begin() as connection:
             self._expire(connection, scope)
             conversation = self.active(connection, scope)
@@ -178,6 +213,14 @@ class ConversationStore:
                     "has_more": more and not reset and before is None}
 
     def start(self, scope, *, turn_id, request_sha256, user_message, conversation_id=None):
+        """Record a new pending turn and its user message, creating the conversation if needed.
+
+        Returns ``(conversation_id, None, None)`` for a new turn, or the stored
+        response and HTTP status when the same request was already finished.
+        Raises ConversationError when the turn id was used for another
+        request, is still pending, the active conversation changed, or any
+        turn is pending in the workspace.
+        """
         with self.transaction(scope) as connection:
             self._expire(connection, scope, workspace=True)
             existing = connection.execute(text("""SELECT * FROM chat_turns WHERE workspace_id=:workspace_id
@@ -229,10 +272,18 @@ class ConversationStore:
             {**scope, "turn_id": turn_id, "status": status, "response": json.dumps(response), "http": response_status, "now": _now()})
 
     def finish(self, scope, turn_id, response, response_status=200, status="completed"):
+        """Store the turn's response and add the assistant message; no-op if not pending.
+
+        Adds ``assistant_message_id`` and ``user_message_id`` to ``response``.
+        """
         with self.transaction(scope) as connection:
             self._finish(connection, scope, turn_id, response, response_status, status)
 
     def heartbeat(self, scope, turn_id):
+        """Refresh a pending turn's heartbeat; return True if it should stop.
+
+        True means cancel was requested, or the turn is no longer pending.
+        """
         with self.lock, self.engine.begin() as connection:
             row = connection.execute(text("""SELECT status,cancel_requested FROM chat_turns
                 WHERE workspace_id=:workspace_id AND user_id=:user_id AND turn_id=:turn_id"""), {**scope, "turn_id": turn_id}).mappings().first()
@@ -243,6 +294,7 @@ class ConversationStore:
             return bool(row["cancel_requested"])
 
     def cancel(self, scope, turn_id):
+        """Record a cancel request; it also applies if the turn starts later."""
         with self.transaction(scope) as connection:
             connection.execute(text("""INSERT INTO chat_cancel_requests(workspace_id,user_id,turn_id,created_at)
                 VALUES(:workspace_id,:user_id,:turn_id,:now) ON CONFLICT(workspace_id,user_id,turn_id) DO NOTHING"""),
@@ -251,6 +303,11 @@ class ConversationStore:
                 AND user_id=:user_id AND turn_id=:turn_id AND status='pending'"""), {**scope, "turn_id": turn_id})
 
     def reset(self, scope, conversation_id=None):
+        """Delete the active conversation's messages and return its id (None if none).
+
+        Turn receipts stay, marked cancelled. Raises ConversationError when
+        ``conversation_id`` is not the active one or a turn is pending.
+        """
         with self.transaction(scope) as connection:
             self._expire(connection, scope)
             active = self.active(connection, scope)
@@ -271,6 +328,12 @@ class ConversationStore:
             return cid
 
     def update_proposal(self, scope, message_id, proposal_status):
+        """Set a message's proposal to ``applied`` or ``discarded``.
+
+        Returns the preview tool calls the first time a pending proposal is
+        applied, else None. Raises ConversationError for an invalid status,
+        an unknown message or a proposal already decided the other way.
+        """
         if proposal_status not in {"applied", "discarded"}:
             raise ConversationError("Invalid proposal status.", 400)
         with self.transaction(scope) as connection:
@@ -297,8 +360,11 @@ class ConversationStore:
 
     @contextmanager
     def clear_guard(self, workspace_id):
-        # Hold the workspace lease until graph, object storage and checkpoints
-        # finish clearing. A new chat cannot start halfway through a reset.
+        """Hold the workspace lock until graph, object storage and checkpoints finish clearing.
+
+        A new chat cannot start halfway through the reset. Raises
+        ConversationError if a chat turn is pending.
+        """
         with self.transaction({"workspace_id": workspace_id}) as connection:
             self._expire(connection, {"workspace_id": workspace_id}, workspace=True)
             if connection.execute(text("SELECT turn_id FROM chat_turns WHERE workspace_id=:ws AND status='pending' LIMIT 1"), {"ws": workspace_id}).first():
@@ -307,6 +373,10 @@ class ConversationStore:
 
     @staticmethod
     def clear_locked(connection, workspace_id):
+        """Delete all conversations and cancel requests of a workspace; return the conversation count.
+
+        Call inside ``clear_guard``.
+        """
         result = connection.execute(text("DELETE FROM chat_conversations WHERE workspace_id=:ws"), {"ws": workspace_id})
         connection.execute(text("DELETE FROM chat_cancel_requests WHERE workspace_id=:ws"), {"ws": workspace_id})
         return result.rowcount
@@ -318,6 +388,11 @@ _STORE_LOCK = threading.Lock()
 
 
 def conversation_store():
+    """Return the process-wide store, recreating it when its location changes.
+
+    Uses ``DATABASE_URL`` only when auth is enabled, else
+    ``INLUMEN_CHAT_DB_PATH`` or ``backend/state/conversations.sqlite3``.
+    """
     global _STORE, _LOCATION
     location = (os.getenv("DATABASE_URL", "").strip() if is_auth_enabled() else "") or os.getenv("INLUMEN_CHAT_DB_PATH", "").strip() or str(Path(__file__).parents[1] / "state" / "conversations.sqlite3")
     with _STORE_LOCK:

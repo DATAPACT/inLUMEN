@@ -3,6 +3,10 @@ and the JSON form of error responses.
 
 The request diagnostics log no prompts, bodies or credentials. The error log
 holds the exception text, which is never sent to the client for a 5xx response.
+
+Used by inlumen_api, analytics_api, graph.neo4j_api and storage.minio_api
+(the storage app installs CORS and error handlers but not the request
+diagnostics). Error bodies under /api/v1 reuse public_api._error_response.
 """
 import json
 import logging
@@ -10,10 +14,24 @@ import re
 import time
 import traceback
 import uuid
+
+import pydantic
+import requests
 from flask import g, has_request_context, jsonify, request
 from werkzeug.exceptions import HTTPException
 
 from runtime_config import add_cors_headers
+
+def configure_logging() -> None:
+    """Send records of level INFO and above to stderr as the message text alone.
+
+    The one place that sets up logging for the backend. Each app module
+    (inlumen_api, analytics_api, graph.neo4j_api, storage.minio_api) calls it
+    when it is loaded. Calling it again changes nothing: logging.basicConfig
+    adds a handler only while the root logger has none.
+    """
+    logging.basicConfig(level=logging.INFO, format='%(message)s')
+
 
 LOGGER = logging.getLogger('inlumen.requests')
 LOGGER.setLevel(logging.INFO)
@@ -47,12 +65,14 @@ class UpstreamRejected(Exception):
 
     @staticmethod
     def passes_on(status_code: int) -> bool:
+        """True for the upstream 4xx statuses that are passed on to the client."""
         return status_code in _PASSED_ON_STATUSES
 
 
 def upstream_detail(body: str, limit: int = 2000) -> str:
-    """The readable part of an upstream error body: a string "detail" or
-    "error" field of a JSON object, else the text itself, shortened."""
+    """The readable part of an upstream error body: a string "detail",
+    "error" or "message" field of a JSON object (first non-empty one), else
+    the text itself, shortened to ``limit`` characters."""
     try:
         payload = json.loads(body)
     except ValueError:
@@ -127,6 +147,22 @@ def internal_error_response(exc: BaseException, message: str = INTERNAL_ERROR_ME
     return response
 
 
+# ValueError subclasses raised by libraries. Routes that answer a ValueError
+# with its text (a validation message written for the user) catch these first:
+# their text is not written for the user, and can hold an internal address
+# (requests InvalidURL, MissingSchema) or internal data (pydantic).
+LIBRARY_VALUE_ERRORS = (requests.exceptions.RequestException, pydantic.ValidationError)
+LIBRARY_ERROR_MESSAGE = 'The request could not be processed.'
+
+
+def library_error_response(exc: BaseException, status_code: int):
+    """Answer a library ValueError with a fixed message and the route's 4xx status.
+
+    The exception text and traceback are logged (see internal_error_response).
+    """
+    return internal_error_response(exc, LIBRARY_ERROR_MESSAGE, status_code=status_code, code='invalid_request')
+
+
 PUBLIC_API_PREFIX = '/api/v1'
 
 
@@ -196,6 +232,13 @@ def install_error_handlers(app):
 
 
 def install_request_observability(app):
+    """Set a request id per request, add safety headers and log one line per request.
+
+    Also sets MAX_CONTENT_LENGTH to 100 MiB. The request id comes from a valid
+    X-Request-ID header or is new; the log line holds method, route rule,
+    status and duration in ms. Every response gets ``Cache-Control: no-store``
+    and ``X-Content-Type-Options: nosniff``.
+    """
     app.config['MAX_CONTENT_LENGTH'] = 100 * 1024 * 1024
 
     @app.before_request

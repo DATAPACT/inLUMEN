@@ -108,7 +108,7 @@ async def lifespan(_app):
 app = FastAPI(
     lifespan=lifespan,
     title="InLumen Code Generation Service",
-    version="0.1.0",
+    version="1.0.0",
     description=(
         "Private inLUMEN service for code generation, sandbox validation, "
         "and deployment-bundle validation."

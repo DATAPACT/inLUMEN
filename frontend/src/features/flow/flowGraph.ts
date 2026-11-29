@@ -1,3 +1,8 @@
+/**
+ * Converts pipeline graphs between backend or agent JSON and React Flow nodes and edges,
+ * compares graph content, and adjusts layout after a node is removed.
+ * Does not call the API. Only downloadJsonFile touches the DOM.
+ */
 import { Edge, Node } from 'reactflow';
 import {
   normalizeConfigurationStatus,
@@ -15,6 +20,7 @@ import {
   findTemplateForType,
 } from '@/features/nodes/templateCatalog';
 
+/** Graph in React Flow form, with the backend timestamp and optional pipeline settings. */
 export type NormalizedGraph = {
   updated_at: string | null;
   nodes: Node[];
@@ -22,6 +28,7 @@ export type NormalizedGraph = {
   settings?: Record<string, unknown>;
 };
 
+/** Compact graph sent to the agent: plain node fields, file names only, no secret values. */
 export type AgentGraphSnapshot = {
   updated_at: string | null;
   settings?: Record<string, unknown>;
@@ -89,6 +96,11 @@ const migrateFlowPorts = (data: Record<string, unknown>, nodeType: ReturnType<ty
     : current;
 };
 
+/**
+ * Turns persisted or agent graph JSON into React Flow nodes and edges. Drops nodes without an id
+ * and edges that are self-loops, duplicates or point to missing nodes. Missing edge ports fall back
+ * to the first port; old Flow nodes get their template ports and default parameters.
+ */
 export const normalizeGraph = (data: unknown): NormalizedGraph => {
   const parsedGraph = (data && typeof data === "object" ? data : {}) as {
     nodes?: unknown[];
@@ -269,7 +281,10 @@ const stableGraphValue = (value: unknown): unknown => {
   );
 };
 
-/** Compare pipeline content while ignoring timestamps and canvas layout. */
+/**
+ * Stable JSON signature of the pipeline content. Ignores timestamps, positions, selection and
+ * other canvas-only fields, and sorts keys, nodes and edges so order does not matter.
+ */
 export const graphContentSignature = (data: unknown) => {
   const graph = normalizeGraph(data);
   const nodes = graph.nodes
@@ -289,9 +304,11 @@ export const graphContentSignature = (data: unknown) => {
   return JSON.stringify({ nodes, edges });
 };
 
+/** True when two graphs differ in content (see graphContentSignature). */
 export const hasGraphContentChanges = (before: unknown, after: unknown) =>
   graphContentSignature(before) !== graphContentSignature(after);
 
+/** Builds the agent snapshot of a graph; secret parameter values are replaced by empty strings. */
 export const createAgentGraphSnapshot = (graph: NormalizedGraph): AgentGraphSnapshot => ({
   updated_at: graph.updated_at,
   ...(graph.settings ? { settings: graph.settings } : {}),
@@ -348,6 +365,7 @@ export const createAgentGraphSnapshot = (graph: NormalizedGraph): AgentGraphSnap
   })),
 });
 
+/** One more than the largest numeric node id, or `fallback` when no id is numeric. */
 export const getNextNumericNodeId = (nodes: Node[], fallback = 1) => {
   const numericIds = nodes
     .map((node) => parseInt(String(node.id), 10))
@@ -416,6 +434,7 @@ export const compactGraphAfterNodeRemoval = (
   });
 };
 
+/** Starts a browser download of `data` as pretty-printed JSON, using a temporary link element. */
 export const downloadJsonFile = (data: unknown, fileName: string) => {
   const dataStr = JSON.stringify(data, null, 2);
   const dataUri = 'data:application/json;charset=utf-8,' + encodeURIComponent(dataStr);

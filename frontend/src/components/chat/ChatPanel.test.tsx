@@ -23,7 +23,6 @@ const renderPanel = (
       isProcessing={isProcessing}
       userInput="Build a pipeline"
       promptSuggestions={promptSuggestions}
-      formatConfigDescription={() => 'Test'}
       onUserInputChange={vi.fn()}
       onSendMessage={vi.fn()}
       onStopProcessing={vi.fn()}

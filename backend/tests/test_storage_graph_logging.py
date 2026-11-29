@@ -1,4 +1,9 @@
-"""The storage and graph modules log through the logging module, not print()."""
+"""Backend modules log through the logging module, not print().
+
+Only real print() calls count: print inside the source text of generated
+code is a string, not a call. Exceptions are the two command-line scripts
+in PRINT_ALLOWED, which write to their own terminal.
+"""
 import ast
 import logging
 import sys
@@ -23,19 +28,40 @@ def _print_calls(path: Path) -> list[int]:
     ]
 
 
-@pytest.mark.parametrize(
-    "path",
-    sorted((BACKEND / "storage").glob("*.py")) + sorted((BACKEND / "graph").glob("*.py")),
-    ids=lambda path: f"{path.parent.name}/{path.name}",
-)
+# Command-line scripts, not application modules:
+# dev_runner.py supervises the development server process and reports restarts;
+# migrate.py is the one-shot schema migration command of the production stack.
+PRINT_ALLOWED = {"dev_runner.py", "migrate.py"}
+_SKIPPED_DIRS = {"tests", ".venv", "__pycache__", "state", "downloads"}
+
+
+def _backend_modules() -> list[Path]:
+    return sorted(
+        path for path in BACKEND.rglob("*.py")
+        if not _SKIPPED_DIRS.intersection(path.relative_to(BACKEND).parts[:-1])
+        and not any(part.startswith(".") for part in path.relative_to(BACKEND).parts)
+        and str(path.relative_to(BACKEND)) not in PRINT_ALLOWED
+    )
+
+
+@pytest.mark.parametrize("path", _backend_modules(), ids=lambda path: str(path.relative_to(BACKEND)))
 def test_module_has_no_print_call(path):
     assert _print_calls(path) == []
+
+
+def test_the_module_list_covers_storage_graph_and_the_apps():
+    names = {str(path.relative_to(BACKEND)) for path in _backend_modules()}
+    assert {"storage/minio_api.py", "graph/neo4j_api.py", "analytics_api.py", "inlumen_api.py"} <= names
+    assert not PRINT_ALLOWED & names
 
 
 class _FakeClient:
     def __init__(self, fail_with=None):
         self.fail_with = fail_with
         self.removed = []
+
+    def bucket_exists(self, bucket_name):
+        return True
 
     def list_objects(self, bucket_name, prefix=None, recursive=False):
         if self.fail_with:
@@ -85,3 +111,22 @@ def test_swallowed_error_is_logged_with_credentials_masked(fake_client, caplog):
     message = errors[0].getMessage()
     assert "failed" in message
     assert "secret" not in message
+
+
+def test_deployment_routes_do_not_write_request_content(caplog, capsys, monkeypatch):
+    import analytics_api
+
+    marker = "request-content-marker-6731"
+    monkeypatch.setenv("AUTH_ENABLED", "false")
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setattr(analytics_api, "_pipeline_graph_from_payload_or_backend",
+                        lambda data: {"nodes": [], "edges": []})
+    monkeypatch.setattr(analytics_api, "build_argo_workflow_yaml", lambda graph, dockerfiles: "kind: Workflow\n")
+    with caplog.at_level(logging.DEBUG):
+        response = analytics_api.app.test_client().post(
+            "/agentic_generate_yaml", json={"dockerfile_json": {"dockerfiles": [{"content": marker}]}},
+        )
+
+    assert response.status_code == 200
+    assert marker not in capsys.readouterr().out
+    assert marker not in caplog.text
