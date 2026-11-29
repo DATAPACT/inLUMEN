@@ -1,7 +1,7 @@
 # Upgrade from Beta 6
 
-How to move an installation of 1.0.0 Beta 6 to the current version in place,
-keeping its data. Each step is marked **checked** (it was carried out and
+How to move an installation of 1.0.0 Beta 6 to the release candidate
+`v1.0.0-rc.1`, and later to 1.0.0, in place, keeping its data. Each step is marked **checked** (it was carried out and
 recorded) or **not checked**. Between 1.x releases the same steps apply; the
 [support policy](support-policy.md#stable-in-1x) says what 1.x keeps.
 
