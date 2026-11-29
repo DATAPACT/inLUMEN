@@ -51,6 +51,41 @@ and 2026-11-28 ([release plan](../../release-plan.md#scope-merged-since-beta-6))
   CORS hook for the Flask applications; settings shared by the two Compose
   files are in `docker-compose.base.yml` (#219, #233, #235).
 
+### Defects found on the candidate and fixed
+
+The checks of 29 November 2026 (verification record, "Defects found") found
+three defects in imports. They are fixed in pull request #275
+(`claude/stable-candidate-fixes`).
+
+- **D1.** Importing a design while a saved version was active could write the
+  imported design, without its files, into that version. After an import,
+  Main is now the active version, and the saved version keeps its graph and
+  files. The **Undo** of such an import gives Main back its earlier content
+  and opens the saved version again.
+- **D2.** Importing a bundle did not restore the secret parameters of a step,
+  so a run went on without the secret. The imported step now declares its
+  secret parameters without values, and the import message names them.
+- **D4.** A Project JSON from another installation, with references to files,
+  could not be saved (HTTP 500), and the **Undo** of its import was not saved.
+  The import now names the referenced files that do not exist in this
+  installation and leaves them out ("These files are not in this installation
+  and were left out: ..."); the design and its **Undo** are saved.
+
+What changes for a user:
+
+- A run is now refused at start when a step declares a secret parameter that
+  has no stored value, including runs that would reuse a cached result of
+  that step and runs started from a later step with `rerun_from`. Enter the
+  value in the step's parameters, or mark the parameter **Not sensitive**.
+  This holds for every Task step, not only imported ones; before, such a run
+  went on without the value. Plugin steps keep their own check.
+- A parameter marked **Not sensitive** is respected: it is no longer taken
+  for a secret because of its name (for example `token_limit`).
+- An autosave into a version that is not the active one is refused (HTTP 409);
+  the editor then reads which version is active and does not write.
+- A version save that meets a file missing from the storage answers 422 with
+  the step and file name, instead of 500.
+
 ### Work for the first stable release
 
 - **Upgrade and schema version.** The database records its schema version in
@@ -219,23 +254,14 @@ and the [release plan](../../release-plan.md#risks-and-unverified-points).
 - **Check endpoint** of a plugin tests from the backend, not from a run; it
   can pass for a tool that a run cannot reach.
 
-**Found on the candidate; fix in pull request `claude/stable-candidate-fixes`**
+**File references of imported designs**
 
-These were seen in the checks of 29 November 2026 (verification record,
-"Defects found"):
-
-- **D1.** Importing a bundle while a saved version is active can overwrite
-  that version without its attached files; restoring it then gives a canvas
-  without files. Seen once, after an upgrade from Beta 6, with a version
-  saved by Beta 6; not repeated on a fresh installation. The file contents
-  stay in storage.
-- **D2.** Importing a bundle does not restore the secret parameters of a
-  step. A run of the imported design then gets no secret, without a warning.
-  Set the secret again in the **Inspector** after the import.
-- **D4.** A Project JSON exported from another installation, with references
-  to attached files, cannot be saved (HTTP 500, "Version was not saved
-  because a file snapshot could not be copied"), and the **Undo** of its
-  import is not saved either.
+- A file entry of an imported design that holds only a file name, without a
+  bucket, is looked up in this installation's storage for the same step id.
+  A Project JSON from another installation can therefore match an unrelated
+  file that exists here under the same step id and name.
+- Secrets are stored by step id: an imported step with the same id and
+  parameter name as a step whose secret is still stored uses that value.
 
 **Not in 1.0.0**
 

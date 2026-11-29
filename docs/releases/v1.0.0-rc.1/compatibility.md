@@ -84,7 +84,7 @@ and `backup_vm.sh`, x86-64 hosts, the deployed instance.
 | Model configuration listed | Yes, with `has_api_key: true` |
 | Project JSON exported again | Identical except `project.exported_at` |
 | A run after the upgrade | Succeeded, same outputs as on Beta 6 |
-| Bundle export and import of an old design | The tested snapshot of the Beta 6 run (`inlumen.deployment-bundle@3`) imported, with code and data attached, and its run succeeded. Two defects were seen in this import (D1, D2; see the known limits in the [release notes](release-notes.md#known-limits)) |
+| Bundle export and import of an old design | The tested snapshot of the Beta 6 run (`inlumen.deployment-bundle@3`) imported, with code and data attached, and its run succeeded. Two defects were seen in this import (D1, D2); both are fixed in pull request #275, see the [release notes](release-notes.md#defects-found-on-the-candidate-and-fixed) |
 | Logs of backend, runner and codegen | No error |
 | Rollback to Beta 6 on the upgraded database | Beta 6 started; all data were equal; a version restore and a run with the secret worked; `schema_version` stays and Beta 6 does not read it |
 | Deviations from the upgrade guide | The backup step did not name the bind mounts of the development Compose file and `backend/state/node-secrets.key`; no stop step; `verify` prints nothing; the guide still marked these rows as not checked. The guide is corrected |
