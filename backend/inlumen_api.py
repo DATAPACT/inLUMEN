@@ -2774,6 +2774,13 @@ def pipeline_updated_at():
     return _proxy_response(dispatch_graph_request, "neo4j_get_pipeline_updated_at")
 
 
+@app.route("/api/pipeline/file-check", methods=["POST", "OPTIONS"])
+@require_auth
+def pipeline_file_check():
+    """POST: the files of a graph that are not in the file storage (Neo4j API; reads only)."""
+    return _proxy_response(dispatch_graph_request, "neo4j_check_graph_files")
+
+
 @app.route("/api/pipeline/history/restore", methods=["POST", "OPTIONS"])
 @require_auth
 def pipeline_history_restore():

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { installConversationFixture } from './helpers/conversation';
 import { installStandinApi, step, testModel, type StandinGraph, type StandinNode } from './helpers/standin';
@@ -206,4 +207,41 @@ test('an import while a saved version is active never writes into that version',
   expect(versionSaves.map((save) => save.uid)).not.toContain('saved-1');
   expect(versionSaves.at(-1)?.uid).toBe('main');
   expect(state.writes.some((write) => write.path === '/api/pipeline/graph')).toBe(true);
+});
+
+test('a Project JSON of another installation is saved without its missing files, and Undo is saved', async ({ page }) => {
+  const fixture = new URL('../../backend/tests/fixtures/project-json/from-other-installation.json', import.meta.url);
+  const versionStatuses: number[] = [];
+  const state = await installStandinApi(page, {
+    graph: before(),
+    extra: async (route, path, method) => {
+      if (path === '/api/pipeline/file-check' && method === 'POST') {
+        // None of the files is in this installation.
+        const nodes: StandinNode[] = route.request().postDataJSON().graph.nodes;
+        const missing = nodes.flatMap((node) => ((node.data.files as { filename: string }[] | undefined) ?? [])
+          .map((file) => ({ node_id: node.id, label: node.data.label, filename: file.filename })));
+        await route.fulfill({ json: { missing } });
+        return true;
+      }
+      if (path === '/api/pipeline/versions/active' && method === 'POST') {
+        // As the backend: a version cannot be saved with a file that is not in the storage.
+        const nodes: StandinNode[] = route.request().postDataJSON().graph?.nodes ?? [];
+        const status = nodes.some((node) => Array.isArray(node.data.files) && node.data.files.length > 0) ? 500 : 200;
+        versionStatuses.push(status);
+        await route.fulfill({ status, json: status === 200 ? { version: { uid: 'main', name: 'Main' } } : { error: 'Internal server error' } });
+        return true;
+      }
+      return false;
+    },
+  });
+  await installConversationFixture(page);
+  await page.goto('/');
+  await expect(canvasLabels(page)).toHaveCount(2);
+  await importFile(page, { name: 'from-other-installation.json', mimeType: 'application/json', buffer: await readFile(fixture) });
+  await expect(page.getByText(/These files are not in this installation and were left out: Orders CSV \(orders\.csv\); Count customers \(main\.py\)\./)).toBeVisible();
+  await expect(canvasLabels(page)).toHaveCount(3);
+  await expect.poll(() => versionStatuses.length, { timeout: 5000 }).toBeGreaterThan(0);
+  expect(versionStatuses).not.toContain(500);
+  await expect(page.getByText("Couldn't save", { exact: true })).toHaveCount(0);
+  await undoAndExpectEarlierCanvas(page, state);
 });

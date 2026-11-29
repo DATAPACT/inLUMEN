@@ -1,0 +1,52 @@
+{
+  "schema_version": "inlumen.project@2",
+  "project": {
+    "name": "inLUMEN Project",
+    "description": "Exported on another installation. Its steps name files that are only in that installation's file storage.",
+    "exported_at": "2026-11-29T02:39:34.728Z"
+  },
+  "pipeline": {
+    "nodes": [
+      {
+        "id": "orders",
+        "kind": "source",
+        "template": { "id": "source.file", "name": "File" },
+        "label": "Orders CSV",
+        "description": "Upload orders.csv.",
+        "position": { "x": 80, "y": 160 },
+        "inputs": [],
+        "outputs": [{ "id": "data", "name": "orders", "type": "Table", "required": true, "description": "" }],
+        "parameters": {},
+        "sample_data": [{ "filename": "orders.csv", "bucket": "files-step-id-orders", "role": "data" }]
+      },
+      {
+        "id": "count",
+        "kind": "task",
+        "template": { "id": "custom.custom-logic", "name": "Custom Logic" },
+        "label": "Count customers",
+        "description": "Count distinct customers in orders.csv.",
+        "position": { "x": 380, "y": 160 },
+        "inputs": [{ "id": "input", "name": "orders", "type": "Table", "required": true, "description": "" }],
+        "outputs": [{ "id": "output", "name": "customers", "type": "JSON", "required": true, "description": "" }],
+        "parameters": {},
+        "implementation": { "kind": "python" },
+        "sample_data": [{ "filename": "main.py", "bucket": "files-step-id-count", "role": "code" }]
+      },
+      {
+        "id": "count_result",
+        "kind": "destination",
+        "template": { "id": "destination.file", "name": "File" },
+        "label": "Customers JSON",
+        "description": "Customer count.",
+        "position": { "x": 680, "y": 160 },
+        "inputs": [{ "id": "data", "name": "customers", "type": "JSON", "required": true, "description": "" }],
+        "outputs": [],
+        "parameters": { "filename": "customers.json" }
+      }
+    ],
+    "connections": [
+      { "id": "c1", "from": { "node": "orders", "port": "data" }, "to": { "node": "count", "port": "input" } },
+      { "id": "c2", "from": { "node": "count", "port": "output" }, "to": { "node": "count_result", "port": "data" } }
+    ]
+  }
+}

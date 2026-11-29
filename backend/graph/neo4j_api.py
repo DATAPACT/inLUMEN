@@ -43,7 +43,7 @@ from inlumen.contracts.node_parameters import (
     secret_params_json,
     without_secret_param_values,
 )
-from storage.minio_access import create_bucket, list_objects, read_object_bytes, remove_object, upload_object
+from storage.minio_access import MISSING_OBJECT_CODES, create_bucket, list_objects, object_exists, read_object_bytes, remove_object, upload_object
 from inlumen.contracts.node_definitions.instance import normalize_definition_properties
 from inlumen.contracts.graph_records import flow_edges, flows_from_edges, reusable_graph, step_node, step_properties
 from inlumen.contracts.pipeline_graph_validation import validate_pipeline_graph
@@ -68,7 +68,7 @@ NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD = get_neo4j_settings()
 graph_data = []
 
 app = Flask(__name__)
-from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, mask_credentials
+from flask_setup import UpstreamRejected, configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, mask_credentials
 install_request_observability(app)
 # Registered before graph_revision_headers, so that it runs after that hook
 # (Flask runs after_request hooks in reverse order). The 409 response that
@@ -815,6 +815,42 @@ def _iter_graph_file_entries(graph: dict):
             }
 
 
+def _graph_file_references(graph: dict):
+    """Yield (flow_id, step label, file_ref) for every named file of every canvas node."""
+    raw_nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
+    for raw_node in raw_nodes:
+        if not isinstance(raw_node, dict):
+            continue
+        data = raw_node.get("data") if isinstance(raw_node.get("data"), dict) else raw_node
+        flow_id = str(raw_node.get("id") or data.get("id") or "").strip()
+        label = str(data.get("label") or flow_id)
+        for _, _, _, file_ref in _iter_graph_file_entries({"nodes": [raw_node]}):
+            yield flow_id, label, file_ref
+
+
+def _is_missing_object_error(exc: BaseException) -> bool:
+    """True when a copy failed because the source object or bucket is not in this workspace."""
+    if isinstance(exc, PermissionError):  # a bucket of another workspace
+        return True
+    return getattr(exc, "code", None) in MISSING_OBJECT_CODES
+
+
+def _missing_graph_files(graph: dict) -> list[dict]:
+    """The files of ``graph`` that are not in this workspace's file storage.
+
+    A file is read from its snapshot when it has one, as a version save does.
+    Returns ``[{"node_id", "label", "filename"}]`` in graph order. Other
+    storage errors are raised.
+    """
+    missing = []
+    for flow_id, label, file_ref in _graph_file_references(graph):
+        bucket = file_ref.get("snapshot_bucket") or file_ref["bucket"]
+        name = file_ref.get("snapshot_object") or file_ref["filename"]
+        if not bucket_belongs_to_workspace(bucket) or not object_exists(bucket, name):
+            missing.append({"node_id": flow_id, "label": label, "filename": file_ref["filename"]})
+    return missing
+
+
 def _count_graph_files(graph: dict) -> int:
     return sum(1 for _ in _iter_graph_file_entries(graph))
 
@@ -874,6 +910,20 @@ def _snapshot_version_files(version_uid: str, graph: dict) -> list[dict]:
             LOGGER.warning("[neo4j_api.py] Could not snapshot file object %s in bucket %s: %s", file_ref.get("filename"), file_ref.get("bucket"), mask_credentials(str(exc)))
             snapshot["status"] = "missing"
             snapshot["error"] = str(exc)
+            if _is_missing_object_error(exc):
+                # The file is not in this workspace's storage, for example a
+                # reference from a Project JSON of another installation. That
+                # is a fault of the data, not of the server.
+                step = next(
+                    (label for _, label, ref in _graph_file_references(graph)
+                     if (ref["filename"], ref["bucket"]) == (file_ref["filename"], file_ref["bucket"])),
+                    file_ref["bucket"],
+                )
+                raise UpstreamRejected(
+                    422,
+                    f"Version was not saved: the file {file_ref['filename']} of step {step} is not in the file "
+                    "storage of this installation. Remove the file from the step, or upload it again.",
+                ) from exc
             raise RuntimeError("Version was not saved because a file snapshot could not be copied") from exc
         snapshots.append(snapshot)
     return snapshots
@@ -2622,8 +2672,11 @@ def neo4j_reusable_pipelines():
             try:
                 _snapshot_version_files(pipeline_uid, graph)
             except Exception as exc:
+                # Keep this route's own message, also for a missing file, which
+                # _snapshot_version_files reports with a version-save message.
+                cause = exc.__cause__ if isinstance(exc, UpstreamRejected) and exc.__cause__ else exc
                 return internal_error_response(
-                    exc, "Reusable pipeline was not saved because an attachment is unavailable",
+                    cause, "Reusable pipeline was not saved because an attachment is unavailable",
                     status_code=422, code="attachment_unavailable",
                 )
             record = session.run("""
@@ -3549,6 +3602,26 @@ def neo4j_sync_graph():
     except Exception as e:
         LOGGER.error("[neo4j_api.py] Error syncing visible graph: %s", mask_credentials(str(e)))
         return internal_error_response(e)
+
+
+@app.route('/neo4j_check_graph_files', methods=['POST', 'OPTIONS'])
+@require_auth
+def neo4j_check_graph_files():
+    """POST: list the files of ``graph`` that are not in this workspace's file storage.
+
+    Reads only; nothing is stored. The canvas calls it before an import, so
+    that file references of another installation are found before anything
+    changes. Answers {"missing": [{"node_id", "label", "filename"}]}; 503 when
+    the file storage cannot be read. OPTIONS answers 200 {}.
+    """
+    if request.method == 'OPTIONS':
+        return jsonify({}), 200
+    payload = request.get_json(force=True) or {}
+    graph = payload.get("graph") if isinstance(payload.get("graph"), dict) else {}
+    try:
+        return jsonify({"missing": _missing_graph_files(graph)}), 200
+    except Exception as e:
+        return internal_error_response(e, "The file storage could not be read to check the files.", status_code=503, code="storage_unavailable")
 
 
 @app.route('/neo4j_restore_graph_history', methods=['POST', 'OPTIONS'])
