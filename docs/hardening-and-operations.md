@@ -109,8 +109,9 @@ generated code, for one step or for a whole pipeline:
 service that does not run as root accepts only its own user id, because it
 could not remove files owned by another user. A wrong value gives an invalid
 validation report that names the setting, before any container starts. The
-Compose files do not set it; to use it, add it to the environment of the
-`codegen` service.
+Compose files pass it from `.env` to the `codegen` service and leave it empty
+by default; to use it, set `CODEGEN_SANDBOX_USER=uid:gid` in `.env` (see
+`.env.example` and `.env.production.example`).
 
 The container that installs the requirements of a step still has network
 access and a writable root file system, because pip writes into the image that

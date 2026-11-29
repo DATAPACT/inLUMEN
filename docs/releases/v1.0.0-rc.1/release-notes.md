@@ -208,8 +208,9 @@ and the [release plan](../../release-plan.md#risks-and-unverified-points).
   the private network; TLS ends at the proxy in front of the frontend.
 - The container that installs the requirements of a generated step has
   network access and a writable root file system.
-- `CODEGEN_SANDBOX_USER` is not passed by the Compose files; to use it, add it
-  to the environment of the `codegen` service.
+- `CODEGEN_SANDBOX_USER` was not passed by the Compose files when this text
+  was written. Since pull request #269 (merged on 2026-11-29) the Compose
+  files pass it from `.env` to the `codegen` service.
 - The schema version covers the backend tables only. The runner and the code
   generation service create six tables of their own in the same database;
   stored graphs in Neo4j carry no format version.

@@ -90,8 +90,8 @@ parameter without a stored value. Details are in the
 - **Sandbox.** During code generation, generated code runs as a user without
   root rights (65532:65532 when the service runs as root), with a read-only
   root file system, no capabilities and limits on processes and `/tmp`.
-  `CODEGEN_SANDBOX_USER` sets another user
-  ([hardening guide](../../hardening-and-operations.md#sandbox-user-and-container-limits)) (#261).
+  `CODEGEN_SANDBOX_USER` in `.env` sets another user; the Compose files pass
+  it to the service (#269) ([hardening guide](../../hardening-and-operations.md#sandbox-user-and-container-limits)) (#261).
 - **Errors.** Every backend error is answered in JSON with a request id; the
   editor shows a reference that finds the request in the log
   ([troubleshooting](../../troubleshooting.md#find-a-failed-request-in-the-log))
@@ -109,8 +109,9 @@ parameter without a stored value. Details are in the
   job is cancelled, and creates the `inlumen_tools` network (#262, #263, #264).
 - **Documentation and code base.** User guide, format reference, upgrade
   guide, troubleshooting, contribution guide, changelog, support policy;
-  the deployment export split into modules; docstrings; dead code removed
-  (#238, #243, #246, #248, #250 to #259).
+  the deployment export split into modules; docstrings; dead code removed;
+  the Python lint step blocks in CI (#238, #243, #246, #248, #250 to #259,
+  #269).
 
 ## Upgrade path
 
@@ -192,8 +193,8 @@ following was **not** verified, for the candidate or for 1.0.0.
   sandbox** (#261). The sandbox was tested with hand-written code and real
   Docker, not with code that a model generated, and no run with a real model
   was made on the candidate at all (design, code generation and sandbox). If
-  code generation fails in your deployment, set `CODEGEN_SANDBOX_USER` in the
-  environment of the `codegen` service as the
+  code generation fails in your deployment, set `CODEGEN_SANDBOX_USER` in
+  `.env` (the Compose files pass it to the `codegen` service, #269) as the
   [hardening guide](../../hardening-and-operations.md#sandbox-user-and-container-limits)
   describes, or report it as an issue.
 - **The candidate checks were made in local mode with one workspace only.**
