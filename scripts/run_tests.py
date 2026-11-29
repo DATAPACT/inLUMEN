@@ -21,6 +21,48 @@ ROOT = Path(__file__).resolve().parents[1]
 COVERAGE_OMIT = "tests/*,*/tests/*,.venv/*,*/.venv/*"
 
 
+# Stand-in values for the settings that docker-compose-prod.yml requires.
+PRODUCTION_COMPOSE_ENVIRONMENT = {
+    "INLUMEN_CODEGEN_SERVICE_API_KEY": "compose-validation-token",
+    "INLUMEN_RUNNER_SERVICE_API_KEY": "runner-validation-token",
+    "POSTGRES_PASSWORD": "compose-postgres-password",
+    "NEO4J_AUTH": "neo4j/compose-password",
+    "MINIO_ROOT_USER": "compose-minio",
+    "MINIO_ROOT_PASSWORD": "compose-minio-password",
+    "KEYCLOAK_JWKS_URL": "https://identity.example/realms/inlumen/certs",
+    "KEYCLOAK_ISSUER": "https://identity.example/realms/inlumen",
+    "KEYCLOAK_AUDIENCE": "inlumen-frontend",
+    "VITE_KEYCLOAK_URL": "https://identity.example",
+    "INLUMEN_PUBLIC_URL": "https://inlumen.example",
+    "INLUMEN_SECRET_ENCRYPTION_KEY": "test-only-compose-value",
+}
+
+# Checks that CODEGEN_SANDBOX_USER reaches the codegen service: empty when it
+# is unset (the service then picks the user) and passed unchanged when it is
+# set. Run with the docker executable and the Compose file arguments.
+COMPOSE_SANDBOX_USER_CHECK = """
+import json, os, subprocess, sys, tempfile
+docker, *files = sys.argv[1:]
+with tempfile.NamedTemporaryFile("w", suffix=".env") as empty_env_file:
+    for value, expected in ((None, ""), ("1008:1008", "1008:1008")):
+        environment = os.environ.copy()
+        environment.pop("CODEGEN_SANDBOX_USER", None)
+        if value is not None:
+            environment["CODEGEN_SANDBOX_USER"] = value
+        rendered = subprocess.run(
+            (docker, "compose", "--env-file", empty_env_file.name, *files,
+             "config", "--format", "json", "codegen"),
+            check=True, capture_output=True, text=True, env=environment,
+        ).stdout
+        found = json.loads(rendered)["services"]["codegen"]["environment"].get(
+            "CODEGEN_SANDBOX_USER"
+        )
+        if found != expected:
+            sys.exit(f"CODEGEN_SANDBOX_USER={value!r} gave {found!r}, expected {expected!r}")
+print("CODEGEN_SANDBOX_USER reaches the codegen service")
+"""
+
+
 @dataclass(frozen=True)
 class Check:
     name: str
@@ -126,20 +168,25 @@ def checks_for(component: str) -> list[Check]:
                     "--quiet",
                 ),
                 ROOT,
-                environment={
-                    "INLUMEN_CODEGEN_SERVICE_API_KEY": "compose-validation-token",
-                    "INLUMEN_RUNNER_SERVICE_API_KEY": "runner-validation-token",
-                    "POSTGRES_PASSWORD": "compose-postgres-password",
-                    "NEO4J_AUTH": "neo4j/compose-password",
-                    "MINIO_ROOT_USER": "compose-minio",
-                    "MINIO_ROOT_PASSWORD": "compose-minio-password",
-                    "KEYCLOAK_JWKS_URL": "https://identity.example/realms/inlumen/certs",
-                    "KEYCLOAK_ISSUER": "https://identity.example/realms/inlumen",
-                    "KEYCLOAK_AUDIENCE": "inlumen-frontend",
-                    "VITE_KEYCLOAK_URL": "https://identity.example",
-                    "INLUMEN_PUBLIC_URL": "https://inlumen.example",
-                    "INLUMEN_SECRET_ENCRYPTION_KEY": "test-only-compose-value",
-                },
+                environment=PRODUCTION_COMPOSE_ENVIRONMENT,
+            ),
+            Check(
+                "development Compose sandbox user",
+                (sys.executable, "-c", COMPOSE_SANDBOX_USER_CHECK, docker),
+                ROOT,
+            ),
+            Check(
+                "production Compose sandbox user",
+                (
+                    sys.executable,
+                    "-c",
+                    COMPOSE_SANDBOX_USER_CHECK,
+                    docker,
+                    "-f",
+                    "docker-compose-prod.yml",
+                ),
+                ROOT,
+                environment=PRODUCTION_COMPOSE_ENVIRONMENT,
             ),
         ]
     raise ValueError(f"Unknown test component: {component}")
