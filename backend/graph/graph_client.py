@@ -320,17 +320,22 @@ async def run_neo4j_query(
     authorization: str | None = None,
     provenance_context: dict | None = None,
     workspace_id: str | None = None,
+    parameters: dict | None = None,
 ) -> str:
     """Run a Cypher query through the Neo4j API and return a string payload.
 
-    The payload is the JSON text of the result rows. A write ``query_type``
-    with ``provenance_context`` is also recorded as an agent provenance event
-    (see neo4j_api.neo4j_run_query). Raises RuntimeError on failure.
+    ``parameters`` are passed to the driver as query parameters (``$name`` in
+    the query); values must be JSON-serialisable. The payload is the JSON text
+    of the result rows. A write ``query_type`` with ``provenance_context`` is
+    also recorded as an agent provenance event (see
+    neo4j_api.neo4j_run_query). Raises RuntimeError on failure.
     """
     from workspaces.workspace_queries import INTERNAL_QUERY_CAPABILITY
     try:
         LOGGER.debug("[graph_client.py] Executing Neo4J query of type: %s", query_type)
         payload = {"query": query, "query_type": query_type}
+        if parameters:
+            payload["parameters"] = parameters
         if provenance_context:
             payload["provenance_context"] = provenance_context
         headers = _json_headers(authorization, _request_workspace_id())

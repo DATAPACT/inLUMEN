@@ -4,8 +4,10 @@ Implements ``inlumen.design.store.GraphStore`` for the inLUMEN backend. Each
 operation is a single query, so a graph change is one transaction.
 
 Queries run through graph.graph_client.run_neo4j_query, which applies the
-workspace scope and records provenance; this module builds Cypher text by
-string interpolation. Used by pipeline_agent.tools, pipeline_agent.team and
+workspace scope and records provenance. Every value (flow ids, uids, names,
+ports, JSON documents, step properties) goes to the driver as a query
+parameter; the Cypher text holds only fixed code, so a value from an LLM tool
+argument cannot change a query. Used by pipeline_agent.tools, pipeline_agent.team and
 pipeline_agent.service. The tool descriptions sent to the model come from
 inlumen.design.tools, not from the docstrings here.
 """
@@ -32,16 +34,8 @@ from inlumen.design.store import (
 )
 from workspaces.workspace_queries import AGENT_WRITE_QUERY_TYPES
 
-# How each STEP property is written in a CREATE map, as the queries always had it.
-_PROPERTY_FORMATS = {
-    "type": "type:       '{}'",
-    "label": "label:      '{}'",
-    "description": "description:'{}'",
-    "template_label": "template_label:'{}'",
-    "definition_id": "definition_id:'{}'",
-    "definition_version": "definition_version:{}",
-    "configuration_status": "configuration_status:'{}'",
-}
+# STEP properties stored as given; every other property is stored as text,
+# with None and other false values stored as "" (as the queries always did).
 _UNQUOTED = {"definition_version"}
 
 # Reads that must see the shared reusable catalog, not a preview workspace.
@@ -53,42 +47,45 @@ _CATALOG_READS = {
 }
 
 
-def _cypher_string(value: object) -> str:
-    """Escape a value for use inside a single-quoted Cypher string literal."""
-    return str(value or "").replace("\\", "\\\\").replace("'", "\\'")
+def _text(value: object) -> str:
+    """The text a value was stored as: None and other false values become ""."""
+    return str(value or "")
 
 
-def _props_str(props: dict[str, Any]) -> str:
-    """Render STEP properties as the entries of a Cypher CREATE map."""
-    lines = []
-    for key, value in props.items():
-        template = _PROPERTY_FORMATS.get(key, key + ": '{}'")
-        rendered = str(value) if key in _UNQUOTED else _cypher_string(value)
-        lines.append(template.format(rendered))
-    return ",\n            ".join(lines)
-
-
-def _cypher_map(mapping: dict[str, str]) -> str:
-    """A Cypher map literal of strings (JSON's quoted keys are not valid Cypher)."""
-    entries = (
-        "`" + str(key).replace("`", "``") + "`: '" + _cypher_string(value) + "'"
-        for key, value in mapping.items()
-    )
-    return "{" + ", ".join(entries) + "}"
+def _step_properties(props: dict[str, Any]) -> dict[str, Any]:
+    """STEP properties for ``SET s += $step_props``, with the stored types."""
+    return {str(key): value if key in _UNQUOTED else _text(value) for key, value in props.items()}
 
 
 def _subpipeline_return(step: NewStep) -> str:
-    """Extra RETURN map entries for a Subpipeline step; empty for other steps."""
+    """Extra RETURN map entries for a Subpipeline step; empty for other steps.
+
+    The values come from the parameters that ``_subpipeline_parameters`` adds.
+    """
     if not step.subpipeline:
         return ""
+    return """,
+            referenced_pipeline_uid: $referenced_pipeline_uid,
+            referenced_pipeline_name: $referenced_pipeline_name,
+            referenced_version_uid: $referenced_version_uid,
+            referenced_version_name: $referenced_version_name,
+            public_inputs: $public_inputs,
+            public_outputs: $public_outputs"""
+
+
+def _subpipeline_parameters(step: NewStep) -> dict[str, Any]:
+    """Parameters used by ``_subpipeline_return``; empty for other steps."""
+    if not step.subpipeline:
+        return {}
     reference = step.subpipeline.reference
-    return f""",
-            referenced_pipeline_uid: '{_cypher_string(reference['pipeline_uid'])}',
-            referenced_pipeline_name: '{_cypher_string(reference['pipeline_name'])}',
-            referenced_version_uid: '{_cypher_string(reference['version_uid'])}',
-            referenced_version_name: '{_cypher_string(reference['version_name'])}',
-            public_inputs: {json.dumps(step.subpipeline.input_ids)},
-            public_outputs: {json.dumps(step.subpipeline.output_ids)}"""
+    return {
+        "referenced_pipeline_uid": _text(reference["pipeline_uid"]),
+        "referenced_pipeline_name": _text(reference["pipeline_name"]),
+        "referenced_version_uid": _text(reference["version_uid"]),
+        "referenced_version_name": _text(reference["version_name"]),
+        "public_inputs": list(step.subpipeline.input_ids),
+        "public_outputs": list(step.subpipeline.output_ids),
+    }
 
 
 class Neo4jGraphStore:
@@ -187,8 +184,8 @@ class Neo4jGraphStore:
                 workspace_id=self.workspace_id,
             )
 
-    async def _run(self, query: str, query_type: str) -> Rows:
-        """Run a Cypher query against Neo4j and return results.
+    async def _run(self, query: str, query_type: str, parameters: dict[str, Any] | None = None) -> Rows:
+        """Run a Cypher query with its parameters against Neo4j and return results.
 
         Attaches the current tool call to the provenance context and counts
         agent writes that returned rows. Raises RuntimeError for
@@ -215,6 +212,7 @@ class Neo4jGraphStore:
                 {**(self.provenance_context or {}), **call} if call else self.provenance_context
             ),
             workspace_id=workspace_id_for_query,
+            parameters=parameters or None,
         )
         if call and query_type in AGENT_WRITE_QUERY_TYPES and not returned_no_rows(result):
             operations = self._call_log.get(call["tool_call_id"], {}).get("operations")
@@ -263,38 +261,39 @@ class Neo4jGraphStore:
 
     async def find_predecessor(self, flow_id: str) -> Rows:
         """Return the step with ``flow_id`` and its pipeline uid and output ports."""
-        return await self._run(f"""
-                OPTIONAL MATCH (candidate:PIPELINE {{status:'design'}})
+        return await self._run("""
+                OPTIONAL MATCH (candidate:PIPELINE {status:'design'})
                 OPTIONAL MATCH (candidate)-[:HAS_STEP]->(candidateStep:STEP)
                 WITH candidate, count(candidateStep) AS step_count
                 ORDER BY step_count DESC, candidate.updated_at DESC
                 WITH collect(candidate)[0] AS p
-                MATCH (p:PIPELINE)-[:HAS_STEP]->(source:STEP {{flow_id:'{_cypher_string(flow_id)}'}})
-                RETURN {{
+                MATCH (p:PIPELINE)-[:HAS_STEP]->(source:STEP {flow_id:$flow_id})
+                RETURN {
                   pipeline_uid: p.uid,
                   flow_id: source.flow_id,
                   type: source.type,
                   template_label: source.template_label,
                   ports_json: source.ports_json,
                   primary_output_port: source.primary_output_port
-                }} AS predecessor;
-                """, "resolve_step_predecessor")
+                } AS predecessor;
+                """, "resolve_step_predecessor", {"flow_id": _text(flow_id)})
 
     async def connection_context(self, source_flow_id: str, target_flow_id: str) -> Rows:
         """Return the ports of two steps; no row when the pair cannot be connected."""
-        return await self._run(f"""
-            MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(source:STEP {{flow_id:'{source_flow_id}'}})
-            MATCH (p)-[:HAS_STEP]->(target:STEP {{flow_id:'{target_flow_id}'}})
+        return await self._run("""
+            MATCH (p:PIPELINE {status:'design'})-[:HAS_STEP]->(source:STEP {flow_id:$source_flow_id})
+            MATCH (p)-[:HAS_STEP]->(target:STEP {flow_id:$target_flow_id})
             WHERE source.type <> 'destination' AND target.type <> 'source'
-            RETURN {{
-              source: {{flow_id:source.flow_id, type:source.type,
+            RETURN {
+              source: {flow_id:source.flow_id, type:source.type,
                        template_label:source.template_label, ports_json:source.ports_json,
-                       primary_output_port:source.primary_output_port}},
-              target: {{flow_id:target.flow_id, type:target.type,
+                       primary_output_port:source.primary_output_port},
+              target: {flow_id:target.flow_id, type:target.type,
                        template_label:target.template_label, ports_json:target.ports_json,
-                       primary_input_port:target.primary_input_port}}
-            }} AS connection_context;
-            """, "resolve_connection_ports")
+                       primary_input_port:target.primary_input_port}
+            } AS connection_context;
+            """, "resolve_connection_ports",
+            {"source_flow_id": str(source_flow_id), "target_flow_id": str(target_flow_id)})
 
     async def list_reusable_pipelines(self) -> Rows:
         """List reusable pipelines with the interface of their active or newest version."""
@@ -315,14 +314,13 @@ class Neo4jGraphStore:
 
     async def find_reusable_pipeline_by_name(self, name: str) -> Rows:
         """Return at most one reusable pipeline whose name matches, ignoring case and outer spaces."""
-        escaped_name = name.replace("\\", "\\\\").replace("'", "\\'")
-        return await self._run(f"""
-            MATCH (existing:PIPELINE {{status:'reusable'}})
-            WHERE toLower(trim(coalesce(existing.name, ''))) = toLower(trim('{escaped_name}'))
-            RETURN {{pipeline_uid:existing.uid,
-                     pipeline_name:existing.name}} AS reusable_pipeline
+        return await self._run("""
+            MATCH (existing:PIPELINE {status:'reusable'})
+            WHERE toLower(trim(coalesce(existing.name, ''))) = toLower(trim($name))
+            RETURN {pipeline_uid:existing.uid,
+                     pipeline_name:existing.name} AS reusable_pipeline
             LIMIT 1;
-            """, "find_reusable_pipeline_by_name")
+            """, "find_reusable_pipeline_by_name", {"name": str(name)})
 
     async def find_reusable_pipelines(
         self,
@@ -337,22 +335,19 @@ class Neo4jGraphStore:
         Matches by uid if given, else by name (equal, or contained in the
         given name); the version by uid, then name, else the active one.
         """
-        escaped_pipeline_name = _cypher_string(pipeline_name)
-        escaped_version_name = _cypher_string(version_name)
+        # Only the choice of filter depends on the arguments; their values are parameters.
         pipeline_filter = (
-            f"rp.uid = '{pipeline_uid}'"
+            "rp.uid = $pipeline_uid"
             if pipeline_uid
             else (
-                "(toLower(trim(rp.name)) = toLower(trim('"
-                f"{escaped_pipeline_name}')) OR "
-                "toLower(trim('"
-                f"{escaped_pipeline_name}')) CONTAINS toLower(trim(rp.name)))"
+                "(toLower(trim(rp.name)) = toLower(trim($pipeline_name)) OR "
+                "toLower(trim($pipeline_name)) CONTAINS toLower(trim(rp.name)))"
             )
         )
         if version_uid:
-            version_filter = f"rv.uid = '{version_uid}'"
+            version_filter = "rv.uid = $version_uid"
         elif version_name:
-            version_filter = f"toLower(trim(rv.name)) = toLower(trim('{escaped_version_name}'))"
+            version_filter = "toLower(trim(rv.name)) = toLower(trim($version_name))"
         else:
             version_filter = "true"
 
@@ -371,43 +366,49 @@ class Neo4jGraphStore:
           interface_json:coalesce(rp.interface_json, rv.interface_json),
           public_ports_json:coalesce(rp.public_ports_json, rv.public_ports_json)
         }} AS reusable_pipeline
-        ORDER BY CASE WHEN toLower(trim(rp.name)) = toLower(trim('{escaped_pipeline_name}')) THEN 0 ELSE 1 END,
+        ORDER BY CASE WHEN toLower(trim(rp.name)) = toLower(trim($pipeline_name)) THEN 0 ELSE 1 END,
                  rp.name
         LIMIT 2;
-        """, "resolve_reusable_pipeline_for_creation")
+        """, "resolve_reusable_pipeline_for_creation", {
+            "pipeline_uid": str(pipeline_uid),
+            "pipeline_name": _text(pipeline_name),
+            "version_uid": str(version_uid),
+            "version_name": _text(version_name),
+        })
 
     async def get_reusable_pipeline(self, pipeline_uid: str, version_uid: str) -> Rows:
         """Return one reusable pipeline's graph and interface; empty ``version_uid`` picks the active version."""
-        return await self._run(f"""
-            MATCH (rp:PIPELINE {{uid:'{pipeline_uid}', status:'reusable'}})
+        return await self._run("""
+            MATCH (rp:PIPELINE {uid:$pipeline_uid, status:'reusable'})
             OPTIONAL MATCH (rp)-[:HAS_VERSION]->(rv:PIPELINE_VERSION)
-            WHERE '{version_uid}' = '' OR rv.uid = '{version_uid}'
+            WHERE $version_uid = '' OR rv.uid = $version_uid
             WITH rp, rv ORDER BY CASE WHEN rv.uid = rp.active_version_uid THEN 0 ELSE 1 END, rv.created_at DESC
             WITH rp, head(collect(rv)) AS rv
             WHERE rp.graph_json IS NOT NULL OR rv IS NOT NULL
-            RETURN {{
+            RETURN {
               pipeline_uid:rp.uid, pipeline_name:rp.name,
               version_uid:rv.uid, version_name:rv.name,
               graph_json:coalesce(rp.graph_json, rv.graph_json),
               interface_json:coalesce(rp.interface_json, rv.interface_json),
               public_ports_json:coalesce(rp.public_ports_json, rv.public_ports_json)
-            }} AS reusable_pipeline;
-            """, "resolve_reusable_pipeline")
+            } AS reusable_pipeline;
+            """, "resolve_reusable_pipeline",
+            {"pipeline_uid": str(pipeline_uid), "version_uid": str(version_uid)})
 
     async def inspect_subpipeline_step(self, flow_id: str) -> Rows:
         """Return a Subpipeline step's ports and the ports its connections use."""
-        return await self._run(f"""
-            MATCH (:PIPELINE {{status:'design'}})-[:HAS_STEP]->(step:STEP {{flow_id:'{flow_id}'}})
+        return await self._run("""
+            MATCH (:PIPELINE {status:'design'})-[:HAS_STEP]->(step:STEP {flow_id:$flow_id})
             WHERE step.type = 'subpipeline'
             OPTIONAL MATCH (:STEP)-[incoming:FLOWS_TO]->(step)
             OPTIONAL MATCH (step)-[outgoing:FLOWS_TO]->(:STEP)
             WITH step.ports_json AS current_ports_json,
                  collect(DISTINCT incoming.target_port) AS connected_inputs,
                  collect(DISTINCT outgoing.source_port) AS connected_outputs
-            RETURN {{current_ports_json:current_ports_json,
+            RETURN {current_ports_json:current_ports_json,
                      connected_inputs:connected_inputs,
-                     connected_outputs:connected_outputs}} AS subpipeline_context;
-            """, "inspect_subpipeline_contract")
+                     connected_outputs:connected_outputs} AS subpipeline_context;
+            """, "inspect_subpipeline_contract", {"flow_id": str(flow_id)})
 
     # Writes
 
@@ -416,47 +417,44 @@ class Neo4jGraphStore:
 
         Empty arguments keep the stored values.
         """
-        name = name.replace("\\", "\\\\").replace("'", "\\'")
-        description = description.replace("\\", "\\\\").replace("'", "\\'")
-        version = version.replace("\\", "\\\\").replace("'", "\\'")
-        query = f"""
-            OPTIONAL MATCH (candidate:PIPELINE {{status:'design'}})
+        query = """
+            OPTIONAL MATCH (candidate:PIPELINE {status:'design'})
             OPTIONAL MATCH (candidate)-[:HAS_STEP]->(candidateStep:STEP)
             WITH candidate, count(candidateStep) AS step_count
             ORDER BY step_count DESC, candidate.updated_at DESC
             WITH collect(candidate)[0] AS existing, count(candidate) AS design_pipeline_count
-            CALL {{
+            CALL {
               WITH existing
               WITH existing WHERE existing IS NULL
-              CREATE (p:PIPELINE {{
+              CREATE (p:PIPELINE {
                 uid:        randomUUID(),
-                name:       '{name}',
-                label:      '{name}',
-                description:'{description}',
-                version:    CASE WHEN '{version}' <> '' THEN '{version}' ELSE 'Main' END,
+                name:       $name,
+                label:      $name,
+                description:$description,
+                version:    CASE WHEN $version <> '' THEN $version ELSE 'Main' END,
                 active_version_uid: 'main',
                 created_at: datetime(),
                 updated_at: datetime(),
                 status:     'design'
-              }})
+              })
               RETURN p, true AS created
 
               UNION
 
               WITH existing
               WITH existing WHERE existing IS NOT NULL
-              SET existing.name = CASE WHEN '{name}' <> '' THEN '{name}' ELSE coalesce(existing.name, existing.label, '') END,
-                  existing.label = CASE WHEN '{name}' <> '' THEN '{name}' ELSE coalesce(existing.label, existing.name, '') END,
-                  existing.description = CASE WHEN '{description}' <> '' THEN '{description}' ELSE coalesce(existing.description, '') END,
-                  existing.version = CASE WHEN '{version}' <> '' THEN '{version}' ELSE coalesce(existing.version, 'Main') END,
+              SET existing.name = CASE WHEN $name <> '' THEN $name ELSE coalesce(existing.name, existing.label, '') END,
+                  existing.label = CASE WHEN $name <> '' THEN $name ELSE coalesce(existing.label, existing.name, '') END,
+                  existing.description = CASE WHEN $description <> '' THEN $description ELSE coalesce(existing.description, '') END,
+                  existing.version = CASE WHEN $version <> '' THEN $version ELSE coalesce(existing.version, 'Main') END,
                   existing.updated_at = datetime()
               RETURN existing AS p, false AS created
-            }}
+            }
             WITH p, created, design_pipeline_count,
                 coalesce(p.active_version_uid, 'main') AS activeVersionUid
             WITH p, created, design_pipeline_count, activeVersionUid,
                 CASE WHEN activeVersionUid = 'main' THEN 'Main' ELSE coalesce(p.version, 'Main') END AS activeVersionName
-            MERGE (v:PIPELINE_VERSION {{uid: activeVersionUid}})
+            MERGE (v:PIPELINE_VERSION {uid: activeVersionUid})
             ON CREATE SET v.created_at = datetime(),
                           v.version_index = CASE WHEN activeVersionUid = 'main' THEN 0 ELSE null END,
                           v.is_main = CASE WHEN activeVersionUid = 'main' THEN true ELSE false END
@@ -469,7 +467,7 @@ class Neo4jGraphStore:
                 p.version = activeVersionName,
                 p.description = v.description,
                 p.updated_at = datetime()
-            RETURN {{
+            RETURN {
             uid: p.uid,
             name: p.name,
             label: p.label,
@@ -483,9 +481,11 @@ class Neo4jGraphStore:
             design_pipeline_count: design_pipeline_count,
             created_at: toString(p.created_at),
             updated_at: toString(p.updated_at)
-            }} AS pipeline;
+            } AS pipeline;
             """
-        return await self._run(query, "create_pipeline")
+        return await self._run(query, "create_pipeline", {
+            "name": str(name), "description": str(description), "version": str(version),
+        })
 
     async def create_step(
         self,
@@ -500,18 +500,23 @@ class Neo4jGraphStore:
         row is returned when the requested connection is not allowed (for
         example after a Destination, or a second output without fan-out).
         """
-        props_str = _props_str(step.props)
         subpipeline_return = _subpipeline_return(step)
-        target_port = target_port.replace("\\", "\\\\").replace("'", "\\'")
+        parameters: dict[str, Any] = {
+            "step_props": _step_properties(step.props),
+            "target_port": str(target_port),
+            **_subpipeline_parameters(step),
+        }
         # Explicit predecessor: connect to it on the given port. Condition
         # branches are placed 180 units above (when_true) or below (when_false).
         if predecessor is not None:
-            escaped_after_flow_id = _cypher_string(predecessor.flow_id)
-            escaped_pipeline_uid = _cypher_string(predecessor.pipeline_uid)
-            escaped_source_port = _cypher_string(predecessor.source_port)
-            allow_fan_out = predecessor.allow_fan_out
+            parameters.update(
+                after_flow_id=_text(predecessor.flow_id),
+                pipeline_uid=_text(predecessor.pipeline_uid),
+                source_port=_text(predecessor.source_port),
+                allow_fan_out=bool(predecessor.allow_fan_out),
+            )
             query = f"""
-                MATCH (p:PIPELINE {{uid:'{escaped_pipeline_uid}', status:'design'}})-[:HAS_STEP]->(prev:STEP {{flow_id:'{escaped_after_flow_id}'}})
+                MATCH (p:PIPELINE {{uid:$pipeline_uid, status:'design'}})-[:HAS_STEP]->(prev:STEP {{flow_id:$after_flow_id}})
                 OPTIONAL MATCH (p)-[:HAS_STEP]->(sAll:STEP)
                 WHERE sAll.flow_id IS NOT NULL AND toString(sAll.flow_id) =~ '^[0-9]+$'
                 WITH p, prev, coalesce(max(toInteger(sAll.flow_id)), 0) + 1 AS nextFlowId
@@ -520,24 +525,24 @@ class Neo4jGraphStore:
                     coalesce(prev.x, 0.0) AS prevX,
                     coalesce(prev.y, 0.0) AS prevY
                 WHERE prev.type <> 'destination'
-                  AND (prev.type = 'flow' OR {str(allow_fan_out).lower()} OR size(existingTargets) = 0)
+                  AND (prev.type = 'flow' OR $allow_fan_out OR size(existingTargets) = 0)
                 CREATE (s:STEP {{
                 uid: randomUUID(),
-                {props_str},
                 flow_id: toString(nextFlowId),
                 x: prevX + 300.0,
                 y: CASE
                     WHEN toLower(coalesce(prev.template_label, '')) = 'condition'
-                         AND '{escaped_source_port}' = 'when_true' THEN prevY - 180.0
+                         AND $source_port = 'when_true' THEN prevY - 180.0
                     WHEN toLower(coalesce(prev.template_label, '')) = 'condition'
-                         AND '{escaped_source_port}' = 'when_false' THEN prevY + 180.0
+                         AND $source_port = 'when_false' THEN prevY + 180.0
                     ELSE prevY
                    END
                 }})
+                SET s += $step_props
                 MERGE (p)-[:HAS_STEP]->(s)
                 MERGE (prev)-[flow:FLOWS_TO]->(s)
-                SET flow.source_port = '{escaped_source_port}',
-                    flow.target_port = '{target_port}',
+                SET flow.source_port = $source_port,
+                    flow.target_port = $target_port,
                     p.updated_at = datetime()
                 RETURN {{
                 flow_id: s.flow_id,
@@ -592,11 +597,11 @@ class Neo4jGraphStore:
             WITH p, nextFlowId, count(existingSource) AS sourceCount
             CREATE (s:STEP {{
             uid: randomUUID(),
-            {props_str},
             flow_id: toString(nextFlowId),
             x: 0.0,
             y: toFloat(sourceCount) * 220.0
             }})
+            SET s += $step_props
             MERGE (p)-[:HAS_STEP]->(s)
             RETURN {{
             flow_id: s.flow_id,
@@ -613,7 +618,7 @@ class Neo4jGraphStore:
             # Other steps: create the design pipeline if missing, then connect
             # to the single tail step. With more than one tail nothing is
             # created and no row is returned.
-            step_type = step.step_type
+            parameters["step_type"] = str(step.step_type)
             query = f"""
             OPTIONAL MATCH (candidate:PIPELINE {{status:'design'}})
             OPTIONAL MATCH (candidate)-[:HAS_STEP]->(candidateStep:STEP)
@@ -658,10 +663,9 @@ class Neo4jGraphStore:
             WITH p, nextFlowId, prev,
                 coalesce(prev.x, 0.0) AS prevX,
                 coalesce(prev.y, 0.0) AS prevY
-            WHERE prev IS NULL OR ('{step_type}' <> 'source' AND prev.type <> 'destination')
+            WHERE prev IS NULL OR ($step_type <> 'source' AND prev.type <> 'destination')
             CREATE (s:STEP {{
             uid: randomUUID(),
-            {props_str},
             flow_id: toString(nextFlowId),
             x: CASE WHEN prev IS NULL THEN 0.0 ELSE prevX + 300.0 END,
             y: CASE
@@ -670,6 +674,7 @@ class Neo4jGraphStore:
                 ELSE prevY
                END
             }})
+            SET s += $step_props
             MERGE (p)-[:HAS_STEP]->(s)
             FOREACH (_ IN CASE WHEN prev IS NOT NULL THEN [1] ELSE [] END |
             MERGE (prev)-[flow:FLOWS_TO]->(s)
@@ -681,7 +686,7 @@ class Neo4jGraphStore:
                     WHEN prev.type = 'flow' AND toLower(coalesce(prev.template_label, '')) = 'collect' THEN 'items'
                     ELSE 'output'
                 END,
-                flow.target_port = '{target_port}'
+                flow.target_port = $target_port
             )
             RETURN {{
             flow_id: s.flow_id,
@@ -694,7 +699,7 @@ class Neo4jGraphStore:
             pipeline_updated_at: toString(p.updated_at){subpipeline_return}
             }} AS step;
             """
-        return await self._run(query, "create_step")
+        return await self._run(query, "create_step", parameters)
 
     async def connect_steps(
         self,
@@ -710,21 +715,19 @@ class Neo4jGraphStore:
         step or ``allow_fan_out``. When both branches of a Condition are set,
         their targets are moved above and below the Condition on the canvas.
         """
-        escaped_source_port = _cypher_string(source_port)
-        escaped_target_port = _cypher_string(target_port)
-        query = f"""
-            MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(source:STEP {{flow_id:'{source_flow_id}'}})
-            MATCH (p)-[:HAS_STEP]->(target:STEP {{flow_id:'{target_flow_id}'}})
+        query = """
+            MATCH (p:PIPELINE {status:'design'})-[:HAS_STEP]->(source:STEP {flow_id:$source_flow_id})
+            MATCH (p)-[:HAS_STEP]->(target:STEP {flow_id:$target_flow_id})
             WHERE source.type <> 'destination' AND target.type <> 'source'
             OPTIONAL MATCH (source)-[:FLOWS_TO]->(existingTarget:STEP)
             WITH p, source, target, collect(DISTINCT existingTarget) AS existingTargets
             WHERE source.type = 'flow'
-               OR {str(allow_fan_out).lower()}
+               OR $allow_fan_out
                OR size(existingTargets) = 0
                OR target IN existingTargets
             MERGE (source)-[flow:FLOWS_TO]->(target)
-            SET flow.source_port = '{escaped_source_port}',
-                flow.target_port = '{escaped_target_port}',
+            SET flow.source_port = $source_port,
+                flow.target_port = $target_port,
                 p.updated_at = datetime()
             WITH p, source, target, flow
             OPTIONAL MATCH (source)-[trueConnection:FLOWS_TO]->(trueTarget:STEP)
@@ -748,19 +751,25 @@ class Neo4jGraphStore:
                         ELSE coalesce(source.y, 0.0) + 180.0
                     END
             )
-            RETURN {{
+            RETURN {
             source_flow_id: source.flow_id,
             source_label: source.label,
             source_port: flow.source_port,
             target_flow_id: target.flow_id,
             target_label: target.label,
             target_port: flow.target_port,
-            fan_out_allowed: source.type = 'flow' OR {str(allow_fan_out).lower()},
+            fan_out_allowed: source.type = 'flow' OR $allow_fan_out,
             pipeline_updated_at: toString(p.updated_at),
             branch_layout_applied: trueTarget IS NOT NULL AND falseTarget IS NOT NULL
-            }} AS connection;
+            } AS connection;
             """
-        return await self._run(query, "connect_steps")
+        return await self._run(query, "connect_steps", {
+            "source_flow_id": str(source_flow_id),
+            "target_flow_id": str(target_flow_id),
+            "source_port": _text(source_port),
+            "target_port": _text(target_port),
+            "allow_fan_out": bool(allow_fan_out),
+        })
 
     async def disconnect_steps(
         self,
@@ -770,27 +779,32 @@ class Neo4jGraphStore:
         target_port: str,
     ) -> Rows:
         """Delete the connection between two steps that uses exactly these ports."""
-        query = f"""
-            MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(source:STEP {{flow_id:'{source_flow_id}'}})
-            MATCH (p)-[:HAS_STEP]->(target:STEP {{flow_id:'{target_flow_id}'}})
+        query = """
+            MATCH (p:PIPELINE {status:'design'})-[:HAS_STEP]->(source:STEP {flow_id:$source_flow_id})
+            MATCH (p)-[:HAS_STEP]->(target:STEP {flow_id:$target_flow_id})
             MATCH (source)-[flow:FLOWS_TO]->(target)
-            WHERE coalesce(flow.source_port, '') = '{source_port}'
-              AND coalesce(flow.target_port, '') = '{target_port}'
+            WHERE coalesce(flow.source_port, '') = $source_port
+              AND coalesce(flow.target_port, '') = $target_port
             WITH p, source, target, collect(flow) AS connections
             FOREACH (connection IN connections | DELETE connection)
             SET p.updated_at = datetime()
-            RETURN {{
+            RETURN {
             source_flow_id: source.flow_id,
             source_label: source.label,
-            source_port: '{source_port}',
+            source_port: $source_port,
             target_flow_id: target.flow_id,
             target_label: target.label,
-            target_port: '{target_port}',
+            target_port: $target_port,
             deleted_connection_count: size(connections),
             pipeline_updated_at: toString(p.updated_at)
-            }} AS disconnected;
+            } AS disconnected;
             """
-        return await self._run(query, "disconnect_steps")
+        return await self._run(query, "disconnect_steps", {
+            "source_flow_id": str(source_flow_id),
+            "target_flow_id": str(target_flow_id),
+            "source_port": str(source_port),
+            "target_port": str(target_port),
+        })
 
     async def configure_flow_step(self, configuration: FlowConfiguration) -> Rows:
         """Set a flow step's behavior, parameters and ports, and move its connections to the new ports.
@@ -798,22 +812,16 @@ class Neo4jGraphStore:
         Only a Condition is marked ``configured``; other behaviors are set to
         ``unconfigured``.
         """
-        flow_id = configuration.flow_id
-        behavior = configuration.behavior
-        escaped_parameters = _cypher_string(json.dumps(configuration.parameters, sort_keys=True))
-        escaped_ports = configuration.ports_json.replace("\\", "\\\\").replace("'", "\\'")
-        input_port = configuration.input_port
-        default_output_port = configuration.default_output_port
-        query = f"""
-            MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(flowStep:STEP {{flow_id:'{flow_id}'}})
+        query = """
+            MATCH (p:PIPELINE {status:'design'})-[:HAS_STEP]->(flowStep:STEP {flow_id:$flow_id})
             WHERE flowStep.type = 'flow'
-            SET flowStep.template_label = '{behavior}',
-                flowStep.param_json = '{escaped_parameters}',
+            SET flowStep.template_label = $behavior,
+                flowStep.param_json = $param_json,
                 flowStep.configuration_status = CASE
-                    WHEN '{behavior}' = 'Condition' THEN 'configured'
+                    WHEN $behavior = 'Condition' THEN 'configured'
                     ELSE 'unconfigured'
                 END,
-                flowStep.ports_json = '{escaped_ports}',
+                flowStep.ports_json = $ports_json,
                 p.updated_at = datetime()
             WITH p, flowStep
             OPTIONAL MATCH (:STEP)-[incoming:FLOWS_TO]->(flowStep)
@@ -821,17 +829,17 @@ class Neo4jGraphStore:
             OPTIONAL MATCH (flowStep)-[outgoing:FLOWS_TO]->(:STEP)
             WITH p, flowStep, incomingFlows, collect(outgoing) AS outgoingFlows
             FOREACH (connection IN incomingFlows |
-                SET connection.target_port = '{input_port}'
+                SET connection.target_port = $input_port
             )
             FOREACH (connection IN outgoingFlows |
                 SET connection.source_port = CASE
-                    WHEN '{behavior}' = 'Condition'
+                    WHEN $behavior = 'Condition'
                          AND connection.source_port IN ['when_true', 'when_false']
                     THEN connection.source_port
-                    ELSE '{default_output_port}'
+                    ELSE $default_output_port
                 END
             )
-            RETURN {{
+            RETURN {
             flow_id: flowStep.flow_id,
             uid: flowStep.uid,
             label: flowStep.label,
@@ -840,9 +848,16 @@ class Neo4jGraphStore:
             migrated_incoming_connections: size(incomingFlows),
             migrated_outgoing_connections: size(outgoingFlows),
             pipeline_updated_at: toString(p.updated_at)
-            }} AS flow_step;
+            } AS flow_step;
             """
-        return await self._run(query, "configure_flow_step")
+        return await self._run(query, "configure_flow_step", {
+            "flow_id": str(configuration.flow_id),
+            "behavior": str(configuration.behavior),
+            "param_json": json.dumps(configuration.parameters, sort_keys=True),
+            "ports_json": str(configuration.ports_json),
+            "input_port": str(configuration.input_port),
+            "default_output_port": str(configuration.default_output_port),
+        })
 
     async def create_reusable_pipeline(
         self,
@@ -856,66 +871,51 @@ class Neo4jGraphStore:
 
         Raises RuntimeError in preview mode (see ``_run``).
         """
-        def escaped_json(value: Any) -> str:
-            """Serialize to sorted ASCII JSON and escape it for a Cypher string."""
-            return json.dumps(value, ensure_ascii=True, sort_keys=True).replace("\\", "\\\\").replace("'", "\\'")
+        def sorted_json(value: Any) -> str:
+            """Serialize to sorted ASCII JSON, the form the catalog stores."""
+            return json.dumps(value, ensure_ascii=True, sort_keys=True)
 
-        escaped_name = name.replace("\\", "\\\\").replace("'", "\\'")
-        escaped_description = description.replace("\\", "\\\\").replace("'", "\\'")
-        graph_json = escaped_json(graph)
-        interface_json = escaped_json(interface)
-        public_ports_json = escaped_json(public_ports)
-        query = f"""
-            CREATE (p:PIPELINE {{
-              uid: randomUUID(), name:'{escaped_name}', label:'{escaped_name}',
-              description:'{escaped_description}', status:'reusable',
-              graph_json:'{graph_json}', interface_json:'{interface_json}',
-              public_ports_json:'{public_ports_json}',
-              node_count:{len(graph.get('nodes') or [])}, edge_count:{len(graph.get('edges') or [])},
+        query = """
+            CREATE (p:PIPELINE {
+              uid: randomUUID(), name:$name, label:$name,
+              description:$description, status:'reusable',
+              graph_json:$graph_json, interface_json:$interface_json,
+              public_ports_json:$public_ports_json,
+              node_count:$node_count, edge_count:$edge_count,
               created_at:datetime(), updated_at:datetime()
-            }})
-            RETURN {{
+            })
+            RETURN {
               pipeline_uid:p.uid, pipeline_name:p.name,
               interface_json:p.interface_json,
               public_ports_json:p.public_ports_json
-            }} AS reusable_pipeline;
+            } AS reusable_pipeline;
             """
-        return await self._run(query, "create_reusable_pipeline")
+        return await self._run(query, "create_reusable_pipeline", {
+            "name": str(name),
+            "description": str(description),
+            "graph_json": sorted_json(graph),
+            "interface_json": sorted_json(interface),
+            "public_ports_json": sorted_json(public_ports),
+            "node_count": len(graph.get("nodes") or []),
+            "edge_count": len(graph.get("edges") or []),
+        })
 
     async def configure_subpipeline_step(self, configuration: SubpipelineConfiguration) -> Rows:
         """Bind a Subpipeline step to a reusable pipeline version and rename its connected ports.
 
         ``input_ids`` and ``output_ids`` must not be empty: the first of each
-        becomes the primary port (IndexError otherwise).
+        becomes the primary port (IndexError otherwise). A connection whose
+        port is a key of the mapping gets the mapped port; others keep theirs.
         """
-        flow_id = configuration.flow_id
-        pipeline_uid = configuration.pipeline_uid
-        version_uid = configuration.version_uid
         input_ids = configuration.input_ids
         output_ids = configuration.output_ids
-        escaped_definition = configuration.definition_json.replace("\\", "\\\\").replace("'", "\\'")
-        escaped_ports = configuration.ports_json.replace("\\", "\\\\").replace("'", "\\'")
-
-        def migration_case(variable: str, mapping: dict[str, str]) -> str:
-            """Return a Cypher CASE that renames old ports to new ones (the variable itself if no mapping)."""
-            clauses = []
-            for old_port, new_port in mapping.items():
-                escaped_old = old_port.replace("\\", "\\\\").replace("'", "\\'")
-                escaped_new = new_port.replace("\\", "\\\\").replace("'", "\\'")
-                clauses.append(f"WHEN {variable} = '{escaped_old}' THEN '{escaped_new}'")
-            if not clauses:
-                return variable
-            return f"CASE {' '.join(clauses)} ELSE {variable} END"
-
-        incoming_migration = migration_case("connection.target_port", configuration.input_mapping)
-        outgoing_migration = migration_case("connection.source_port", configuration.output_mapping)
-        query = f"""
-            MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(subpipelineStep:STEP {{flow_id:'{flow_id}'}})
+        query = """
+            MATCH (p:PIPELINE {status:'design'})-[:HAS_STEP]->(subpipelineStep:STEP {flow_id:$flow_id})
             WHERE subpipelineStep.type = 'subpipeline'
-            SET subpipelineStep.subpipeline_json = '{escaped_definition}',
-                subpipelineStep.ports_json = '{escaped_ports}',
-                subpipelineStep.primary_input_port = '{_cypher_string(input_ids[0])}',
-                subpipelineStep.primary_output_port = '{_cypher_string(output_ids[0])}',
+            SET subpipelineStep.subpipeline_json = $definition_json,
+                subpipelineStep.ports_json = $ports_json,
+                subpipelineStep.primary_input_port = $primary_input_port,
+                subpipelineStep.primary_output_port = $primary_output_port,
                 p.updated_at = datetime()
             WITH p, subpipelineStep
             OPTIONAL MATCH (:STEP)-[incoming:FLOWS_TO]->(subpipelineStep)
@@ -923,21 +923,33 @@ class Neo4jGraphStore:
             OPTIONAL MATCH (subpipelineStep)-[outgoing:FLOWS_TO]->(:STEP)
             WITH p, subpipelineStep, incomingFlows, collect(outgoing) AS outgoingFlows
             FOREACH (connection IN incomingFlows |
-              SET connection.target_port = {incoming_migration}
+              SET connection.target_port = coalesce($input_mapping[connection.target_port], connection.target_port)
             )
             FOREACH (connection IN outgoingFlows |
-              SET connection.source_port = {outgoing_migration}
+              SET connection.source_port = coalesce($output_mapping[connection.source_port], connection.source_port)
             )
-            RETURN {{flow_id:subpipelineStep.flow_id,
-                     referenced_pipeline_uid:'{pipeline_uid}',
-                     referenced_version_uid:'{version_uid}',
-                     public_inputs:{json.dumps(input_ids)},
-                     public_outputs:{json.dumps(output_ids)},
-                     input_port_mapping:{_cypher_map(configuration.input_mapping)},
-                     output_port_mapping:{_cypher_map(configuration.output_mapping)},
-                     pipeline_updated_at:toString(p.updated_at)}} AS subpipeline_step;
+            RETURN {flow_id:subpipelineStep.flow_id,
+                     referenced_pipeline_uid:$pipeline_uid,
+                     referenced_version_uid:$version_uid,
+                     public_inputs:$public_inputs,
+                     public_outputs:$public_outputs,
+                     input_port_mapping:$input_mapping,
+                     output_port_mapping:$output_mapping,
+                     pipeline_updated_at:toString(p.updated_at)} AS subpipeline_step;
             """
-        return await self._run(query, "configure_subpipeline_step")
+        return await self._run(query, "configure_subpipeline_step", {
+            "flow_id": str(configuration.flow_id),
+            "pipeline_uid": str(configuration.pipeline_uid),
+            "version_uid": str(configuration.version_uid),
+            "definition_json": str(configuration.definition_json),
+            "ports_json": str(configuration.ports_json),
+            "primary_input_port": _text(input_ids[0]),
+            "primary_output_port": _text(output_ids[0]),
+            "public_inputs": list(input_ids),
+            "public_outputs": list(output_ids),
+            "input_mapping": {str(key): _text(value) for key, value in configuration.input_mapping.items()},
+            "output_mapping": {str(key): _text(value) for key, value in configuration.output_mapping.items()},
+        })
 
     async def insert_step(
         self,
@@ -955,14 +967,18 @@ class Neo4jGraphStore:
         otherwise the connection ``after -> before`` must exist and is split.
         No row is returned when these conditions fail.
         """
-        props_str = _props_str(step.props)
-        before_flow_id = before_flow_id.replace("\\", "\\\\").replace("'", "\\'")
         before_input_expression = default_input_port_expression("before")
+        parameters: dict[str, Any] = {
+            "step_props": _step_properties(step.props),
+            "before_flow_id": str(before_flow_id),
+            "new_input_port": _text(new_input_port),
+            "new_output_port": _text(new_output_port),
+        }
         # New first step: the target must have no incoming connection.
         if after_flow_id is None:
             query_type = "insert_initial_step"
             query = f"""
-                MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(before:STEP {{flow_id: '{before_flow_id}'}})
+                MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(before:STEP {{flow_id: $before_flow_id}})
                 OPTIONAL MATCH (:STEP)-[incoming:FLOWS_TO]->(before)
                 WITH p, before, count(incoming) AS incoming_count,
                     coalesce(before.x, 0.0) AS insertX,
@@ -980,14 +996,14 @@ class Neo4jGraphStore:
                     coalesce(max(toInteger(sAll.flow_id)), 0) + 1 AS nextFlowId
                 CREATE (s:STEP {{
                 uid: randomUUID(),
-                {props_str},
                 flow_id: toString(nextFlowId),
                 x: insertX,
                 y: insertY
                 }})
+                SET s += $step_props
                 MERGE (p)-[:HAS_STEP]->(s)
                 MERGE (s)-[newFlow:FLOWS_TO]->(before)
-                SET newFlow.source_port = '{_cypher_string(new_output_port)}',
+                SET newFlow.source_port = $new_output_port,
                     newFlow.target_port = {before_input_expression}
                 SET p.updated_at = datetime()
                 RETURN {{
@@ -1007,11 +1023,11 @@ class Neo4jGraphStore:
         else:
             # Between two steps: replace after -> before with after -> new ->
             # before, keeping the old ports where they were set.
-            after_flow_id = after_flow_id.replace("\\", "\\\\").replace("'", "\\'")
+            parameters["after_flow_id"] = str(after_flow_id)
             query_type = "insert_between_steps"
             query = f"""
-                MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(before:STEP {{flow_id: '{before_flow_id}'}})
-                MATCH (p)-[:HAS_STEP]->(after:STEP {{flow_id: '{after_flow_id}'}})
+                MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(before:STEP {{flow_id: $before_flow_id}})
+                MATCH (p)-[:HAS_STEP]->(after:STEP {{flow_id: $after_flow_id}})
                 MATCH (after)-[oldFlow:FLOWS_TO]->(before)
                 WITH p, after, before, oldFlow,
                     coalesce(before.x, 0.0) AS insertX,
@@ -1031,20 +1047,20 @@ class Neo4jGraphStore:
                 DELETE oldFlow
                 CREATE (s:STEP {{
                 uid: randomUUID(),
-                {props_str},
                 flow_id: toString(nextFlowId),
                 x: insertX,
                 y: insertY
                 }})
+                SET s += $step_props
                 MERGE (p)-[:HAS_STEP]->(s)
                 MERGE (after)-[incomingFlow:FLOWS_TO]->(s)
                 SET incomingFlow.source_port = coalesce(
                         oldSourcePort,
                         {default_output_port_expression('after')}
                     ),
-                    incomingFlow.target_port = '{_cypher_string(new_input_port)}'
+                    incomingFlow.target_port = $new_input_port
                 MERGE (s)-[outgoingFlow:FLOWS_TO]->(before)
-                SET outgoingFlow.source_port = '{_cypher_string(new_output_port)}',
+                SET outgoingFlow.source_port = $new_output_port,
                     outgoingFlow.target_port = coalesce(
                         oldTargetPort,
                         {before_input_expression}
@@ -1065,7 +1081,7 @@ class Neo4jGraphStore:
                 pipeline_updated_at: toString(p.updated_at)
                 }} AS step;
                 """
-        return await self._run(query, query_type)
+        return await self._run(query, query_type, parameters)
 
     async def delete_step(self, step_uid: str) -> Rows:
         """Delete a step and its connections.
@@ -1075,7 +1091,7 @@ class Neo4jGraphStore:
         output, the downstream steps move 300 units left.
         """
         query = f"""
-            MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(s:STEP {{uid:'{step_uid}'}})
+            MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(s:STEP {{uid:$step_uid}})
             OPTIONAL MATCH (p)-[:HAS_STEP]->(prev:STEP)-[incomingFlow:FLOWS_TO]->(s)
             WITH p, s, collect(CASE WHEN prev IS NULL THEN null ELSE {{
                 node:prev,
@@ -1120,7 +1136,7 @@ class Neo4jGraphStore:
             DETACH DELETE s
             SET p.updated_at = datetime()
             RETURN {{
-                step_uid:'{step_uid}',
+                step_uid:$step_uid,
                 flow_id:deletedFlowId,
                 label:deletedLabel,
                 incoming_count:size(incoming),
@@ -1129,7 +1145,7 @@ class Neo4jGraphStore:
                 pipeline_updated_at:toString(p.updated_at)
             }} AS deleted_step;
             """
-        return await self._run(query, "delete_step")
+        return await self._run(query, "delete_step", {"step_uid": str(step_uid)})
 
     async def delete_all_steps(self) -> Rows:
         """Delete every step of the design pipeline; the pipeline node stays."""
