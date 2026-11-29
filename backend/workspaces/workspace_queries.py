@@ -1,4 +1,10 @@
-"""Server-owned Cypher boundary. HTTP callers cannot supply executable queries."""
+"""Server-owned Cypher boundary. HTTP callers cannot supply executable queries.
+
+graph.neo4j_api scopes every query to a workspace with ``scope_cypher``;
+graph.graph_client passes ``INTERNAL_QUERY_CAPABILITY`` to show that a query
+comes from server code. pipeline_agent.neo4j_store reads
+``AGENT_WRITE_QUERY_TYPES``.
+"""
 from __future__ import annotations
 
 import ast
@@ -27,10 +33,16 @@ TOKENS = re.compile(r"('(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|`(?:``|[^`])*`|//[
 
 
 def workspace_label(workspace_id: str) -> str:
+    """Return the Neo4j label that marks nodes of one workspace."""
     return "INLUMEN_WS_" + hashlib.sha256(workspace_id.encode()).hexdigest()[:24]
 
 
 def scope_cypher(query: str, workspace_id: str) -> str:
+    """Add the workspace label to every owned label and to ``MATCH (entity)``.
+
+    String literals, quoted identifiers and comments are left unchanged.
+    A label that already carries the workspace label is not labelled twice.
+    """
     label = workspace_label(workspace_id)
     pieces = TOKENS.split(str(query))
     for index in range(0, len(pieces), 2):
@@ -60,4 +72,5 @@ def parameterize_literals(query: str) -> tuple[str, dict]:
 
 
 def escape_literal_content(value: object) -> str:
+    """Escape a value for use inside a single-quoted Cypher string literal."""
     return str(value or "").replace("\\", "\\\\").replace("'", "\\'").replace("\r", "\\r").replace("\n", "\\n")

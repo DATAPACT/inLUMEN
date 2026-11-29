@@ -1,3 +1,10 @@
+"""Saved chatbot (LLM) configurations of the current workspace.
+
+Stored in ``chatbot_configurations`` when ``DATABASE_URL`` is set, otherwise
+in a JSON file next to the given fallback path (one file per workspace).
+Saved API keys are kept apart in llm.llm_credential_store. Used by
+inlumen_api.
+"""
 from __future__ import annotations
 
 import json
@@ -48,6 +55,7 @@ def _engine():
 
 
 def load_chatbot_configs(fallback_path: Path) -> list[dict[str, Any]]:
+    """Return the workspace's configurations; empty for a missing or unreadable file."""
     if _database_url():
         engine = _engine()
         with engine.connect() as connection:
@@ -83,6 +91,10 @@ def load_chatbot_configs(fallback_path: Path) -> list[dict[str, Any]]:
 
 
 def save_chatbot_configs(fallback_path: Path, configs: list[dict[str, Any]]) -> None:
+    """Replace all configurations of the workspace with ``configs``.
+
+    In the database each config is keyed by its ``id``.
+    """
     if _database_url():
         engine = _engine()
         workspace_id = current_workspace_id()

@@ -96,6 +96,10 @@ def save_llm_credential(config_id: str, api_key: str) -> None:
 
 
 def get_llm_credential(config_id: str) -> str | None:
+    """Return the decrypted key of a config in the current workspace, or None.
+
+    Raises RuntimeError when the stored value cannot be decrypted.
+    """
     clean_id = str(config_id or "").strip()
     if not clean_id:
         return None
@@ -113,6 +117,7 @@ def get_llm_credential(config_id: str) -> str | None:
 
 
 def has_llm_credential(config_id: str) -> bool:
+    """Return whether the current workspace has a saved key for the config."""
     clean_id = str(config_id or "").strip()
     if not clean_id:
         return False
@@ -127,6 +132,7 @@ def has_llm_credential(config_id: str) -> bool:
 
 
 def delete_llm_credential(config_id: str) -> None:
+    """Delete the saved key of a config in the current workspace, if any."""
     with _engine().begin() as connection:
         connection.execute(text("""
             DELETE FROM llm_credentials

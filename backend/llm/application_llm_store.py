@@ -1,4 +1,9 @@
-"""Singleton shared LLM settings, with encrypted credentials and atomic updates."""
+"""Singleton shared LLM settings, with encrypted credentials and atomic updates.
+
+One row (id 1) in ``application_llm_settings``, in the database of
+auth.node_secrets, with the key encrypted by its Fernet key. Read by
+llm.application_llm.
+"""
 from __future__ import annotations
 
 import json
@@ -15,6 +20,8 @@ _LOCK = threading.Lock()
 
 
 class ApplicationLLMConflict(ValueError):
+    """Raised when a save is based on an older revision than the stored one."""
+
     pass
 
 
@@ -45,6 +52,11 @@ def _engine():
 
 
 def read_application_llm(*, include_key: bool = False) -> dict:
+    """Return the saved config, ``enabled`` flag and revision.
+
+    With ``include_key`` the decrypted key is added, only when enabled.
+    Raises ValueError when the key cannot be decrypted.
+    """
     with _engine().connect() as connection:
         row = connection.execute(text("SELECT * FROM application_llm_settings WHERE id=1")).mappings().first()
     if row is None:

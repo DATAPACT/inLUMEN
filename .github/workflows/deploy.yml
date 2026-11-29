@@ -42,9 +42,9 @@ jobs:
     environment:
       name: production
       url: ${{ vars.INLUMEN_PUBLIC_URL }}
-    # Room for a backup before a migration (at most 30 minutes, see
-    # INLUMEN_BACKUP_TIMEOUT in scripts/deploy_vm.sh) plus pulls and up to
-    # 10 minutes of health checks.
+    # scripts/deploy_vm.sh limits each of its steps so that its worst case
+    # (about 78 minutes, the sum is in its header) ends before this limit.
+    # Change both together.
     timeout-minutes: 90
     env:
       COMMIT: ${{ github.event.inputs.commit || github.event.workflow_run.head_sha }}

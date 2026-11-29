@@ -39,11 +39,17 @@ def _installed_payload(row: dict) -> dict:
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        """Refuse every redirect, so the 3xx answer itself is returned as an HTTPError."""
         return None
 
 
 def check_plugin_endpoint(manifest: dict, *, opener=None, timeout: float = 5.0) -> dict:
-    """Probe the tool's health URL (or base URL). Never sends credentials."""
+    """Probe the tool's health URL (or base URL). Never sends credentials.
+
+    Sends one GET without following redirects; ``timeout`` is in seconds.
+    Returns ``reachable`` and, when an HTTP answer came, ``healthy``,
+    ``status`` and ``latency_ms``; network errors are reported, not raised.
+    """
     endpoint = manifest["endpoint"]
     url = endpoint["base_url"].rstrip("/") + (endpoint.get("health_path") or "")
     if urlparse(url).scheme not in {"http", "https"}:
@@ -76,11 +82,16 @@ def check_plugin_endpoint(manifest: dict, *, opener=None, timeout: float = 5.0) 
 def create_plugins_blueprint(
     endpoint_checker: Callable[[dict], dict] = check_plugin_endpoint,
 ) -> Blueprint:
+    """Return the Flask blueprint with the /api/plugins and /api/admin/plugins routes.
+
+    ``endpoint_checker`` replaces the network probe in tests.
+    """
     plugins = Blueprint("plugins", __name__)
 
     @plugins.route("/api/plugins", methods=["GET", "OPTIONS"])
     @require_auth
     def list_installed():
+        """GET: all plugins and ``can_manage`` (whether the caller is an application admin)."""
         if request.method == "OPTIONS":
             return make_response("", 200)
         return jsonify({
@@ -91,6 +102,7 @@ def create_plugins_blueprint(
     @plugins.route("/api/plugins/<plugin_id>", methods=["GET", "OPTIONS"])
     @require_auth
     def get_installed(plugin_id: str):
+        """GET: one plugin with its manifest; 404 when it is not installed."""
         if request.method == "OPTIONS":
             return make_response("", 200)
         row = store.get_installed_plugin(plugin_id)
@@ -101,6 +113,7 @@ def create_plugins_blueprint(
     @plugins.route("/api/plugins/<plugin_id>/check", methods=["POST", "OPTIONS"])
     @require_auth
     def check_endpoint(plugin_id: str):
+        """POST: probe the plugin's endpoint from the server and return the result; 404 when not installed."""
         if request.method == "OPTIONS":
             return make_response("", 200)
         row = store.get_installed_plugin(plugin_id)
@@ -111,7 +124,11 @@ def create_plugins_blueprint(
     @plugins.route("/api/admin/plugins", methods=["POST", "OPTIONS"])
     @require_auth
     def add_plugin():
-        """Add or update a plugin from its definition: {"manifest": {...}}."""
+        """POST: add or update a plugin from its definition: {"manifest": {...}}.
+
+        Admin only (403). 400 with ``details`` for an invalid manifest; 201 with
+        the stored plugin on success.
+        """
         if request.method == "OPTIONS":
             return make_response("", 200)
         if not is_application_admin():
@@ -129,6 +146,10 @@ def create_plugins_blueprint(
     @plugins.route("/api/admin/plugins/<plugin_id>", methods=["DELETE", "OPTIONS"])
     @require_auth
     def uninstall(plugin_id: str):
+        """DELETE: remove an admin-added plugin. Admin only (403).
+
+        409 for a plugin that exists only as a built-in file, 404 when unknown.
+        """
         if request.method == "OPTIONS":
             return make_response("", 200)
         if not is_application_admin():

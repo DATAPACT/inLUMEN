@@ -732,19 +732,6 @@ parser.add_argument('--output')
     )
     def test_reuses_persisted_codegen_runtime_and_derives_build_definition(self):
         configuration_hash = "sha256:" + ("a" * 64)
-        dockerfile_content = "\n".join(
-            [
-                "FROM python:3.11-slim",
-                "ENV PYTHONUNBUFFERED=1",
-                "WORKDIR /app",
-                'COPY ["requirements.txt", "/app/requirements.txt"]',
-                "RUN pip install --no-cache-dir -r requirements.txt",
-                'COPY ["main.py", "/app/main.py"]',
-                'COPY ["node-manifest.json", "/app/node-manifest.json"]',
-                'CMD ["python", "/app/main.py"]',
-                "",
-            ]
-        )
         wav_buffer = io.BytesIO()
         with wave.open(wav_buffer, "wb") as wav_file:
             wav_file.setnchannels(1)

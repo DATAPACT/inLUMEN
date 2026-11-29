@@ -1,13 +1,16 @@
 """Engine-neutral filesystem hand-off used by the pipeline runtime.
 
-This module deliberately knows nothing about Dagster, node schemas, or user
-code.  A runner prepares a fresh ``input`` directory for each node, executes
-the node with the two public environment variables, then inventories the
-resulting output directory for the orchestration layer.
+A runner prepares a fresh ``input`` directory for each node, executes the
+node with the two public environment variables, then inventories the
+resulting output directory for the orchestration layer. The typed functions
+here know nothing about Dagster, node schemas or user code.
 
 The hand-off itself lives in ``filesystem_handoff``, whose source is shipped
 in exported bundles. The functions here are its typed entry points for the
 control plane and the tests, so both run the code that a bundle runs.
+``filesystem_shell_component_source`` also emits the Dagster ``ShellCommand``
+component, as source text, that export.deployment_artifacts writes into each
+Dagster bundle.
 """
 
 from __future__ import annotations

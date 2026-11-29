@@ -10,7 +10,7 @@ from flask import g
 import inlumen_api
 from llm.application_llm import APPLICATION_LLM_ID, application_llm_request_config, load_application_llm, validate_application_llm_config, application_llm_settings
 from llm import application_llm_store
-from llm.application_llm_store import save_application_llm, read_application_llm
+from llm.application_llm_store import save_application_llm
 from auth.auth_middleware import AuthValidationError, current_workspace_id
 from llm.llm_config import resolve_llm_config
 from workspaces.workspace_store import Principal

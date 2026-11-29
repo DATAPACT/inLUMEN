@@ -1,3 +1,21 @@
+"""Flask app that stores the pipeline graph of each workspace in Neo4j.
+
+The gateway does not call it over HTTP: graph_client.dispatch_graph_request
+runs its routes in process. Every route except /health uses require_auth.
+Routes query Neo4j through ``driver``, which adds the workspace label to the
+platform labels (workspace_queries.scope_cypher) and runs each session as one
+transaction under the workspace revision lock (graph_revision). Only schema
+setup, legacy data adoption and the preview revision cleanup use the
+unscoped ``_base_driver``.
+
+Stored per workspace: the design PIPELINE with its STEP, FILE and FLOWS_TO
+records, saved PIPELINE_VERSION snapshots, reusable pipelines (PIPELINE with
+status 'reusable') and PROVENANCE_EVENT nodes. File contents live in MinIO
+(storage.minio_access); saved versions keep copies in the version snapshot
+bucket. Most routes that change the graph also record a provenance event.
+"""
+import logging
+
 from flask import Flask, request, jsonify, g
 from neo4j import GraphDatabase
 from auth.auth_middleware import (
@@ -42,13 +60,15 @@ from workspaces.workspace_storage import node_bucket_name, version_snapshot_buck
 from graph.graph_document import validate_graph_document
 from workspaces.workspace_store import LOCAL_WORKSPACE_ID
 
+LOGGER = logging.getLogger(__name__)
+
 NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD = get_neo4j_settings()
 
-# Global graph data
+# Not read by this module or by any other backend module.
 graph_data = []
 
 app = Flask(__name__)
-from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response
+from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response, mask_credentials
 install_request_observability(app)
 # Registered before graph_revision_headers, so that it runs after that hook
 # (Flask runs after_request hooks in reverse order). The 409 response that
@@ -126,11 +146,13 @@ def _validate_workspace_cypher(query: str) -> None:
 
 
 class _WorkspaceQueryRunner:
+    """Wrap a session or transaction so that every query gets the workspace label."""
     def __init__(self, runner, workspace_id: str):
         self._runner = runner
         self._workspace_id = workspace_id
 
     def run(self, query, *args, **kwargs):
+        """Run ``query`` after adding the workspace label to every platform label."""
         return self._runner.run(
             _scope_cypher(str(query), self._workspace_id), *args, **kwargs
         )
@@ -140,6 +162,12 @@ class _WorkspaceQueryRunner:
 
 
 class _WorkspaceSession(_WorkspaceQueryRunner):
+    """Session that runs all its queries in one transaction under the revision lock.
+
+    On a clean exit the revision goes up when any query changed the graph and
+    the transaction commits; on an exception it rolls back. execute_read and
+    execute_write run their work in that same transaction.
+    """
     def __enter__(self):
         from graph.graph_revision import lock_revision
         self._session = self._runner
@@ -169,21 +197,33 @@ class _WorkspaceSession(_WorkspaceQueryRunner):
             self._session.close()
 
     def run(self, query, *args, **kwargs):
+        """Run a scoped query in the session's transaction and keep its result for __exit__."""
         result = super().run(query, *args, **kwargs)
         self._results.append(result)
         return result
 
     def execute_write(self, work, *args, **kwargs):
+        """Call ``work(self)`` in the open transaction; there is no retry."""
         return work(self, *args, **kwargs)
 
     def execute_read(self, work, *args, **kwargs):
+        """Call ``work(self)`` in the open transaction; there is no retry."""
         return work(self, *args, **kwargs)
 
 
 class _WorkspaceDriver:
+    """Driver whose sessions are workspace-scoped _WorkspaceSession objects.
+
+    The first session creates the WORKSPACE_REVISION uniqueness constraint.
+    """
     _schema_ready = False
 
     def session(self, *args, **kwargs):
+        """Open a _WorkspaceSession for the workspace of the current request.
+
+        Also attaches unlabelled local development data to the local
+        workspace once (_adopt_legacy_local_graph).
+        """
         if not self._schema_ready:
             with _base_driver.session() as schema_session:
                 schema_session.run("CREATE CONSTRAINT workspace_revision_id IF NOT EXISTS FOR (r:WORKSPACE_REVISION) REQUIRE r.workspace_id IS UNIQUE").consume()
@@ -223,6 +263,12 @@ MAIN_VERSION_UID = "main"
 MAIN_VERSION_NAME = "Main"
 @app.after_request
 def graph_revision_headers(response):
+    """Add the graph revision headers and turn a revision conflict into a 409.
+
+    When lock_revision rejected a stale If-Match, the route's own response is
+    replaced by {"error", "code": "graph_conflict", "revision"}. ETag and
+    X-InLumen-Graph-Revision carry the revision whenever a graph session ran.
+    """
     conflict = getattr(g, "graph_revision_conflict", None)
     if conflict is not None:
         response = jsonify({"error": "Graph changed in another session. Reload before editing.", "code": "graph_conflict", "revision": conflict})
@@ -236,6 +282,10 @@ def graph_revision_headers(response):
 
 @app.route('/health', methods=['GET'])
 def health():
+    """GET: check the Neo4j connection; 200 {"status": "ok"}, or 503 with code "unavailable".
+
+    No authentication.
+    """
     try:
         driver.verify_connectivity()
     except Exception as exc:
@@ -274,6 +324,11 @@ def _default_pipeline_version_name(session) -> str:
 
 
 def _ensure_design_pipeline(session) -> str:
+    """Return the uid of the workspace's design PIPELINE, creating it when missing.
+
+    With several design pipelines, the one with the most steps, then the most
+    recently updated, is used. A missing version or active version becomes Main.
+    """
     record = session.run("""
     OPTIONAL MATCH (candidate:PIPELINE {status:'design'})
     OPTIONAL MATCH (candidate)-[:HAS_STEP]->(candidateStep:STEP)
@@ -314,6 +369,12 @@ def _ensure_design_pipeline(session) -> str:
 
 
 def _file_refs_from_graph_node(flow_id: str, data: dict) -> list[dict]:
+    """Return the unique file references of one canvas node.
+
+    Reads ``file_buckets``, else ``files``; entries are file names or objects.
+    The bucket defaults to the step's bucket, a role other than code or data is
+    dropped, and snapshot fields are kept only when both are set.
+    """
     raw_files = data.get("file_buckets") if isinstance(data.get("file_buckets"), list) else data.get("files")
     if not isinstance(raw_files, list):
         return []
@@ -466,12 +527,21 @@ def _sync_graph_to_session(
     active_version_uid: str | None = None,
     touch_pipeline_updated_at: bool = True,
 ) -> dict:
+    """Make the STEP, FILE and FLOWS_TO records of the design pipeline match ``graph``.
+
+    Steps not in ``graph`` are deleted with their files. Each visible step is
+    merged on flow_id and its FILE nodes are created again; all connections are
+    rebuilt. Also stores the graph settings and, when given, the version name
+    and active version. Records no provenance event and touches no MinIO object.
+    Returns counts, the pipeline uid and its updated_at.
+    """
     nodes, edges = _parse_visible_graph(graph)
     pipeline_uid = _ensure_design_pipeline(session)
     settings = graph.get("settings") if isinstance(graph.get("settings"), dict) else {}
     settings_json = json.dumps(settings, ensure_ascii=False)
 
     if not nodes:
+        # Empty canvas: delete every step and only update the pipeline node.
         deleted_ids = _clear_active_steps(session)
         record = session.run("""
         MATCH (p:PIPELINE {uid: $pipeline_uid})
@@ -506,6 +576,7 @@ def _sync_graph_to_session(
         }
 
     visible_ids = {node["props"]["flow_id"] for node in nodes}
+    # Steps that left the canvas are deleted with their FILE nodes.
     session.run("""
     MATCH (s:STEP)
     WHERE s.flow_id IS NOT NULL AND NOT toString(s.flow_id) IN $visible_ids
@@ -542,6 +613,7 @@ def _sync_graph_to_session(
              props=props,
              touch_pipeline_updated_at=touch_pipeline_updated_at)
 
+        # The step's FILE nodes are deleted and created again from the canvas list.
         session.run("""
         MATCH (s:STEP {flow_id: $flow_id})
         OPTIONAL MATCH (s)-[:HAS_FILE]->(f:FILE)
@@ -563,6 +635,7 @@ def _sync_graph_to_session(
             MERGE (s)-[:HAS_FILE]->(f)
             """, flow_id=props["flow_id"], filename=file_ref["filename"], bucket=file_ref["bucket"], role=file_ref.get("role", ""), snapshot_bucket=file_ref.get("snapshot_bucket"), snapshot_object=file_ref.get("snapshot_object"))
 
+    # All connections of the workspace are deleted and rebuilt from the canvas.
     session.run("""
     MATCH (:STEP)-[r:FLOWS_TO]->(:STEP)
     DELETE r
@@ -687,10 +760,16 @@ def _delete_version_file_snapshots(version_uid: str) -> None:
             if object_name:
                 remove_object(version_snapshot_bucket(), object_name)
     except Exception as exc:
-        print("[neo4j_api.py] Could not clear version file snapshots:", exc)
+        LOGGER.warning("[neo4j_api.py] Could not clear version file snapshots: %s", mask_credentials(str(exc)))
 
 
 def _iter_graph_file_entries(graph: dict):
+    """Yield (file_list, index, item, file_ref) for every named file of every canvas node.
+
+    ``file_list`` and ``index`` let the caller replace the entry in place.
+    ``file_ref`` has filename, bucket, snapshot_bucket, snapshot_object and role
+    (empty strings when unset).
+    """
     raw_nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
     for raw_node in raw_nodes:
         if not isinstance(raw_node, dict):
@@ -763,6 +842,12 @@ def _set_file_entry_snapshot(file_list: list, index: int, item, file_ref: dict, 
 
 
 def _snapshot_version_files(version_uid: str, graph: dict) -> list[dict]:
+    """Copy every file of ``graph`` to a new object in the version snapshot bucket.
+
+    Rewrites the file entries of ``graph`` in place to point at the copies. Each
+    call uses a new object name suffix, so earlier snapshots stay unchanged.
+    Raises RuntimeError at the first failed copy; copies made before it remain.
+    """
     hydrate_reusable_file_references(graph)
     snapshots = []
     # Publish new immutable snapshots before replacing the version metadata.
@@ -785,7 +870,7 @@ def _snapshot_version_files(version_uid: str, graph: dict) -> list[dict]:
             _set_file_entry_snapshot(file_list, index, item, file_ref, snapshot_object)
             snapshot["status"] = "ok"
         except Exception as exc:
-            print("[neo4j_api.py] Could not snapshot file object:", file_ref, exc)
+            LOGGER.warning("[neo4j_api.py] Could not snapshot file object %s in bucket %s: %s", file_ref.get("filename"), file_ref.get("bucket"), mask_credentials(str(exc)))
             snapshot["status"] = "missing"
             snapshot["error"] = str(exc)
             raise RuntimeError("Version was not saved because a file snapshot could not be copied") from exc
@@ -794,6 +879,10 @@ def _snapshot_version_files(version_uid: str, graph: dict) -> list[dict]:
 
 
 def _restore_version_file_snapshots(graph: dict) -> list[dict]:
+    """Copy each file snapshot of ``graph`` back to its step bucket.
+
+    A failed copy is logged and reported with status "missing"; nothing is raised.
+    """
     restored = []
     for _, _, _, file_ref in _iter_graph_file_entries(graph):
         snapshot_bucket = file_ref.get("snapshot_bucket")
@@ -815,7 +904,7 @@ def _restore_version_file_snapshots(graph: dict) -> list[dict]:
             )
             result["status"] = "ok"
         except Exception as exc:
-            print("[neo4j_api.py] Could not restore file snapshot:", file_ref, exc)
+            LOGGER.warning("[neo4j_api.py] Could not restore file snapshot %s in bucket %s: %s", file_ref.get("filename"), file_ref.get("bucket"), mask_credentials(str(exc)))
             result["status"] = "missing"
             result["error"] = str(exc)
         restored.append(result)
@@ -829,6 +918,12 @@ def _upsert_main_pipeline_version(
     updated_at: str | None = None,
     description: str | None = None,
 ) -> dict | None:
+    """Store ``graph`` as the Main version and make Main the active version.
+
+    Copies the files to new MinIO snapshots first (RuntimeError when one copy
+    fails). ``description`` None keeps Main's description. Returns the version
+    fields, or None when the pipeline does not exist.
+    """
     graph_with_metadata = _graph_with_metadata(graph, updated_at)
     snapshots = _snapshot_version_files(MAIN_VERSION_UID, graph_with_metadata)
     nodes = graph_with_metadata.get("nodes") if isinstance(graph_with_metadata.get("nodes"), list) else []
@@ -899,6 +994,12 @@ def _upsert_pipeline_version_snapshot(
     graph: dict,
     updated_at: str | None = None,
 ) -> dict | None:
+    """Store ``graph`` in an existing saved version and make it the active version.
+
+    Main is passed to _upsert_main_pipeline_version. Copies the files to new
+    MinIO snapshots first. Returns None when the version does not belong to the
+    design pipeline.
+    """
     if version_uid == MAIN_VERSION_UID:
         return _upsert_main_pipeline_version(session, pipeline_uid, graph, updated_at)
 
@@ -981,6 +1082,11 @@ def _short_text(value: Any, limit: int = 4000) -> str:
 
 
 def _provenance_graph_snapshot(session, pipeline_uid: str) -> dict:
+    """Return a short summary of the live steps and connections for a provenance event.
+
+    Keeps at most 60 nodes and 120 edges, with labels cut to 80 characters;
+    ``truncated`` says whether some were left out.
+    """
     node_records = list(session.run("""
     MATCH (p:PIPELINE {uid: $pipeline_uid})-[:HAS_STEP]->(step:STEP)
     RETURN
@@ -1032,6 +1138,7 @@ def _provenance_graph_snapshot(session, pipeline_uid: str) -> dict:
 
 
 def _provenance_graph_snapshot_from_graph(graph: dict) -> dict:
+    """Build the summary of _provenance_graph_snapshot from a canvas graph document."""
     nodes, edges = _parse_visible_graph(graph)
     node_limit = 60
     edge_limit = 120
@@ -1062,6 +1169,11 @@ def _provenance_graph_snapshot_from_graph(graph: dict) -> dict:
 
 
 def _active_pipeline_version(session, version_uid: str | None = None, version_name: str | None = None) -> dict:
+    """Return the design pipeline's uid and names with the version to attach events to.
+
+    ``version_uid`` and ``version_name`` override the active version. Creates the
+    design pipeline when it is missing.
+    """
     pipeline_uid = _ensure_design_pipeline(session)
     record = session.run("""
     MATCH (p:PIPELINE {uid: $pipeline_uid})
@@ -1104,6 +1216,12 @@ def _record_provenance_event(
     version_name: str | None = None,
     tool_call_id: str | None = None,
 ) -> None:
+    """Create a PROVENANCE_EVENT linked to the design pipeline and to a version.
+
+    The version is ``version_uid`` or the active one, and is created when
+    missing. A summary of the live graph is added to the details as
+    ``graph_snapshot``.
+    """
     context = _active_pipeline_version(session, version_uid, version_name)
     if isinstance(details, dict):
         event_details = dict(details)
@@ -1377,11 +1495,16 @@ def _provenance_context_from_payload(data: dict) -> dict:
     }
 
 
-# Adds a pipeline step into Neo4J:
 @app.route('/neo4j_add_node', methods=['POST'])
 @require_auth
 def neo4j_add_node():
-    print("[neo4j_api.py] Received query to add STEP node in Neo4j.")
+    """POST: create a STEP in the design pipeline from the body's ``properties``.
+
+    Creates the design PIPELINE when none exists. Secret parameter values are
+    removed before the step is stored. Records a "node_created" provenance event
+    and returns the stored step properties; errors give 500 in the error JSON.
+    """
+    LOGGER.debug("[neo4j_api.py] Received query to add STEP node in Neo4j.")
     data = request.json or {}
     properties = data.get("properties", {}) or {}
     step_type = normalize_step_type(properties.get("type"))
@@ -1390,7 +1513,7 @@ def neo4j_add_node():
     properties.setdefault("label", properties.get("label", ""))
     properties.setdefault("description", properties.get("description", ""))
     properties.setdefault("flow_id", properties.get("flow_id"))
-    # Accept both x/y or position:{x,y} if you ever choose to send it that way
+    # Accept x and y, or position: {x, y}.
     if "position" in properties and isinstance(properties["position"], dict):
         properties.setdefault("x", properties["position"].get("x", 0))
         properties.setdefault("y", properties["position"].get("y", 0))
@@ -1425,7 +1548,6 @@ def neo4j_add_node():
     if step_type == "destination":
         properties.setdefault("content", "")
     properties.setdefault("has_files", "no")
-    # Construct the Cypher query
     query = """
     WITH $props AS props
     OPTIONAL MATCH (candidate:PIPELINE {status:'design'})
@@ -1487,13 +1609,20 @@ def neo4j_add_node():
                 )
             return jsonify(record["n"]._properties), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.get('/neo4j_resolve_file')
 @require_auth
 def neo4j_resolve_file():
+    """GET: return the MinIO bucket and object that hold a step file.
+
+    Query args ``container_id`` (a step flow_id or a bucket name of this
+    workspace) and ``filename``. Returns the FILE node's snapshot location when
+    it has one, else the bucket and the file name. 404 for a bucket of another
+    workspace.
+    """
     container = str(request.args.get("container_id") or "")
     filename = str(request.args.get("filename") or "")
     bucket = node_bucket_name(container)
@@ -1510,14 +1639,20 @@ def neo4j_resolve_file():
     return jsonify({"bucket": (record["bucket"] if record else None) or bucket, "object": (record["object"] if record else None) or filename})
 
 
-# Adds (or updates) a FILE node once a file is added
 @app.route('/neo4j_add_file', methods=['POST'])
 @require_auth
 def neo4j_add_file():
-    print("[neo4j_api.py] Received query to add/update FILE node in Neo4j.")
+    """POST: link a FILE node to the step ``flow_id`` of the body's ``properties``.
+
+    The FILE is merged on ``filename`` and the step's bucket, its snapshot
+    location is cleared, and ``role`` (code or data) is set when given. Updates
+    the pipeline's updated_at, records a "file_added" event and returns the step
+    properties. The MinIO object is not touched.
+    """
+    LOGGER.debug("[neo4j_api.py] Received query to add/update FILE node in Neo4j.")
     data = request.json or {}
     properties = data.get("properties", {}) or {}
-    # TODO: Use uid instead of flow_id
+    # TODO: Match the STEP node by uid instead of flow_id (the canvas sends flow_id).
     flow_id = str(properties.get("flow_id") or "")
     filename = str(properties.get("filename") or "")
     role = str(properties.get("role") or "").strip().lower()
@@ -1552,19 +1687,24 @@ def neo4j_add_file():
                 )
             return jsonify(record["n"]._properties), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
-# Removes a FILE node once a file is removed (if several alike - delete most recent)
 @app.route('/neo4j_delete_file', methods=['DELETE', 'OPTIONS'])
 @require_auth
 def neo4j_delete_file():
+    """DELETE: remove the newest FILE node with ``filename`` from the step ``flow_id``.
+
+    Only the graph node goes; the MinIO object stays. Updates the pipeline's
+    updated_at, records a "file_removed" event and returns the step properties.
+    OPTIONS answers 200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
-    print("[neo4j_api.py] Received query to remove FILE node in Neo4j.")
+    LOGGER.debug("[neo4j_api.py] Received query to remove FILE node in Neo4j.")
     data = request.json
     properties = data.get("properties", {})
-    # TODO: Use uid instead of flow_id
+    # TODO: Match the STEP node by uid instead of flow_id (the canvas sends flow_id).
     flow_id = str(properties.get("flow_id"))
     filename = str(properties.get("filename"))
     bucket = node_bucket_name(flow_id)
@@ -1594,21 +1734,25 @@ def neo4j_delete_file():
                 )
             return jsonify(record["n"]._properties), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
-# Updates a pipeline step in Neo4J:
 @app.route('/neo4j_update_node', methods=['POST'])
 @require_auth
 def neo4j_update_node():
-    print("[neo4j_api.py] Received query to update STEP node in Neo4j.")
+    """POST: overwrite properties of the step ``flow_id`` (body or ``properties``).
+
+    Ports, parameters and definition fields are normalized as in neo4j_add_node,
+    and secret parameter values are not stored. Records a "node_updated" event
+    and returns the step properties; 404 when no step has that flow_id.
+    """
+    LOGGER.debug("[neo4j_api.py] Received query to update STEP node in Neo4j.")
     data = request.json
     properties = data.get("properties", {}) 
     flow_id = data.get("flow_id") or properties.get("flow_id")
     properties["flow_id"] = flow_id  # Cannot change
     step_type = normalize_step_type(properties.get("type"))
-    properties["type"] = step_type  # Cannot change
-    # Changes in label/description
+    properties["type"] = step_type  # Normalized; the request may change the type.
     properties["label"] = properties.get("label", "")
     properties["description"] = properties.get("description", "")
     properties["ports_json"] = ports_json(properties.pop("ports", None), step_type)
@@ -1632,8 +1776,6 @@ def neo4j_update_node():
     properties["has_files"] = str(properties.get("has_files") or "no").lower().strip()
     # Ensure we never attempt to store maps / File objects
     properties.pop("files", None)
-    # ---- Cypher update ----
-    # We match by flow_id (since you send flow_id from the canvas)
     query = """
     MATCH (n:STEP {flow_id: $flow_id})
     OPTIONAL MATCH (p:PIPELINE)-[:HAS_STEP]->(n)
@@ -1642,7 +1784,7 @@ def neo4j_update_node():
     SET p.updated_at = datetime()
     RETURN n
     """
-    # TODO: Update to UID instead of flow_id once neo4j --> frontend connection is established
+    # TODO: Match the STEP node by uid instead of flow_id (the canvas sends flow_id).
     try:
         with driver.session() as session:
             result = session.run(query, {"flow_id": flow_id, "props": properties})
@@ -1664,13 +1806,21 @@ def neo4j_update_node():
             )
             return jsonify(record["n"]._properties), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_replace_task_packages', methods=['POST'])
 @require_auth
 def neo4j_replace_task_packages():
+    """POST: replace the code files of Task steps with immutable package files.
+
+    Body ``packages``: a list of {node_id, files, artifact}; an If-Match header is
+    required. Each target must be an existing Task step and each file a
+    ``.packages/`` or ``.generated/`` object in that step's bucket. Data files
+    stay. Sets generated_artifact_json and records one "task_packages_imported"
+    event. Any failure gives 422 and the transaction is rolled back.
+    """
     packages = (request.get_json(silent=True) or {}).get("packages", [])
     if not packages or not request.headers.get("If-Match"):
         return jsonify({"error": "Packages and graph revision are required"}), 422
@@ -1712,6 +1862,13 @@ def neo4j_replace_task_packages():
 @app.route('/neo4j_update_generated_artifact', methods=['POST'])
 @require_auth
 def neo4j_update_generated_artifact():
+    """POST: store ``generated_artifact`` on the step ``flow_id``.
+
+    When ``publish_files`` is a list of {filename, snapshot_object}, code FILE
+    nodes not in it are deleted and the listed ones are linked to their snapshot
+    object. No provenance event. 400 when flow_id is missing or the artifact is
+    not an object, 404 when the step does not exist.
+    """
     data = request.get_json(silent=True) or {}
     flow_id = str(data.get("flow_id") or "").strip()
     generated_artifact = data.get("generated_artifact")
@@ -1763,16 +1920,20 @@ def neo4j_update_generated_artifact():
                         object=item["snapshot_object"]).consume()
             return jsonify(record["n"]._properties), 200
     except Exception as e:
-        print("[neo4j_api.py] Error storing generated artifact:", e)
+        LOGGER.error("[neo4j_api.py] Error storing generated artifact: %s", mask_credentials(str(e)))
         return internal_error_response(e)
     
-# Deletes all nodes and edges, returns STEP flow_ids deleted
 @app.route('/neo4j_clear_nodes', methods=['DELETE', 'OPTIONS'])
 @require_auth
 def neo4j_clear_nodes():
+    """DELETE: delete every STEP of the workspace with its FILE nodes and connections.
+
+    Pipelines, versions and provenance events stay. Records a "graph_cleared"
+    event and returns the deleted flow ids. OPTIONS answers 200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
-    print("[neo4j_api.py] Clearing all nodes from Neo4j")
+    LOGGER.info("[neo4j_api.py] Clearing all nodes from Neo4j")
     try:
         with driver.session() as session:
             flow_ids = _clear_active_steps(session)
@@ -1794,16 +1955,23 @@ def neo4j_clear_nodes():
             "deleted_step_flow_ids": flow_ids
         }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error clearing Neo4j:", e)
+        LOGGER.error("[neo4j_api.py] Error clearing Neo4j: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_clear_pipeline_workspace', methods=['POST', 'OPTIONS'])
 @require_auth
 def neo4j_clear_pipeline_workspace():
+    """POST: delete every graph entity of the workspace (see _deep_clear_workspace).
+
+    Also removes the MinIO snapshots of all versions. With the preview cleanup
+    capability (graph_client.clear_preview_workspace) the WORKSPACE_REVISION row
+    goes too. Returns the counts and an empty Main graph without creating a
+    node. OPTIONS answers 200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
-    print("[neo4j_api.py] Deep-clearing the pipeline workspace.")
+    LOGGER.info("[neo4j_api.py] Deep-clearing the pipeline workspace.")
     try:
         with driver.session() as session:
             cleanup = _deep_clear_workspace(session)
@@ -1850,17 +2018,23 @@ def neo4j_clear_pipeline_workspace():
             "graph": graph,
         }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error clearing pipeline workspace:", e)
+        LOGGER.error("[neo4j_api.py] Error clearing pipeline workspace: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
-# Deletes one STEP node and edges:
 @app.route('/neo4j_delete_node/<flow_id>', methods=['DELETE', 'OPTIONS'])
 @require_auth
 def neo4j_delete_node(flow_id):
+    """DELETE: delete the step ``flow_id`` with its FILE nodes and connections.
+
+    When the step has at most one predecessor and exactly one successor, every
+    downstream step moves 300 canvas units to the left to close the gap.
+    Records a "node_deleted" event, also when no step matched. OPTIONS answers
+    200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
-    print(f"[neo4j_api.py] Delete STEP node.")
-    # TODO: Update to UID instead of flow_id once neo4j --> frontend connection is established
+    LOGGER.info("[neo4j_api.py] Delete STEP node %s.", flow_id)
+    # TODO: Match the STEP node by uid instead of flow_id (the canvas sends flow_id).
     try:
         with driver.session() as session:
             session.run("""
@@ -1901,14 +2075,20 @@ def neo4j_delete_node(flow_id):
             )
         return jsonify({"status": "ok", "deleted": flow_id}), 200
     except Exception as e:
-        print("[neo4j_api.py] Delete error:", e)
+        LOGGER.error("[neo4j_api.py] Delete error: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
-# Add edge between two steps
 @app.route('/neo4j_add_edge', methods=['POST'])
 @require_auth
 def neo4j_add_edge():
-    print("[neo4j_api.py] Received request to add relation FLOWS_TO.")
+    """POST: connect two steps with a FLOWS_TO between the given ports.
+
+    Body ``properties``: flow_id_source, flow_id_target, source_port and
+    target_port. 400 when a field is missing or both ids are equal, 404 when a
+    step is missing. An existing identical connection is kept (MERGE). Records an
+    "edge_created" event.
+    """
+    LOGGER.debug("[neo4j_api.py] Received request to add relation FLOWS_TO.")
     data = request.json
     properties = data.get("properties", {})
     from_flow_id = properties.get("flow_id_source")
@@ -1963,16 +2143,22 @@ def neo4j_add_edge():
                 "rel_type": "FLOWS_TO"
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j relation query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j relation query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
     
-# Remove edge between two steps
 @app.route('/neo4j_delete_edge', methods=['DELETE', 'OPTIONS'])
 @require_auth
 def neo4j_delete_edge():
+    """DELETE: remove FLOWS_TO connections between two steps.
+
+    Without ports every connection between the two steps goes; with ports, the
+    connection on those ports and any connection without ports. Returns
+    ``deleted_count``. 400 on missing ids, 404 when a step is missing. Records an
+    "edge_deleted" event, also when nothing was deleted. OPTIONS answers 200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
-    print("[neo4j_api.py] Received request to add relation FLOWS_TO.")
+    LOGGER.debug("[neo4j_api.py] Received request to remove relation FLOWS_TO.")
     data = request.json
     properties = data.get("properties", {})
     from_flow_id = properties.get("flow_id_source")
@@ -2028,13 +2214,14 @@ def neo4j_delete_edge():
                 "rel_type": "FLOWS_TO"
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j relation query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j relation query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 @app.route('/neo4j_get_all_files', methods=['GET'])
 @require_auth
 def neo4j_get_all_files():
-    print("[neo4j_api.py] Received request to get all filenames and buckets.")
+    """GET: list filename, bucket and role (only code or data) of every FILE linked to a step."""
+    LOGGER.debug("[neo4j_api.py] Received request to get all filenames and buckets.")
     query = """
     MATCH (n:STEP)-[:HAS_FILE]->(f:FILE)
     RETURN f.filename AS filename, f.bucket AS bucket, f.role AS role
@@ -2052,13 +2239,18 @@ def neo4j_get_all_files():
             ]
             return jsonify(files), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
     
 @app.route('/neo4j_get_overview_properties', methods=['GET'])
 @require_auth
 def neo4j_get_overview_properties():
-    print("[neo4j_api.py] Received request to get pipeline overview properties.")
+    """GET: return version name, description, active version uid and timestamps of the design pipeline.
+
+    All fields are null when the workspace has no pipeline. Timestamps come from
+    the active version, else from the pipeline.
+    """
+    LOGGER.debug("[neo4j_api.py] Received request to get pipeline overview properties.")
     query = """
     MATCH (candidate:PIPELINE {status:'design'})
     OPTIONAL MATCH (candidate)-[:HAS_STEP]->(candidateStep:STEP)
@@ -2107,13 +2299,19 @@ def neo4j_get_overview_properties():
                 "updated_at": record["updated_at"]
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_update_pipeline_overview', methods=['POST', 'OPTIONS'])
 @require_auth
 def neo4j_update_pipeline_overview():
+    """POST: set name, label, version name and description of the design pipeline.
+
+    The version name and description are also written to the active version, or
+    to ``active_version_uid`` from the body, which is created when missing and
+    becomes active. Records an "overview_updated" event. OPTIONS answers 200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
 
@@ -2134,6 +2332,7 @@ def neo4j_update_pipeline_overview():
             """, pipeline_uid=pipeline_uid).single()
             active_version_uid = version_uid or (active_record["active_version_uid"] if active_record else MAIN_VERSION_UID)
             fallback_name = active_record["pipeline_version"] if active_record else MAIN_VERSION_NAME
+            # Main always keeps the name "Main".
             version_name = MAIN_VERSION_NAME if active_version_uid == MAIN_VERSION_UID else (version_name or fallback_name or MAIN_VERSION_NAME)
 
             record = session.run("""
@@ -2201,13 +2400,14 @@ def neo4j_update_pipeline_overview():
                 "active_version_uid": active_version_uid,
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error updating pipeline overview:", e)
+        LOGGER.error("[neo4j_api.py] Error updating pipeline overview: %s", mask_credentials(str(e)))
         return internal_error_response(e)
     
 @app.route('/neo4j_get_pipeline_updated_at', methods=['GET'])
 @require_auth
 def neo4j_get_pipeline_updated_at():
-    print("[neo4j_api.py] Received request to get PIPELINE.updated_at")
+    """GET: return {"updated_at"} of the design pipeline, null when there is none."""
+    LOGGER.debug("[neo4j_api.py] Received request to get PIPELINE.updated_at")
     query = """
     MATCH (candidate:PIPELINE {status:'design'})
     OPTIONAL MATCH (candidate)-[:HAS_STEP]->(candidateStep:STEP)
@@ -2224,14 +2424,19 @@ def neo4j_get_pipeline_updated_at():
             updated_at = record["updated_at"] if record else None
             return jsonify({"updated_at": updated_at}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error getting PIPELINE.updated_at:", e)
+        LOGGER.error("[neo4j_api.py] Error getting PIPELINE.updated_at: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_list_pipeline_versions', methods=['GET'])
 @require_auth
 def neo4j_list_pipeline_versions():
-    print("[neo4j_api.py] Received request to list pipeline versions.")
+    """GET: list the versions of the design pipeline, Main first, then newest first.
+
+    Query arg ``include_graph`` (1, true or yes) adds each version's graph.
+    ``file_count`` is computed from the stored graph when the version lacks it.
+    """
+    LOGGER.debug("[neo4j_api.py] Received request to list pipeline versions.")
     include_graph = str(request.args.get("include_graph") or "").strip().lower() in ("1", "true", "yes")
     query = """
     MATCH (p:PIPELINE {status:'design'})-[:HAS_VERSION]->(v:PIPELINE_VERSION)
@@ -2270,7 +2475,7 @@ def neo4j_list_pipeline_versions():
                 versions.append(version)
             return jsonify({"versions": versions}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error listing pipeline versions:", e)
+        LOGGER.error("[neo4j_api.py] Error listing pipeline versions: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -2308,7 +2513,15 @@ def _reusable_response(record, graph):
 @app.route('/neo4j_reusable_pipelines', methods=['GET', 'POST', 'DELETE', 'OPTIONS'])
 @require_auth
 def neo4j_reusable_pipelines():
-    """Create, list, and delete immutable reusable pipelines."""
+    """Create, list, and delete immutable reusable pipelines.
+
+    GET lists them with interface and counts. POST creates one from ``graph``
+    and ``name``: 409 for a ``pipeline_uid`` (no edits) or a duplicate name,
+    422 for an invalid graph, too deep nesting, missing Source or Destination,
+    or a file that cannot be copied to a snapshot. DELETE takes
+    ``pipeline_uid``: 409 while referenced, 404 when not found. OPTIONS
+    answers 200 {}. No provenance events.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     if request.method == 'DELETE':
@@ -2318,6 +2531,7 @@ def neo4j_reusable_pipelines():
             return jsonify({"error": "pipeline_uid is required"}), 400
         try:
             with driver.session() as session:
+                # Refuse while a step or a reusable pipeline version names this uid.
                 referenced = session.run("""
                 CALL {
                   MATCH (step:STEP)
@@ -2354,7 +2568,7 @@ def neo4j_reusable_pipelines():
                     "deleted_version_count": record["deleted_version_count"] or 0,
                 }), 200
         except Exception as e:
-            print("[neo4j_api.py] Error deleting reusable pipeline:", e)
+            LOGGER.error("[neo4j_api.py] Error deleting reusable pipeline: %s", mask_credentials(str(e)))
             return internal_error_response(e)
     if request.method == 'GET':
         try:
@@ -2373,6 +2587,7 @@ def neo4j_reusable_pipelines():
         except Exception as exc:
             return internal_error_response(exc)
 
+    # POST: create a new reusable pipeline.
     payload = request.get_json(force=True) or {}
     graph = hydrate_reusable_file_references(normalize_reusable_pipeline_graph(payload.get('graph')))
     name = str(payload.get('name') or '').strip()
@@ -2402,6 +2617,7 @@ def neo4j_reusable_pipelines():
                 return jsonify({"error": "A reusable pipeline with this name already exists. Choose a different name."}), 409
             pipeline_uid = pipeline_uid or str(uuid.uuid4())
             graph = _graph_with_metadata(graph, graph.get('updated_at'))
+            # Copy the attached files to snapshot objects under the new pipeline uid.
             try:
                 _snapshot_version_files(pipeline_uid, graph)
             except Exception as exc:
@@ -2432,6 +2648,11 @@ def neo4j_reusable_pipelines():
 @app.route('/neo4j_reusable_pipeline_version', methods=['GET'])
 @require_auth
 def neo4j_reusable_pipeline_version():
+    """GET (two URLs): return one reusable pipeline with its graph and interface.
+
+    Query args ``pipeline_uid`` (required, else 400) and ``version_uid`` for old
+    references pinned to a PIPELINE_VERSION. 404 when not found.
+    """
     pipeline_uid = str(request.args.get('pipeline_uid') or '').strip()
     if not pipeline_uid:
         return jsonify({"error": "pipeline_uid is required"}), 400
@@ -2449,7 +2670,14 @@ def neo4j_reusable_pipeline_version():
 @app.route('/neo4j_attach_reusable_pipeline_version', methods=['POST', 'OPTIONS'])
 @require_auth
 def neo4j_attach_reusable_pipeline_version():
-    """Preview or atomically attach one parent Subpipeline to a reusable pipeline."""
+    """Preview or atomically attach one parent Subpipeline to a reusable pipeline.
+
+    With ``dry_run`` only the port compatibility plan is returned. Otherwise
+    the step gets the reference and the public ports, and connected ports are
+    renamed by the mapping. 409 when ports need an explicit ``input_mapping``
+    or ``output_mapping``, 404 when the step or the pipeline is missing, 422
+    when nesting is too deep. No provenance event.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     payload = request.get_json(force=True) or {}
@@ -2548,13 +2776,20 @@ def neo4j_attach_reusable_pipeline_version():
             session.execute_write(attach)
             return jsonify({**response_payload, "attached": True}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error attaching reusable pipeline:", e)
+        LOGGER.error("[neo4j_api.py] Error attaching reusable pipeline: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_save_pipeline_version', methods=['POST', 'OPTIONS'])
 @require_auth
 def neo4j_save_pipeline_version():
+    """POST: save ``graph`` as a new named version of the design pipeline.
+
+    Copies the graph's files to new MinIO snapshots first; a failed copy aborts
+    the save with 500. The new version gets the provenance events of the active
+    version and a "version_saved" event; it does not become active. The name
+    defaults to "Version N". OPTIONS answers 200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     payload = request.get_json(force=True) or {}
@@ -2573,6 +2808,7 @@ def neo4j_save_pipeline_version():
             graph_with_metadata = _graph_with_metadata(graph, graph.get("updated_at"))
             nodes = graph_with_metadata.get("nodes") if isinstance(graph_with_metadata.get("nodes"), list) else []
             edges = graph_with_metadata.get("edges") if isinstance(graph_with_metadata.get("edges"), list) else []
+            # Files are copied before the version node exists; a failed copy aborts the save.
             file_snapshots = _snapshot_version_files(version_uid, graph_with_metadata)
             file_count = _count_graph_files(graph_with_metadata)
             graph_json = json.dumps(graph_with_metadata, ensure_ascii=False)
@@ -2642,13 +2878,18 @@ def neo4j_save_pipeline_version():
                 )
             return jsonify({"version": record.data() if record else None}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error saving pipeline version:", e)
+        LOGGER.error("[neo4j_api.py] Error saving pipeline version: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_save_pipeline_main', methods=['POST', 'OPTIONS'])
 @require_auth
 def neo4j_save_pipeline_main():
+    """POST: make the live steps match ``graph`` and store it as the Main version.
+
+    Copies the files to Main's new MinIO snapshots and makes Main active. No
+    provenance event. OPTIONS answers 200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     payload = request.get_json(force=True) or {}
@@ -2670,13 +2911,19 @@ def neo4j_save_pipeline_main():
             )
             return jsonify({"version": version}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error saving main pipeline version:", e)
+        LOGGER.error("[neo4j_api.py] Error saving main pipeline version: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_save_pipeline_active_version', methods=['POST', 'OPTIONS'])
 @require_auth
 def neo4j_save_pipeline_active_version():
+    """POST: store ``graph`` in version ``uid`` (default Main) and make it active.
+
+    The live steps are not changed. Copies the files to new MinIO snapshots.
+    404 when a non-Main version does not exist. No provenance event. OPTIONS
+    answers 200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     payload = request.get_json(force=True) or {}
@@ -2710,13 +2957,20 @@ def neo4j_save_pipeline_active_version():
 
             return jsonify({"version": version}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error saving active pipeline version:", e)
+        LOGGER.error("[neo4j_api.py] Error saving active pipeline version: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_restore_pipeline_version', methods=['POST', 'OPTIONS'])
 @require_auth
 def neo4j_restore_pipeline_version():
+    """POST: load version ``uid`` onto the canvas and make it the active version.
+
+    Copies its file snapshots back to the step buckets (a failed copy is listed
+    in ``file_restore``, not an error), replaces the live steps with its graph
+    and records a "version_restored" event. 400 without uid, 404 when not found.
+    OPTIONS answers 200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     payload = request.get_json(force=True) or {}
@@ -2793,13 +3047,20 @@ def neo4j_restore_pipeline_version():
             )
             return jsonify({"version": version, "graph": graph, "file_restore": file_restore}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error restoring pipeline version:", e)
+        LOGGER.error("[neo4j_api.py] Error restoring pipeline version: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_set_pipeline_version_as_main', methods=['POST', 'OPTIONS'])
 @require_auth
 def neo4j_set_pipeline_version_as_main():
+    """POST: make version ``uid`` the new Main.
+
+    Restores its file snapshots, replaces the live steps with its graph, saves
+    that graph as Main with the source version's description, copies the
+    source's provenance events to Main and records "main_version_updated". The
+    source version stays. 400 without uid, 404 when not found.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     payload = request.get_json(force=True) or {}
@@ -2888,13 +3149,19 @@ def neo4j_set_pipeline_version_as_main():
                 "file_restore": file_restore,
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error setting pipeline version as Main:", e)
+        LOGGER.error("[neo4j_api.py] Error setting pipeline version as Main: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_delete_pipeline_version', methods=['DELETE', 'OPTIONS'])
 @require_auth
 def neo4j_delete_pipeline_version():
+    """DELETE: delete a saved version (``uid`` in the body or the query string).
+
+    Main cannot be deleted (400). Removes the version's MinIO snapshots, then
+    the node; when it was active, Main becomes active. Records a
+    "version_deleted" event. 404 when not found. OPTIONS answers 200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     payload = request.get_json(silent=True) or {}
@@ -2921,6 +3188,7 @@ def neo4j_delete_pipeline_version():
             if candidate["is_main"]:
                 return jsonify({"error": "Main pipeline version cannot be deleted"}), 400
             _delete_version_file_snapshots(version_uid)
+            # Point the pipeline back to Main when it pointed to the deleted version.
             record = session.run("""
             MATCH (p:PIPELINE {status:'design'})-[:HAS_VERSION]->(v:PIPELINE_VERSION {uid: $version_uid})
             WITH p, v, v.name AS deleted_name, p.active_version_uid = $version_uid AS deleted_was_active
@@ -2975,13 +3243,19 @@ def neo4j_delete_pipeline_version():
                 "pipeline_updated_at": record["pipeline_updated_at"],
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error deleting pipeline version:", e)
+        LOGGER.error("[neo4j_api.py] Error deleting pipeline version: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_get_provenance_events', methods=['GET'])
 @require_auth
 def neo4j_get_provenance_events():
+    """GET: return the provenance events of a version, oldest first.
+
+    Query arg ``version_uid``, default the active version. Also returns the
+    pipeline, the version and ``current_graph_snapshot``. Answers empty data
+    when the workspace has no pipeline.
+    """
     requested_version_uid = str(request.args.get("version_uid") or "").strip()
     try:
         with driver.session() as session:
@@ -3038,6 +3312,8 @@ def neo4j_get_provenance_events():
                 version_graph = json.loads(graph_json or "{}")
             except (TypeError, ValueError):
                 version_graph = {}
+            # The version's stored graph comes first; the live steps are used
+            # only for the active version when it has no stored graph.
             if isinstance(version_graph, dict) and (
                 isinstance(version_graph.get("nodes"), list)
                 or isinstance(version_graph.get("edges"), list)
@@ -3089,13 +3365,18 @@ def neo4j_get_provenance_events():
                 "current_graph_snapshot": current_graph_snapshot,
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error loading provenance events:", e)
+        LOGGER.error("[neo4j_api.py] Error loading provenance events: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_record_provenance_event', methods=['POST', 'OPTIONS'])
 @require_auth
 def neo4j_record_provenance_event():
+    """POST: record one provenance event from ``action``, ``actor``, ``summary`` and ``details``.
+
+    The event goes to ``version_uid`` or to the active version. OPTIONS answers
+    200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     payload = request.get_json(force=True) or {}
@@ -3112,13 +3393,22 @@ def neo4j_record_provenance_event():
             )
         return jsonify({"ok": True}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error recording provenance event:", e)
+        LOGGER.error("[neo4j_api.py] Error recording provenance event: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
-# (Internal) Run query by LLM
 @app.route('/neo4j_run_query', methods=['POST'])
 @require_auth
 def neo4j_run_query():
+    """POST: run pipeline agent Cypher in the caller's workspace.
+
+    Only in-process callers that pass INTERNAL_QUERY_CAPABILITY (graph_client)
+    may use it; others get 403. Cypher that can reach nodes outside the
+    workspace labels gets 400. The query types tool_call_rolled_back,
+    preview_tool_calls_applied and tool_call_finished only update provenance. A
+    write query type (AGENT_WRITE_QUERY_TYPES) is recorded as part of the
+    agent's tool call event. Returns the result rows as a JSON list; other
+    errors reach the app's 500 handler.
+    """
     if request.environ.get("inlumen.query_capability") is not INTERNAL_QUERY_CAPABILITY:
         return jsonify({"error": "Raw query submission is not available."}), 403
     data = request.json
@@ -3157,6 +3447,11 @@ def neo4j_run_query():
 @app.route("/neo4j_update_node_position", methods=["POST"])
 @require_auth
 def neo4j_update_node_position():
+    """POST: set ``x`` and ``y`` of the step ``flow_id`` and record a "node_moved" event.
+
+    The values are stored as given. 400 without flow_id. The event is recorded
+    also when no step matched.
+    """
     payload = request.get_json(force=True) or {}
     flow_id = str(payload.get("flow_id") or "")
     x = payload.get("x")
@@ -3190,6 +3485,13 @@ def neo4j_update_node_position():
 @app.route('/neo4j_sync_graph', methods=['POST', 'OPTIONS'])
 @require_auth
 def neo4j_sync_graph():
+    """POST: make the stored steps, files and connections match ``graph``.
+
+    422 when the document is malformed (graph_document). Steps not in ``graph``
+    are deleted. ``active_version_uid`` (default Main) becomes the active
+    version; 404 when that non-Main version does not exist. No provenance event.
+    OPTIONS answers 200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
 
@@ -3226,13 +3528,19 @@ def neo4j_sync_graph():
             )
         return jsonify(result), 200
     except Exception as e:
-        print("[neo4j_api.py] Error syncing visible graph:", e)
+        LOGGER.error("[neo4j_api.py] Error syncing visible graph: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_restore_graph_history', methods=['POST', 'OPTIONS'])
 @require_auth
 def neo4j_restore_graph_history():
+    """POST: replace the stored graph with an undo or redo snapshot from the browser.
+
+    Body: ``graph``, ``direction`` (undo or redo, else 400) and optional
+    ``details``; 422 for a malformed graph. Records an "undo_applied" or
+    "redo_applied" event in the same transaction. OPTIONS answers 200 {}.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
 
@@ -3277,14 +3585,20 @@ def neo4j_restore_graph_history():
             "provenance_action": action,
         }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error restoring graph history:", e)
+        LOGGER.error("[neo4j_api.py] Error restoring graph history: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_get_graph', methods=['GET'])
 @require_auth
 def neo4j_get_graph():
-    print("[neo4j_api.py] Received request to get graph (ReactFlow export-like).")
+    """GET: return the design pipeline as a canvas graph (nodes, edges, settings, pipeline).
+
+    With several design pipelines, the one with the most steps, then the newest,
+    is used. Subpipeline steps get the graph of the reusable pipeline they
+    reference. Returns an empty graph when the workspace has no pipeline.
+    """
+    LOGGER.debug("[neo4j_api.py] Received request to get graph (ReactFlow export-like).")
     query = """
     MATCH (candidate:PIPELINE {status:'design'})
     OPTIONAL MATCH (candidate)-[:HAS_STEP]->(candidateStep:STEP)
@@ -3398,6 +3712,7 @@ def neo4j_get_graph():
             step_rows = record["step_rows"] or []
             flows = record["flows"] or []
 
+            # step_node calls this to load a referenced reusable pipeline.
             def resolve_reusable(pipeline_uid, legacy_version_uid):
                 records = _reusable_pipeline_records(session, pipeline_uid, legacy_version_uid)
                 return records[0] if records else None
@@ -3427,73 +3742,82 @@ def neo4j_get_graph():
             }), 200
 
     except Exception as e:
-        print("[neo4j_api.py] Error executing neo4j_get_graph:", e)
+        LOGGER.error("[neo4j_api.py] Error executing neo4j_get_graph: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 @app.route('/neo4j_delete_node/<uid>', methods=['DELETE', 'OPTIONS'])
 @require_auth
 def delete_node(uid):
+    """DELETE: delete the STEP with ``uid`` and its connections.
+
+    Not reachable: /neo4j_delete_node/<flow_id> has the same URL rule and is
+    registered first.
+    """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     query = """
         MATCH (n:STEP { uid: $uid })
         DETACH DELETE n
     """
-    print(f"[neo4j_api.py] Deleting node with uid={uid}")
+    LOGGER.info("[neo4j_api.py] Deleting node with uid=%s", uid)
     try:
         with driver.session() as session:
             session.run(query, {"uid": uid})
         return jsonify({"status": f"Node with uid={uid} deleted"}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error deleting node:", e)
+        LOGGER.error("[neo4j_api.py] Error deleting node: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_update_name', methods=['POST'])
 @require_auth
 def neo4j_update_name():
+    """POST: set ``name`` on the STEP with ``uid`` and return the matched steps as a list.
+
+    No provenance event; the pipeline's updated_at stays.
+    """
     data = request.json
-    # Extracting fields from the request
     name = data.get("name", "")
     uid = data.get("uid", "")
    
-    # Construct the Cypher query
     query = """
         MATCH (d:STEP { uid: $uid })
         SET d.name = $name
         RETURN d
     """
-    print("[neo4j_api.py] Received query to execute in Neo4j:\n", query)
+    LOGGER.debug("[neo4j_api.py] Received query to execute in Neo4j:\n%s", query)
     try:
         with driver.session() as session:
             session_result = session.run(query, {"uid": uid, "name": name})
             results = [record["d"] for record in session_result] 
             return jsonify([dict(r) for r in results]), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
     
 
 @app.route('/neo4j_update_description', methods=['POST'])
 @require_auth
 def neo4j_update_description():
+    """POST: set ``description`` on the STEP with ``uid`` and return the matched steps as a list.
+
+    No provenance event; the pipeline's updated_at stays.
+    """
     data = request.json
-    # Extracting fields from the request
     description = data.get("description", "")
     uid = data.get("uid", "")
    
-    # Construct the Cypher query 
     query = """
         MATCH (d:STEP { uid: $uid })
         SET d.description = $description
         RETURN d
     """
-    print("[neo4j_api.py] Received query to execute in Neo4j:\n", query)
+    LOGGER.debug("[neo4j_api.py] Received query to execute in Neo4j:\n%s", query)
     try:
         with driver.session() as session:
             session_result = session.run(query, {"uid": uid, "description": description})
             results = [record["d"] for record in session_result] 
             return jsonify([dict(r) for r in results]), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)

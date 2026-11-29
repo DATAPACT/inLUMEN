@@ -2,6 +2,12 @@
 
 Implements ``inlumen.design.store.GraphStore`` for the inLUMEN backend. Each
 operation is a single query, so a graph change is one transaction.
+
+Queries run through graph.graph_client.run_neo4j_query, which applies the
+workspace scope and records provenance; this module builds Cypher text by
+string interpolation. Used by pipeline_agent.tools, pipeline_agent.team and
+pipeline_agent.service. The tool descriptions sent to the model come from
+inlumen.design.tools, not from the docstrings here.
 """
 from __future__ import annotations
 
@@ -48,10 +54,12 @@ _CATALOG_READS = {
 
 
 def _cypher_string(value: object) -> str:
+    """Escape a value for use inside a single-quoted Cypher string literal."""
     return str(value or "").replace("\\", "\\\\").replace("'", "\\'")
 
 
 def _props_str(props: dict[str, Any]) -> str:
+    """Render STEP properties as the entries of a Cypher CREATE map."""
     lines = []
     for key, value in props.items():
         template = _PROPERTY_FORMATS.get(key, key + ": '{}'")
@@ -70,6 +78,7 @@ def _cypher_map(mapping: dict[str, str]) -> str:
 
 
 def _subpipeline_return(step: NewStep) -> str:
+    """Extra RETURN map entries for a Subpipeline step; empty for other steps."""
     if not step.subpipeline:
         return ""
     reference = step.subpipeline.reference
@@ -83,7 +92,13 @@ def _subpipeline_return(step: NewStep) -> str:
 
 
 class Neo4jGraphStore:
-    """The active design pipeline of one workspace, or of an isolated preview."""
+    """The active design pipeline of one workspace, or of an isolated preview.
+
+    ``workspace_id`` None means the workspace of the authenticated request.
+    In ``preview_mode`` tool-call provenance is not written to Neo4j (it is
+    kept in ``tool_calls``) and creating a reusable pipeline is refused.
+    Most queries pick the design pipeline with the most steps.
+    """
 
     def __init__(
         self,
@@ -129,7 +144,11 @@ class Neo4jGraphStore:
             self._current_call.reset(token)
 
     async def tool_call_finished(self, name: str, arguments: object, error: str | None) -> None:
-        """Record that the agent's current tool call ended, and how."""
+        """Record that the agent's current tool call ended, and how.
+
+        Appends to ``tool_calls`` (arguments cut to 2000 characters, error to
+        600) and, outside preview mode, writes a provenance event to Neo4j.
+        """
         call = self._tool_call or {"tool": name, "tool_call_id": str(uuid.uuid4())}
         text = arguments if isinstance(arguments, str) else json.dumps(
             arguments, ensure_ascii=False, default=str)
@@ -169,7 +188,12 @@ class Neo4jGraphStore:
             )
 
     async def _run(self, query: str, query_type: str) -> Rows:
-        """Run a Cypher query against Neo4j and return results."""
+        """Run a Cypher query against Neo4j and return results.
+
+        Attaches the current tool call to the provenance context and counts
+        agent writes that returned rows. Raises RuntimeError for
+        ``create_reusable_pipeline`` in preview mode.
+        """
         if self.preview_mode and query_type == "create_reusable_pipeline":
             raise RuntimeError(
                 "Creating a reusable pipeline changes the shared reusable catalog and "
@@ -201,10 +225,12 @@ class Neo4jGraphStore:
     # Reads
 
     async def get_graph(self) -> dict:
+        """Read the whole persisted graph of this store's workspace."""
         kwargs = {"workspace_id": self.workspace_id} if self.workspace_id else {}
         return await fetch_pipeline_graph(authorization=self.authorization, **kwargs)
 
     async def overview(self) -> Rows:
+        """Return one row per pipeline, step and outgoing connection, steps in flow-id order."""
         query = """
             MATCH (p:PIPELINE)
             OPTIONAL MATCH (p)-[:HAS_STEP]->(s:STEP)
@@ -236,6 +262,7 @@ class Neo4jGraphStore:
         return await self._run(query, "overview")
 
     async def find_predecessor(self, flow_id: str) -> Rows:
+        """Return the step with ``flow_id`` and its pipeline uid and output ports."""
         return await self._run(f"""
                 OPTIONAL MATCH (candidate:PIPELINE {{status:'design'}})
                 OPTIONAL MATCH (candidate)-[:HAS_STEP]->(candidateStep:STEP)
@@ -254,6 +281,7 @@ class Neo4jGraphStore:
                 """, "resolve_step_predecessor")
 
     async def connection_context(self, source_flow_id: str, target_flow_id: str) -> Rows:
+        """Return the ports of two steps; no row when the pair cannot be connected."""
         return await self._run(f"""
             MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(source:STEP {{flow_id:'{source_flow_id}'}})
             MATCH (p)-[:HAS_STEP]->(target:STEP {{flow_id:'{target_flow_id}'}})
@@ -269,6 +297,7 @@ class Neo4jGraphStore:
             """, "resolve_connection_ports")
 
     async def list_reusable_pipelines(self) -> Rows:
+        """List reusable pipelines with the interface of their active or newest version."""
         query = """
         MATCH (p:PIPELINE {status:'reusable'})
         OPTIONAL MATCH (p)-[:HAS_VERSION]->(v:PIPELINE_VERSION)
@@ -285,6 +314,7 @@ class Neo4jGraphStore:
         return await self._run(query, "list_reusable_pipelines")
 
     async def find_reusable_pipeline_by_name(self, name: str) -> Rows:
+        """Return at most one reusable pipeline whose name matches, ignoring case and outer spaces."""
         escaped_name = name.replace("\\", "\\\\").replace("'", "\\'")
         return await self._run(f"""
             MATCH (existing:PIPELINE {{status:'reusable'}})
@@ -302,6 +332,11 @@ class Neo4jGraphStore:
         version_uid: str,
         version_name: str,
     ) -> Rows:
+        """Find up to two reusable pipelines for a new Subpipeline step.
+
+        Matches by uid if given, else by name (equal, or contained in the
+        given name); the version by uid, then name, else the active one.
+        """
         escaped_pipeline_name = _cypher_string(pipeline_name)
         escaped_version_name = _cypher_string(version_name)
         pipeline_filter = (
@@ -342,6 +377,7 @@ class Neo4jGraphStore:
         """, "resolve_reusable_pipeline_for_creation")
 
     async def get_reusable_pipeline(self, pipeline_uid: str, version_uid: str) -> Rows:
+        """Return one reusable pipeline's graph and interface; empty ``version_uid`` picks the active version."""
         return await self._run(f"""
             MATCH (rp:PIPELINE {{uid:'{pipeline_uid}', status:'reusable'}})
             OPTIONAL MATCH (rp)-[:HAS_VERSION]->(rv:PIPELINE_VERSION)
@@ -359,6 +395,7 @@ class Neo4jGraphStore:
             """, "resolve_reusable_pipeline")
 
     async def inspect_subpipeline_step(self, flow_id: str) -> Rows:
+        """Return a Subpipeline step's ports and the ports its connections use."""
         return await self._run(f"""
             MATCH (:PIPELINE {{status:'design'}})-[:HAS_STEP]->(step:STEP {{flow_id:'{flow_id}'}})
             WHERE step.type = 'subpipeline'
@@ -375,6 +412,10 @@ class Neo4jGraphStore:
     # Writes
 
     async def upsert_pipeline(self, name: str, description: str, version: str) -> Rows:
+        """Create the design pipeline or update it, and ensure its active version node.
+
+        Empty arguments keep the stored values.
+        """
         name = name.replace("\\", "\\\\").replace("'", "\\'")
         description = description.replace("\\", "\\\\").replace("'", "\\'")
         version = version.replace("\\", "\\\\").replace("'", "\\'")
@@ -453,9 +494,17 @@ class Neo4jGraphStore:
         target_port: str,
         predecessor: Predecessor | None = None,
     ) -> Rows:
+        """Add a step to the design pipeline and connect it when possible.
+
+        The new step gets the next numeric flow id and a canvas position. No
+        row is returned when the requested connection is not allowed (for
+        example after a Destination, or a second output without fan-out).
+        """
         props_str = _props_str(step.props)
         subpipeline_return = _subpipeline_return(step)
         target_port = target_port.replace("\\", "\\\\").replace("'", "\\'")
+        # Explicit predecessor: connect to it on the given port. Condition
+        # branches are placed 180 units above (when_true) or below (when_false).
         if predecessor is not None:
             escaped_after_flow_id = _cypher_string(predecessor.flow_id)
             escaped_pipeline_uid = _cypher_string(predecessor.pipeline_uid)
@@ -561,6 +610,9 @@ class Neo4jGraphStore:
             }} AS step;
             """
         else:
+            # Other steps: create the design pipeline if missing, then connect
+            # to the single tail step. With more than one tail nothing is
+            # created and no row is returned.
             step_type = step.step_type
             query = f"""
             OPTIONAL MATCH (candidate:PIPELINE {{status:'design'}})
@@ -652,6 +704,12 @@ class Neo4jGraphStore:
         target_port: str,
         allow_fan_out: bool,
     ) -> Rows:
+        """Connect two steps on the given ports.
+
+        A second outgoing connection is refused unless the source is a flow
+        step or ``allow_fan_out``. When both branches of a Condition are set,
+        their targets are moved above and below the Condition on the canvas.
+        """
         escaped_source_port = _cypher_string(source_port)
         escaped_target_port = _cypher_string(target_port)
         query = f"""
@@ -711,6 +769,7 @@ class Neo4jGraphStore:
         source_port: str,
         target_port: str,
     ) -> Rows:
+        """Delete the connection between two steps that uses exactly these ports."""
         query = f"""
             MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(source:STEP {{flow_id:'{source_flow_id}'}})
             MATCH (p)-[:HAS_STEP]->(target:STEP {{flow_id:'{target_flow_id}'}})
@@ -734,6 +793,11 @@ class Neo4jGraphStore:
         return await self._run(query, "disconnect_steps")
 
     async def configure_flow_step(self, configuration: FlowConfiguration) -> Rows:
+        """Set a flow step's behavior, parameters and ports, and move its connections to the new ports.
+
+        Only a Condition is marked ``configured``; other behaviors are set to
+        ``unconfigured``.
+        """
         flow_id = configuration.flow_id
         behavior = configuration.behavior
         escaped_parameters = _cypher_string(json.dumps(configuration.parameters, sort_keys=True))
@@ -788,7 +852,12 @@ class Neo4jGraphStore:
         interface: dict,
         public_ports: dict,
     ) -> Rows:
+        """Create a reusable pipeline node in the shared catalog from a graph snapshot.
+
+        Raises RuntimeError in preview mode (see ``_run``).
+        """
         def escaped_json(value: Any) -> str:
+            """Serialize to sorted ASCII JSON and escape it for a Cypher string."""
             return json.dumps(value, ensure_ascii=True, sort_keys=True).replace("\\", "\\\\").replace("'", "\\'")
 
         escaped_name = name.replace("\\", "\\\\").replace("'", "\\'")
@@ -814,6 +883,11 @@ class Neo4jGraphStore:
         return await self._run(query, "create_reusable_pipeline")
 
     async def configure_subpipeline_step(self, configuration: SubpipelineConfiguration) -> Rows:
+        """Bind a Subpipeline step to a reusable pipeline version and rename its connected ports.
+
+        ``input_ids`` and ``output_ids`` must not be empty: the first of each
+        becomes the primary port (IndexError otherwise).
+        """
         flow_id = configuration.flow_id
         pipeline_uid = configuration.pipeline_uid
         version_uid = configuration.version_uid
@@ -823,6 +897,7 @@ class Neo4jGraphStore:
         escaped_ports = configuration.ports_json.replace("\\", "\\\\").replace("'", "\\'")
 
         def migration_case(variable: str, mapping: dict[str, str]) -> str:
+            """Return a Cypher CASE that renames old ports to new ones (the variable itself if no mapping)."""
             clauses = []
             for old_port, new_port in mapping.items():
                 escaped_old = old_port.replace("\\", "\\\\").replace("'", "\\'")
@@ -873,9 +948,17 @@ class Neo4jGraphStore:
         new_input_port: str,
         new_output_port: str,
     ) -> Rows:
+        """Insert a step before ``before_flow_id``, either after ``after_flow_id`` or as a new first step.
+
+        Steps from ``before`` downstream move 300 units right. Without
+        ``after_flow_id`` the target must have no incoming connection;
+        otherwise the connection ``after -> before`` must exist and is split.
+        No row is returned when these conditions fail.
+        """
         props_str = _props_str(step.props)
         before_flow_id = before_flow_id.replace("\\", "\\\\").replace("'", "\\'")
         before_input_expression = default_input_port_expression("before")
+        # New first step: the target must have no incoming connection.
         if after_flow_id is None:
             query_type = "insert_initial_step"
             query = f"""
@@ -922,6 +1005,8 @@ class Neo4jGraphStore:
                 }} AS step;
                 """
         else:
+            # Between two steps: replace after -> before with after -> new ->
+            # before, keeping the old ports where they were set.
             after_flow_id = after_flow_id.replace("\\", "\\\\").replace("'", "\\'")
             query_type = "insert_between_steps"
             query = f"""
@@ -983,6 +1068,12 @@ class Neo4jGraphStore:
         return await self._run(query, query_type)
 
     async def delete_step(self, step_uid: str) -> Rows:
+        """Delete a step and its connections.
+
+        When the step had one input and one output, its neighbours are
+        connected directly. When it had at most one input and exactly one
+        output, the downstream steps move 300 units left.
+        """
         query = f"""
             MATCH (p:PIPELINE {{status:'design'}})-[:HAS_STEP]->(s:STEP {{uid:'{step_uid}'}})
             OPTIONAL MATCH (p)-[:HAS_STEP]->(prev:STEP)-[incomingFlow:FLOWS_TO]->(s)
@@ -1041,6 +1132,7 @@ class Neo4jGraphStore:
         return await self._run(query, "delete_step")
 
     async def delete_all_steps(self) -> Rows:
+        """Delete every step of the design pipeline; the pipeline node stays."""
         query = """
             OPTIONAL MATCH (candidate:PIPELINE {status:'design'})
             OPTIONAL MATCH (candidate)-[:HAS_STEP]->(candidateStep:STEP)
@@ -1068,6 +1160,11 @@ class Neo4jGraphStore:
         return await self._run(query, "delete_all_steps")
 
     async def restore_graph(self, graph: dict) -> None:
+        """Replace the persisted graph with ``graph``.
+
+        A preview workspace is written as its ``main`` version; the live
+        workspace as the version being edited.
+        """
         kwargs = {"workspace_id": self.workspace_id} if self.workspace_id else {}
         await sync_backend_to_canvas_graph(
             graph,

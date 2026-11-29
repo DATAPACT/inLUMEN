@@ -1,3 +1,10 @@
+"""Settings read from environment variables, with ``.ini`` files as fallback.
+
+An environment variable that is set and not empty wins over the matching
+option in ``neo4j_config.ini`` or ``minio_config.ini`` (next to this module).
+Also holds the CORS policy of the gateway. Used by flask_setup, inlumen_api,
+auth.auth_middleware, graph.neo4j_api and the storage modules.
+"""
 from __future__ import annotations
 
 import configparser
@@ -9,6 +16,7 @@ BASE_DIR = Path(__file__).resolve().parent
 
 
 def load_config(filename: str) -> configparser.ConfigParser:
+    """Read ``filename`` next to this module; a missing file gives an empty parser."""
     config = configparser.ConfigParser(allow_no_value=True)
     config.read(BASE_DIR / filename)
     return config
@@ -21,6 +29,7 @@ def env_or_config(
     option: str,
     default: str,
 ) -> str:
+    """Return the stripped env value if not empty, else the config option, else ``default``."""
     env_value = os.getenv(env_name, "").strip()
     if env_value:
         return env_value
@@ -36,6 +45,7 @@ def env_bool_or_config(
     option: str,
     default: bool,
 ) -> bool:
+    """Like env_or_config for a boolean; only the env value "true" (any case) is True."""
     env_value = os.getenv(env_name, "").strip().lower()
     if env_value:
         return env_value == "true"
@@ -75,6 +85,11 @@ def validate_cors_configuration() -> None:
 
 
 def add_cors_headers(response, request_origin: str | None = None):
+    """Add the CORS headers to ``response`` and return it.
+
+    Allow-Origin is ``*`` when every origin is allowed, the request origin when
+    it is in the list, and absent otherwise. The other headers are always set.
+    """
     configured_origins = configured_cors_origins()
     if "*" in configured_origins:
         response.headers["Access-Control-Allow-Origin"] = "*"
@@ -90,6 +105,7 @@ def add_cors_headers(response, request_origin: str | None = None):
 
 
 def get_service_port(env_name: str, default: int) -> int:
+    """Return the port from ``env_name``, or ``default`` when it is not an integer."""
     raw_value = os.getenv(env_name, str(default)).strip()
     try:
         return int(raw_value)
@@ -106,6 +122,11 @@ def _parse_neo4j_auth() -> tuple[str, str]:
 
 
 def get_neo4j_settings() -> tuple[str, str, str]:
+    """Return (uri, username, password) for Neo4j.
+
+    Credentials come from NEO4J_USERNAME/NEO4J_PASSWORD, then NEO4J_AUTH
+    ("user/password"), then ``neo4j_config.ini``, then neo4j/password.
+    """
     config = load_config("neo4j_config.ini")
     auth_username, auth_password = _parse_neo4j_auth()
     config_username = (
@@ -131,6 +152,11 @@ def get_neo4j_settings() -> tuple[str, str, str]:
 
 
 def get_minio_settings() -> tuple[str, str, str, bool]:
+    """Return (endpoint, access key, secret key, secure) for MinIO.
+
+    Keys come from MINIO_ACCESS_KEY/MINIO_SECRET_KEY, then MINIO_ROOT_USER/
+    MINIO_ROOT_PASSWORD, then ``minio_config.ini``, then minio-datapact.
+    """
     config = load_config("minio_config.ini")
     config_access_key = (
         config.get("minio", "access_key", fallback="minio-datapact").strip()
