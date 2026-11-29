@@ -133,9 +133,10 @@ What changes for a user:
   primary colour and the text colours reach a contrast of 4.5:1 in both
   themes, checked by a test. Browser tests check the widths 1024 px and
   768 px (#239, #245, #255).
-- **Deployment.** The deploy logs which schema steps are pending and puts the
-  previous version back when the job is cancelled. It takes no backup, so
-  that it stays short; backups stay weekly. It creates the `inlumen_tools`
+- **Deployment.** The deploy puts the previous version back when the job is
+  cancelled. It takes no backup and runs no schema check, so that it stays
+  short; backups stay weekly, and `migrate.py --pending` shows by hand
+  whether a deploy will apply a schema step. It creates the `inlumen_tools`
   network when it is missing. Pushing a tag `v<version>` adds the tag
   `<version>` to the published images of that commit (#262, #263, #264).
 - **Documentation.** Root README, requirements, user guide, format reference,
