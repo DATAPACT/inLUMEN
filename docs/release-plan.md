@@ -25,7 +25,7 @@ Earlier plans are kept for history: [Beta 6](releases/beta6/plan.md),
 | `main` today | `705dc35` (merge of #235). Test suite, container images and deployment succeeded for each of the five merges of 2026-11-28: #233 (`36c336b`), #231 (`4ac75a6`), #232 (`605fa20`), #234 (`0d75bec`) and #235 (`705dc35`) |
 | Deployed instance | follows `main`: every merge is deployed after its tests pass |
 | Agents library | `inlumen-agents` 1.0.0b6 is built from the release commit but not on PyPI; the latest version there is 1.0.0b6.dev6 (checked 2026-11-28) |
-| Next release | `v1.0.0-rc.1` (Decision 1 of the [stable plan](stable-release-plan.md#decisions)); `v1.0.0-beta.7` will not be made. Both `v1.0.0-rc.1` and `v1.0.0` were tagged on 2026-11-29 |
+| Next release | `v1.0.0-rc.1` (Decision 1 of the [stable plan](stable-release-plan.md#decisions)); `v1.0.0-beta.7` will not be made. No milestone, tag or release exists for it yet |
 
 ## Proposed milestone
 

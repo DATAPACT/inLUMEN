@@ -82,7 +82,7 @@ parameter without a stored value. Details are in the
   has a changelog and a stability statement, and is tested on Python 3.11 and
   3.12 ([library changelog](../../../packages/agents/CHANGELOG.md)) (#237,
   #244). Its classifier is now "Development Status :: 5 - Production/Stable".
-- **Security.** Admin routes need the admin role by rule; the backend refuses
+- **Security.** Admin routes need the admin role; the backend refuses
   to start with authentication on and without `CORS_ALLOWED_ORIGINS`; server
   errors carry no exception text; dependency advisories of the Python locks
   removed; the Python dependency audit blocks in CI; the real findings of the
@@ -212,8 +212,8 @@ following was **not** verified, for the candidate or for 1.0.0.
 - **No screen-reader test.** The interface was checked with axe and with the
   keyboard, not with a screen reader.
 - **No user acceptance test.**
-- **ServiceCraftBench and the deployment success rate were not measured on
-  the candidate** (Decisions 4 and 5 of the
+- **ServiceCraftBench and the deployment success rate were not measured,
+  for the candidate or for 1.0.0** (Decisions 4 and 5 of the
   [plan for the first stable release](../../stable-release-plan.md#decisions)).
 - **The candidate was public for less than a day** before 1.0.0. Both were
   tagged on 2026-11-29, so the candidate had almost no use outside the
@@ -225,6 +225,7 @@ following was **not** verified, for the candidate or for 1.0.0.
 - **`inlumen-agents` 1.0.0 is not on PyPI.** Install it from the tag
   `v1.0.0` (see the [library README](../../../packages/agents/README.md#install)).
   PyPI has only development builds up to 1.0.0b6.dev6.
-- **About 20 code-scanning alerts that were judged false positives are
-  open.** Pull request #277 gives the reason for each; they were not
-  dismissed.
+
+**Code scanning:** the API lists 0 open alerts on `main`; pull request #277
+fixed 29 alerts and gives the reason for each of the 20 judged false
+positives.

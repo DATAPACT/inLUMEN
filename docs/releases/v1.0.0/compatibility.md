@@ -41,7 +41,7 @@ may add a format version as long as the version above is still read. See the
 | Item | 1.0.0 |
 |---|---|
 | Schema version | 1, recorded in the table `schema_version` (`version`, `description`, `applied_at`) |
-| What the first `migrate.py` run does to a Beta 6 database | Creates `schema_version`; applies step 1 ("Schema as created by inLUMEN 1.0.0"): creates the tables of the 18 and their indexes that do not exist yet, and adds its row. No column and no row is changed |
+| What the first `migrate.py` run does to a Beta 6 database | Creates `schema_version`; applies step 1 ("Schema as created by inLUMEN 1.0.0"): creates those of the 18 backend tables and their indexes that do not exist yet, and adds its row. No column and no row is changed |
 | What `migrate.py` does to a `v1.0.0-rc.1` database | Nothing: step 1 is already recorded |
 | Tested in CI | `backend/tests/test_schema_upgrade_integration.py`: a database built from the frozen Beta 6 schema, upgraded, equals a new database |
 | Not covered by the version | The six tables of the runner and the code generation service, and the graphs in Neo4j |
