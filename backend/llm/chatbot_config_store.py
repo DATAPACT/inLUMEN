@@ -59,8 +59,8 @@ def _workspace_file(fallback_path: Path) -> Path:
     """Return the configuration file of the current workspace.
 
     The local workspace uses ``fallback_path``; any other workspace uses
-    ``<stem>-<workspace id><suffix>`` in the same directory. Raises ValueError
-    for an unsafe workspace id.
+    ``<stem>-<workspace id><suffix>`` in the same directory. Raises
+    UnsafeWorkspacePath (400) for an unsafe workspace id.
     """
     workspace_id = current_workspace_id()
     if workspace_id == LOCAL_WORKSPACE_ID:

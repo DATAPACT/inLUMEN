@@ -69,7 +69,8 @@ def state_file(session_id: str) -> Path:
     """Return the state file path of a session in the current workspace.
 
     Creates the workspace directory. Raises ValueError for an unsafe session
-    or workspace id.
+    id and workspaces.workspace_paths.UnsafeWorkspacePath (400) for an unsafe
+    workspace id.
     """
     workspace_id = current_workspace_id()
     filename = f"{_session_id(session_id)}.json"

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from chat import chat_state
 from llm import chatbot_config_store
-from workspaces.workspace_paths import contained_path, safe_workspace_id
+from workspaces.workspace_paths import UnsafeWorkspacePath, contained_path, safe_workspace_id
 from workspaces.workspace_store import LOCAL_WORKSPACE_ID
 
 HOSTILE_WORKSPACE_IDS = [
@@ -44,7 +44,7 @@ class SafeWorkspaceIdTests(unittest.TestCase):
 
     def test_refuses_hostile_ids(self):
         for value in HOSTILE_WORKSPACE_IDS:
-            with self.subTest(value=value), self.assertRaises(ValueError):
+            with self.subTest(value=value), self.assertRaises(UnsafeWorkspacePath):
                 safe_workspace_id(value)
 
 
@@ -59,7 +59,7 @@ class ContainedPathTests(unittest.TestCase):
     def test_refuses_paths_outside_the_base(self):
         with tempfile.TemporaryDirectory() as root:
             for parts in (("..",), ("../x.json",), ("a", "..", "..", "x"), ("/etc/passwd",), ("",), (".",)):
-                with self.subTest(parts=parts), self.assertRaises(ValueError):
+                with self.subTest(parts=parts), self.assertRaises(UnsafeWorkspacePath):
                     contained_path(root, *parts)
 
     def test_relative_base_is_resolved(self):
@@ -111,13 +111,13 @@ class ChatStatePathTests(unittest.TestCase):
             for workspace_id in HOSTILE_WORKSPACE_IDS:
                 first, second, third = self._patch(root, workspace_id)
                 with self.subTest(workspace_id=workspace_id), first, second, third:
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises(UnsafeWorkspacePath):
                         chat_state.save_state_to_disk("session-1", {"a": 1})
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises(UnsafeWorkspacePath):
                         chat_state.load_state_from_disk("session-1")
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises(UnsafeWorkspacePath):
                         chat_state.clear_state_from_disk("session-1")
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises(UnsafeWorkspacePath):
                         chat_state.clear_workspace_chat_states()
             self.assertEqual(["state"], os.listdir(parent))
             self.assertEqual([], os.listdir(root))
@@ -166,12 +166,28 @@ class ChatbotConfigPathTests(unittest.TestCase):
             for workspace_id in HOSTILE_WORKSPACE_IDS:
                 first, second = self._patch(workspace_id)
                 with self.subTest(workspace_id=workspace_id), first, second:
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises(UnsafeWorkspacePath):
                         chatbot_config_store.save_chatbot_configs(fallback, [{"id": "c1"}])
-                    with self.assertRaises(ValueError):
+                    with self.assertRaises(UnsafeWorkspacePath):
                         chatbot_config_store.load_chatbot_configs(fallback)
             self.assertEqual(["state"], os.listdir(parent))
             self.assertEqual([], os.listdir(root))
+
+
+class RefusedWorkspaceIdAnswerTests(unittest.TestCase):
+    def test_route_answers_400_with_a_fixed_message(self):
+        import inlumen_api
+
+        with tempfile.TemporaryDirectory() as root, \
+                patch.dict(os.environ, {"APP_ENV": "development", "AUTH_ENABLED": "false", "DATABASE_URL": ""}), \
+                patch.object(inlumen_api, "CHATBOT_CONFIGS_PATH", Path(root, "chatbot_configurations.json")), \
+                patch.object(chatbot_config_store, "current_workspace_id", return_value="../../outside"):
+            response = inlumen_api.app.test_client().get("/api/chatbot-configs")
+        self.assertEqual(400, response.status_code)
+        self.assertEqual("application/json", response.mimetype)
+        body = response.get_json()
+        self.assertEqual("The workspace id cannot be used for a file name.", body["detail"])
+        self.assertNotIn("outside", response.get_data(as_text=True))
 
 
 if __name__ == "__main__":
