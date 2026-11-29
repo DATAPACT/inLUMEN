@@ -7,10 +7,20 @@ GitHub.
 
 ## Unreleased
 
-Changes since Beta 6; not in a release yet. The first part was merged to
-`main` and deployed to the reference instance (from the
-[release plan](docs/release-plan.md)); the second part is the work for the
-first stable release ([plan](docs/stable-release-plan.md)).
+Nothing yet after the release candidate below.
+
+## 1.0.0 release candidate 1 (`v1.0.0-rc.1`) — not yet tagged
+
+The first release candidate of the stable version 1.0.0. It is not tagged or
+published yet. [Release notes](docs/releases/v1.0.0-rc.1/release-notes.md),
+[compatibility](docs/releases/v1.0.0-rc.1/compatibility.md). The library,
+the code generation service and the runner carry the version `1.0.0rc1`, the
+frontend `1.0.0-rc.1`; the backend has no version field.
+
+Changes since Beta 6. The first part was merged to `main` and deployed to the
+reference instance (from the [release plan](docs/release-plan.md)); the second
+part is the work for the first stable release
+([plan](docs/stable-release-plan.md)).
 
 ### Features merged since Beta 6
 

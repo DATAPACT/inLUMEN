@@ -173,7 +173,7 @@ inLUMEN's core functions are provided by agents that use language models to help
 
 The frontend uses Tailwind CSS 4 through `@tailwindcss/postcss`, with theme
 configuration in `frontend/src/index.css`. It requires Safari 16.4+, Chrome
-111+, or Firefox 128+; use an up-to-date browser for evaluation sessions.
+111+, or Firefox 128+; use an up-to-date browser.
 
 The consolidated regression suite covers backend units and gateway APIs,
 deployment bundle validation, frontend graph and configuration behavior,
@@ -220,7 +220,7 @@ Software requirements:
 The full list, with the versions that were checked, is in
 [requirements](./requirements.md).
 
-The custom version for DATAPACT is still under development. To try the current prerelease, follow the installation steps below:
+To install inLUMEN on one computer, follow the steps below. For a first run with a supplied example and no LLM key, the [deterministic walkthrough](prototype-quickstart.md) gives the same steps as commands to copy.
 
 Step 1: Clone this repository on your computer. 
 
@@ -342,7 +342,7 @@ Note: To log into MinIO, use the configured root credentials from `.env`. For se
 ## **How To Use**
 
 For a supplied-code example that needs no LLM key, follow the
-[deterministic prototype walkthrough](prototype-quickstart.md).
+[deterministic walkthrough](prototype-quickstart.md).
 
 To open the editor, go to `http://localhost:8080` by default, or the custom value you configured in `FRONTEND_PORT`. This will open the dashboard.
 
@@ -545,7 +545,7 @@ The gateway API does not expose MinIO credentials. When file access is available
 
 ## **Other Information**
 
-inLUMEN is still under development, any current users should expect unstable behaviour.
+The next release is the release candidate `v1.0.0-rc.1` of the first stable version. What 1.x keeps stable and which releases get security fixes is in the [support and versioning policy](./support-policy.md); known limits are in the [release notes of the candidate](./releases/v1.0.0-rc.1/release-notes.md#known-limits).
 
 ## **OpenAPI Specification**
 
@@ -555,4 +555,4 @@ The live OpenAPI 3 schema is available at `http://localhost:5000/openapi.json` w
 
 - [Documentation index](./index.md): all pages in `docs/`, by topic
 - [Repository structure](./repository-structure.md): what each folder holds and where a new file goes
-- [Release records](./releases/README.md): release notes and verification records of each beta
+- [Release records](./releases/README.md): release notes and verification records of each release
