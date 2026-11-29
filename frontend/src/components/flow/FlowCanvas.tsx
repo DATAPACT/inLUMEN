@@ -37,6 +37,9 @@ import { PortDisplayContext } from '@/features/nodes/PortDisplayContext';
 import { toast } from 'sonner';
 import { cn } from "@/lib/utils";
 import { FlowCanvasActionsPanel } from '@/components/flow/FlowCanvasActionsPanel';
+import { CanvasContextMenu } from '@/components/flow/CanvasContextMenu';
+import { useCanvasContextMenu } from '@/components/flow/useCanvasContextMenu';
+import { CANVAS_DELETE_KEYS } from '@/features/flow/canvasContextMenu';
 import {
   addEdgeToBackend,
   addNodeToBackend,
@@ -1477,6 +1480,8 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     onNodeSelect(null);
   }, [onNodeSelect]);
 
+  const contextMenu = useCanvasContextMenu(reactFlowInstance, reactFlowWrapper);
+
   const onDragOver = useCallback((event: React.DragEvent) => {
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
@@ -1998,6 +2003,10 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
         onConnect={onConnect}
         onNodeClick={onNodeClick}
         onPaneClick={onPaneClick}
+        onNodeContextMenu={contextMenu.onNodeContextMenu}
+        onEdgeContextMenu={contextMenu.onEdgeContextMenu}
+        onSelectionContextMenu={contextMenu.onSelectionContextMenu}
+        deleteKeyCode={CANVAS_DELETE_KEYS}
         onInit={setReactFlowInstance}
         onDrop={onDrop}
         onDragOver={onDragOver}
@@ -2113,6 +2122,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
           onPreviewGraphChangesChange={onPreviewGraphChangesChange}
         />
       </ReactFlow>
+      <CanvasContextMenu {...contextMenu.menuProps} />
       </PortDisplayContext.Provider>
 
       <input

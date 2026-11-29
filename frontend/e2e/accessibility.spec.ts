@@ -95,10 +95,10 @@ test('each step of the tour has no serious accessibility violations', async ({ p
   await openEditor(page);
   await page.getByRole('button', { name: 'Help' }).click();
   await page.getByRole('button', { name: 'Start the tour' }).click();
-  for (let index = 1; index <= 8; index++) {
-    const popup = page.getByRole('dialog').filter({ hasText: `Step ${index} of 8` });
+  for (let index = 1; index <= 10; index++) {
+    const popup = page.getByRole('dialog').filter({ hasText: `Step ${index} of 10` });
     await expect(popup).toBeVisible();
     await expectNoSeriousA11yViolations(page, '[role="dialog"]');
-    if (index < 8) await popup.getByRole('button', { name: 'Next' }).click();
+    if (index < 10) await popup.getByRole('button', { name: 'Next' }).click();
   }
 });
