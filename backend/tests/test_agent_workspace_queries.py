@@ -66,7 +66,7 @@ class AgentWorkspaceQueryTests(unittest.TestCase):
             _validate_workspace_cypher(query)
             if query_type == "overview":  # create_steps reads the graph back at the end
                 return "[]"
-            captured.append(query)
+            captured.append((query, kwargs.get("parameters") or {}))
             if query_type == "resolve_step_predecessor":
                 return json.dumps([{"predecessor": {
                     "pipeline_uid": "design", "flow_id": "3", "type": "task",
@@ -85,10 +85,10 @@ class AgentWorkspaceQueryTests(unittest.TestCase):
                     "type": "task", "label": "Merge", "after_flow_id": "3",
                     "inputs": ["customers", "orders"], "target_port": "input",
                 })))
-        query = captured[-1]
-        self.assertIn('"id": "customers"', query)
-        self.assertIn("primary_input_port: 'customers'", query)
-        self.assertIn("flow.target_port = 'customers'", query)
+        _, parameters = captured[-1]
+        self.assertIn('"id": "customers"', parameters["step_props"]["ports_json"])
+        self.assertEqual("customers", parameters["step_props"]["primary_input_port"])
+        self.assertEqual("customers", parameters["target_port"])
 
     def test_collect_closes_a_map_after_the_per_item_step(self):
         captured = []
@@ -97,7 +97,7 @@ class AgentWorkspaceQueryTests(unittest.TestCase):
             _validate_workspace_cypher(query)
             if query_type == "overview":  # create_steps reads the graph back at the end
                 return "[]"
-            captured.append(query)
+            captured.append((query, kwargs.get("parameters") or {}))
             if query_type == "resolve_step_predecessor":
                 return json.dumps([{"predecessor": {
                     "pipeline_uid": "design", "flow_id": "4", "type": "task",
@@ -110,10 +110,10 @@ class AgentWorkspaceQueryTests(unittest.TestCase):
             asyncio.run(tools["create_steps"](json.dumps({
                 "type": "flow", "label": "Collect Invoices", "template": "Collect", "after_flow_id": "4",
             })))
-        query = captured[-1]
-        self.assertIn("template_label:'Collect'", query)
-        self.assertIn('"id": "items"', query)
-        self.assertIn("flow.target_port = 'item'", query)
+        _, parameters = captured[-1]
+        self.assertEqual("Collect", parameters["step_props"]["template_label"])
+        self.assertIn('"id": "items"', parameters["step_props"]["ports_json"])
+        self.assertEqual("item", parameters["target_port"])
 
     def test_preview_uses_existing_reusable_catalog_but_rejects_new_catalog_writes(self):
         run_query = AsyncMock(return_value="[]")
@@ -153,9 +153,12 @@ class AgentWorkspaceQueryTests(unittest.TestCase):
                     workspace = ""
                     created_workspaces = []
 
-                    async def run_query(query, query_type, **kwargs):
+                    async def run_query(query, query_type, parameters=None, **kwargs):
                         _validate_workspace_cypher(query)
-                        return json.dumps(tx.run(_scope_cypher(query, workspace)).data(), default=str)
+                        return json.dumps(
+                            tx.run(_scope_cypher(query, workspace), parameters=parameters or {}).data(),
+                            default=str,
+                        )
 
                     with patch("pipeline_agent.neo4j_store.run_neo4j_query", side_effect=run_query):
                         for owner in ("alice", "bob"):

@@ -5,6 +5,9 @@ A run output entry from the runner either carries its bytes on the runner
 honoured when bucket and key are exactly the ones derived from the caller's
 workspace, the run id and the output path, so an entry can never point a
 request at another workspace's objects.
+
+inlumen_api calls these functions; MinIO is reached through
+storage.minio_gateway and names come from run_artifact_names.
 """
 
 from __future__ import annotations
@@ -20,13 +23,19 @@ STREAM_CHUNK_BYTES = 1024 * 1024
 
 
 class RunArtifactReferenceError(PermissionError):
+    """An output entry names a bucket, key or path that does not belong to the run."""
+
     pass
 
 
 def object_reference(
     entry: dict[str, Any], run_id: str, workspace_id: str
 ) -> tuple[str, str] | None:
-    """Return (bucket, key) for an object-stored output, or None when inline."""
+    """Return (bucket, key) for an object-stored output, or None when inline.
+
+    Raises RunArtifactReferenceError when the entry's bucket or key differ
+    from the ones derived for this workspace and run.
+    """
     if entry.get("storage") != "minio":
         return None
     bucket = run_artifacts_bucket(workspace_id)
@@ -40,7 +49,11 @@ def object_reference(
 
 
 def read_window(bucket: str, key: str, offset: int, length: int | None) -> tuple[bytes, int]:
-    """Read a byte range of an object and return it with the object's size."""
+    """Read a byte range of an object and return it with the object's size.
+
+    ``offset`` and ``length`` are in bytes; ``length`` None reads to the end
+    and 0 reads nothing. ``offset`` is clamped to the object size.
+    """
     client = get_minio_client()
     size = int(client.stat_object(bucket, key).size)
     offset = min(max(offset, 0), size)
@@ -55,7 +68,11 @@ def read_window(bucket: str, key: str, offset: int, length: int | None) -> tuple
 
 
 def stream_object(bucket: str, key: str) -> tuple[Iterator[bytes], int]:
-    """Stream an object without buffering it whole."""
+    """Stream an object without buffering it whole.
+
+    Returns an iterator of chunks of up to STREAM_CHUNK_BYTES and the size in
+    bytes. The connection is released when the iterator is closed or exhausted.
+    """
     client = get_minio_client()
     size = int(client.stat_object(bucket, key).size)
     response = client.get_object(bucket, key)
@@ -71,7 +88,11 @@ def stream_object(bucket: str, key: str) -> tuple[Iterator[bytes], int]:
 
 
 def remove_run_artifacts(workspace_id: str, run_id: str | None = None) -> int:
-    """Delete one run's stored outputs, or every run's in the workspace."""
+    """Delete one run's stored outputs, or every run's in the workspace.
+
+    Returns the number of objects deleted (0 when the bucket does not exist).
+    Raises RuntimeError when MinIO reports a failed deletion.
+    """
     client = get_minio_client()
     bucket = run_artifacts_bucket(workspace_id)
     if not client.bucket_exists(bucket):

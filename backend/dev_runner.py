@@ -1,3 +1,10 @@
+"""Development supervisor that restarts the gateway when source files change.
+
+The development compose service runs this instead of ``inlumen_api.py``. It
+starts ``python inlumen_api.py`` in WATCH_ROOT, polls the ``.py``, ``.ini`` and
+``.sh`` files under it every WATCH_INTERVAL_SECONDS seconds, and restarts the
+child when a modification time or size changes. It exits when the child exits.
+"""
 import os
 import signal
 import subprocess
@@ -13,6 +20,7 @@ POLL_INTERVAL_SECONDS = float(os.getenv("WATCH_INTERVAL_SECONDS", "1.0"))
 
 
 def iter_watched_files():
+    """Yield the watched files under WATCH_ROOT, skipping IGNORED_DIRS and ``.inlumen_*`` dirs."""
     for root, dirnames, filenames in os.walk(WATCH_ROOT):
         dirnames[:] = [
             dirname
@@ -30,6 +38,7 @@ def iter_watched_files():
 
 
 def build_signature():
+    """Return a sorted tuple of (relative path, mtime in ns, size in bytes) per watched file."""
     signature = []
     for path in sorted(iter_watched_files()):
         stat = path.stat()
@@ -38,6 +47,7 @@ def build_signature():
 
 
 def stop_process(process):
+    """Send SIGTERM, wait up to 10 s, then kill; does nothing if the child already exited."""
     if process is None or process.poll() is not None:
         return
 
@@ -50,6 +60,7 @@ def stop_process(process):
 
 
 def start_process():
+    """Start ``python inlumen_api.py`` in WATCH_ROOT and return the Popen object."""
     print("[dev_runner.py] Starting inLUMEN gateway API...", flush=True)
     return subprocess.Popen(
         ["python", "inlumen_api.py"],
@@ -58,6 +69,10 @@ def start_process():
 
 
 def main():
+    """Run the watch loop; return the child's exit code when it stops by itself.
+
+    SIGINT and SIGTERM stop the child and exit with code 0.
+    """
     process = start_process()
     last_signature = build_signature()
 

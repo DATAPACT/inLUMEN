@@ -3,6 +3,11 @@
 Previews read byte windows through ``read_window`` so a large output is never
 loaded whole. Tables and text are paged by byte offset: each response returns
 ``next_offset`` to continue from, which keeps paging cheap for any file size.
+
+inlumen_api calls ``build_preview`` with a ``read_window`` function that
+reads from MinIO (runs.run_artifact_access) or from the runner. The module
+does no I/O of its own. Limits come from INLUMEN_PREVIEW_* environment
+variables.
 """
 
 from __future__ import annotations
@@ -37,6 +42,10 @@ def _env_int(name: str, default: int) -> int:
 
 
 def preview_limits() -> dict[str, int]:
+    """Return the preview limits: byte limits are in bytes, ``max_rows`` in rows.
+
+    Each value can be set with an environment variable; values below 1 become 1.
+    """
     return {
         "max_bytes": _env_int("INLUMEN_PREVIEW_MAX_BYTES", 256 * 1024),
         "max_rows": _env_int("INLUMEN_PREVIEW_MAX_ROWS", 200),
@@ -46,6 +55,7 @@ def preview_limits() -> dict[str, int]:
 
 
 def preview_kind(filename: str, content_type: str = "") -> str:
+    """Return how to show a file: table, jsonl, json, markdown, pdf, image, audio, video, text or binary."""
     suffix = PurePosixPath(filename).suffix.lower()
     content_type = (content_type or "").split(";")[0].strip().lower()
     if suffix in TABLE_EXTENSIONS:
@@ -124,6 +134,11 @@ def _parse_csv_lines(
 def _table_preview(
     read_window: ReadWindow, filename: str, offset: int, limit: int, limits: dict[str, int]
 ) -> dict[str, Any]:
+    """Return a page of up to ``limit`` CSV/TSV rows that starts at byte ``offset``.
+
+    The header row is always read from the start of the file and column types
+    are guessed from the rows of this page.
+    """
     delimiter = TABLE_EXTENSIONS[PurePosixPath(filename).suffix.lower()]
     header_window, size = read_window(0, HEADER_WINDOW_BYTES)
     header_lines = _complete_lines(header_window, len(header_window) >= size)
@@ -159,6 +174,11 @@ def _table_preview(
 def _json_lines_preview(
     read_window: ReadWindow, offset: int, limit: int, limits: dict[str, int]
 ) -> dict[str, Any]:
+    """Return a page of up to ``limit`` JSON Lines records as a table.
+
+    Columns are the union of the keys of object records; lines that are not
+    JSON, and records that are not objects, go into a "value" column.
+    """
     window, size = read_window(offset, limits["max_bytes"])
     at_end = offset + len(window) >= size
     lines = _complete_lines(window, at_end)
@@ -244,7 +264,14 @@ def build_preview(
     offset: int = 0,
     limit: int | None = None,
 ) -> dict[str, Any]:
-    """Return a bounded, JSON-serialisable preview of one run output."""
+    """Return a bounded, JSON-serialisable preview of one run output.
+
+    ``read_window(offset, length)`` must return the bytes read and the file
+    size in bytes. ``offset`` (bytes) continues a table or text page; ``limit``
+    is rows for tables and bytes for text, capped by ``preview_limits``. JSON
+    up to ``json_max_bytes`` is parsed whole; media and PDF get only their size
+    and whether they are small enough to show inline.
+    """
     limits = preview_limits()
     filename = str(entry.get("filename") or PurePosixPath(str(entry.get("path") or "")).name)
     content_type = str(entry.get("content_type") or "")

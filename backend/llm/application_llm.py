@@ -2,6 +2,10 @@
 
 Requests select a reserved config ID; all connection settings are rebuilt from
 the configuration saved by an application administrator.
+
+The saved key is never put into public config payloads. Settings are read
+from llm.application_llm_store; llm.llm_config and the codegen request path
+call ``application_llm_request_config``.
 """
 
 from __future__ import annotations
@@ -23,6 +27,8 @@ _PROVIDER_URLS = {
 
 @dataclass(frozen=True)
 class ApplicationLLM:
+    """The administrator's shared LLM settings with the decrypted key (hidden from repr)."""
+
     provider: str
     base_url: str
     model: str
@@ -33,6 +39,7 @@ class ApplicationLLM:
     codegen_provider_only: tuple[str, ...] = ()
 
     def public_config(self) -> dict[str, Any]:
+        """Return the settings for the browser, without the API key, in camel and snake case."""
         return {
             "id": APPLICATION_LLM_ID,
             "name": "Application-provided LLM",
@@ -52,6 +59,12 @@ class ApplicationLLM:
 
 
 def validate_application_llm_config(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Check and normalize settings submitted by an administrator.
+
+    The URL must be HTTPS without credentials, query or fragment (default
+    OpenRouter). The provider is derived from the URL; provider routing is
+    kept only for OpenRouter. Raises ValueError on invalid input.
+    """
     base_url = str(raw.get("baseUrl") or raw.get("base_url") or _PROVIDER_URLS["openrouter"]).strip().rstrip("/")
     try:
         parsed = urlsplit(base_url)
@@ -72,6 +85,7 @@ def validate_application_llm_config(raw: Mapping[str, Any]) -> dict[str, Any]:
     codegen_model = str(raw.get("codegenModel") or raw.get("codegen_model") or model).strip()
 
     def routes(camel: str, snake: str) -> list[str]:
+        """Return the cleaned OpenRouter provider list (empty for other providers)."""
         value = raw.get(camel, raw.get(snake, []))
         if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
             raise ValueError("Provider routing must be a list of names.")
@@ -97,6 +111,7 @@ def application_llm_settings() -> dict:
 
 
 def load_application_llm() -> ApplicationLLM | None:
+    """Return the enabled shared LLM with its decrypted key, or None when disabled or not saved."""
     from llm.application_llm_store import read_application_llm
     saved = read_application_llm(include_key=True)
     if not saved["enabled"] or not saved["config"]:
@@ -107,6 +122,13 @@ def load_application_llm() -> ApplicationLLM | None:
 def application_llm_request_config(
     raw: Mapping[str, Any], *, purpose: str = "chat",
 ) -> Mapping[str, Any]:
+    """Replace a request config that selects the shared LLM with the saved settings.
+
+    Other configs are returned unchanged. ``purpose="codegen"`` selects the
+    codegen model, its routing and a 180 second timeout. Raises ValueError
+    outside an authenticated request, in production without auth, or when
+    the shared LLM is disabled.
+    """
     if not any(str(raw.get(key) or "").strip() == APPLICATION_LLM_ID for key in ("credential_id", "config_id")):
         return raw
     # Do not use current_principal(): it falls back to a local identity when no

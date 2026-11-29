@@ -17,7 +17,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(ROOT / "examples" / "plugins"))
 
-import plugins  # noqa: E402
+# Imported first for its side effect: it registers the backend plugin store
+# as the process-wide plugin source.
+import plugins  # noqa: E402, F401
 import inlumen.contracts.plugins as plugin_lookup  # noqa: E402
 from inlumen.contracts.artifact_runtime import validate_result  # noqa: E402
 from inlumen.contracts.connector_catalog import (  # noqa: E402
@@ -770,10 +772,10 @@ class PluginAgentToolsTest(unittest.TestCase):
                     })))
                 except RuntimeError:
                     pass  # the mocked graph returns no rows; only the query matters
-            query = run_query.call_args_list[0].args[0]
-            self.assertIn(f"template_label:'{TEMPLATE}'", query)
-            self.assertIn("secret_params_json: '[\"api_key\"]'", query)
-            self.assertIn("primary_input_port: 'text'", query)
+            props = run_query.call_args_list[0].kwargs["parameters"]["step_props"]
+            self.assertEqual(TEMPLATE, props["template_label"])
+            self.assertEqual('["api_key"]', props["secret_params_json"])
+            self.assertEqual("text", props["primary_input_port"])
             with self.assertRaisesRegex(RuntimeError, "task plugin"):
                 asyncio.run(tools["create_steps"](json.dumps({
                     "type": "source", "label": "x", "description": "y", "template": TEMPLATE,

@@ -1,3 +1,10 @@
+"""Per-session agent state (the AutoGen team checkpoint) of the pipeline editor.
+
+The state is stored in the ``chat_sessions`` table when ``DATABASE_URL`` is
+set, otherwise as JSON files under ``CHAT_STATE_DIR``. Rows and files are
+scoped to the workspace of the current request (auth.auth_middleware).
+User-visible messages are kept in chat.conversations, not here.
+"""
 from __future__ import annotations
 
 import json
@@ -58,6 +65,10 @@ def _engine():
 
 
 def state_file(session_id: str) -> Path:
+    """Return the state file path of a session in the current workspace.
+
+    Creates the workspace directory. Raises ValueError for an unsafe session id.
+    """
     workspace_id = current_workspace_id()
     workspace_dir = (
         STATE_DIR
@@ -69,6 +80,10 @@ def state_file(session_id: str) -> Path:
 
 
 def load_state_from_disk(session_id: str) -> Any:
+    """Return the stored agent state of a session, or None if there is none.
+
+    Reads the database when ``DATABASE_URL`` is set, otherwise the file.
+    """
     session_id = _session_id(session_id)
     if _database_url():
         engine = _engine()
@@ -91,6 +106,7 @@ def load_state_from_disk(session_id: str) -> Any:
 
 
 def save_state_to_disk(session_id: str, team_state: Any) -> None:
+    """Store the agent state of a session as JSON, replacing an older one."""
     session_id = _session_id(session_id)
     encoded = json.dumps(team_state, ensure_ascii=False)
     if _database_url():
@@ -118,6 +134,7 @@ def save_state_to_disk(session_id: str, team_state: Any) -> None:
 
 
 def clear_state_from_disk(session_id: str) -> None:
+    """Delete the stored agent state of a session; no error if there is none."""
     session_id = _session_id(session_id)
     if _database_url():
         engine = _engine()

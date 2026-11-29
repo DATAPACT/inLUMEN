@@ -1,4 +1,9 @@
-"""Static discovery of runtime environment variables used by Python Tasks."""
+"""Static discovery of runtime environment variables used by Python Tasks.
+
+The source is parsed with ``ast`` and never run. Variables the platform sets
+itself (RESERVED_RUNTIME_ENVIRONMENT) are never reported. Used by
+export.deployment_artifacts, generators.routes and inlumen_api.
+"""
 
 from __future__ import annotations
 
@@ -123,7 +128,12 @@ def merge_runtime_environment(
 
 
 def runtime_environment_from_files(files: object) -> list[dict[str, Any]]:
-    """Analyze an in-memory Python package without inventing configuration."""
+    """Analyze an in-memory Python package without inventing configuration.
+
+    Only ``main.py`` is scanned; ``runtime_environment`` from
+    ``node-manifest.json`` is merged over it. Files without text content are
+    skipped.
+    """
     source = ""
     declared: object = None
     if not isinstance(files, list):

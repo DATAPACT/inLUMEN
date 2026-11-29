@@ -1,6 +1,21 @@
+"""Agentic chat and deployment-artifact routes used by the inLUMEN UI.
+
+inlumen_api imports the view functions and ``prepare_dagster_execution_bundle``
+and registers them on the gateway app; the Flask ``app`` built here (with the
+chat blueprint) serves the same routes in tests. All routes need
+``auth.auth_middleware.require_auth`` and act on the caller's workspace.
+
+The pipeline graph comes from the request or, through graph.graph_client, from
+the graph app in-process. Dockerfiles and runtime packages come from
+export.deployment_agents, bundles from export.deployment_artifacts. Bundle
+validation goes over HTTP to the codegen service at
+``INLUMEN_CODEGEN_SERVICE_URL``. Chat turns are recorded in
+chat.conversations and run by pipeline_agent.service.
+"""
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -12,6 +27,7 @@ from urllib.request import Request, urlopen
 from flask import Flask, jsonify, has_request_context, make_response, request
 
 from async_runtime import run_async
+from flask_setup import mask_credentials
 from auth.auth_middleware import current_workspace_id, current_principal, require_auth
 from chat.conversations import ConversationError, chat_scope, conversation_store, registry_turn_id
 from chat.chat_routes import create_chat_blueprint
@@ -43,8 +59,10 @@ from workspaces.workspace_storage import node_bucket_name
 from workspaces.workspace_store import WORKSPACE_HEADER
 
 app = Flask(__name__)
+LOGGER = logging.getLogger(__name__)
+
 app.register_blueprint(create_chat_blueprint())
-from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response, UpstreamRejected, upstream_detail
+from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, UpstreamRejected, upstream_detail
 install_request_observability(app)
 
 CODEGEN_SERVICE_URL = os.getenv(
@@ -56,6 +74,7 @@ DEPLOYMENT_VALIDATION_TIMEOUT_SECONDS = int(
 )
 
 
+configure_logging()
 install_cors(app)
 install_error_handlers(app)
 
@@ -71,6 +90,13 @@ def _post_deployment_validation_request(
     options: dict,
     runtime_secrets: dict[str, str] | None = None,
 ) -> dict:
+    """POST a bundle to the codegen service's deployment validation and return its report.
+
+    Sends the caller's workspace header and INLUMEN_CODEGEN_SERVICE_API_KEY as
+    Bearer token. A codegen 4xx that flask_setup passes on raises
+    UpstreamRejected; any other HTTP error, a connection error or a non-object
+    answer raises RuntimeError. Timeout: DEPLOYMENT_VALIDATION_TIMEOUT_SECONDS.
+    """
     mode = str(options.get("mode") or "").strip().lower()
     payload = {
         "files": files,
@@ -141,6 +167,11 @@ def _dockerfile_inputs(files: list[dict]) -> tuple[list[str], list[str], list[st
 
 
 def _file_refs_from_version_graph(graph: dict) -> list[dict]:
+    """Return one {step_id, filename, bucket[, snapshot_*]} entry per distinct node file.
+
+    Files come from each node's ``file_buckets`` (or ``files``) list; a plain
+    string entry uses the node's default bucket.
+    """
     if not isinstance(graph, dict):
         return []
 
@@ -211,7 +242,12 @@ _RUN_BUNDLE_PREPARATION = threading.BoundedSemaphore(1)
 
 
 def prepare_dagster_execution_bundle(pipeline_graph: dict) -> dict:
-    """Freeze the reviewed runtime packages and inputs for an actual Dagster run."""
+    """Freeze the reviewed runtime packages and inputs for an actual Dagster run.
+
+    Returns {"files", "manifest", "runtime_secrets"} for a Dagster-only bundle.
+    Every step must have an attached runtime package. Called by inlumen_api
+    when it starts a pipeline run; errors of the callees propagate.
+    """
     # Input bytes are staged/encoded before the runner accepts a job. Bound that
     # memory-heavy work too: one preparation per Gunicorn process (two in prod).
     with _RUN_BUNDLE_PREPARATION:
@@ -250,6 +286,11 @@ def _prepare_dagster_execution_bundle(pipeline_graph: dict) -> dict:
 @app.route("/agentic_generate_dockerfiles", methods=["POST", "OPTIONS"])
 @require_auth
 def agentic_generate_dockerfiles():
+    """POST: return the Dockerfiles and guardrails of every step of the pipeline graph.
+
+    The graph is ``pipeline_graph`` from the body or the stored graph.
+    ValueError gives 400 {"error"}; other errors go to internal_error_response.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
 
@@ -259,11 +300,10 @@ def agentic_generate_dockerfiles():
         pipeline_graph = _pipeline_graph_from_payload_or_backend(data)
         files = _file_refs_from_version_graph(pipeline_graph)
         filenames, buckets, ids = _dockerfile_inputs(files)
-        print("[analytics_api.py] Filenames received:", filenames)
-        print("[analytics_api.py] Buckets received:", buckets)
-        print("[analytics_api.py] Corresponding IDs to filenames that were received:", ids)
-
-        print("[analytics_api.py] Deriving deployment files from deterministic runtime packages.")
+        LOGGER.debug(
+            "[analytics_api.py] Deriving deployment files for %d input files from deterministic runtime packages.",
+            len(filenames),
+        )
         parsed = run_async(
             generate_dockerfiles_with_agent(
                 filenames,
@@ -278,22 +318,26 @@ def agentic_generate_dockerfiles():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        print("[analytics_api.py] Error generating dockerfiles:", exc)
+        LOGGER.error("[analytics_api.py] Error generating dockerfiles: %s", mask_credentials(str(exc)))
         return internal_error_response(exc)
 
 
 @app.route("/agentic_generate_yaml", methods=["POST", "OPTIONS"])
 @require_auth
 def agentic_generate_yaml():
+    """POST: return Argo Workflow YAML built from the graph and ``dockerfile_json``.
+
+    Answers ``application/x-yaml``. ValueError gives 400 {"error"}; other
+    errors go to internal_error_response.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
 
     data = request.get_json() or {}
     dockerfile_json = data.get("dockerfile_json") or data.get("dockerfiles_json")
-    print("[analytics_api.py] Dockerfile received:", dockerfile_json)
 
     try:
-        print("[analytics_api.py] Generating Argo YAML with deterministic artifact builder.")
+        LOGGER.debug("[analytics_api.py] Generating Argo YAML with deterministic artifact builder.")
         pipeline_graph = _pipeline_graph_from_payload_or_backend(data)
         yaml_text = build_argo_workflow_yaml(pipeline_graph, dockerfile_json)
         resp = make_response(yaml_text, 200)
@@ -302,13 +346,17 @@ def agentic_generate_yaml():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        print("[analytics_api.py] Error generating YAML:", exc)
+        LOGGER.error("[analytics_api.py] Error generating YAML: %s", mask_credentials(str(exc)))
         return internal_error_response(exc)
 
 
 @app.route("/agentic_generate_dagster", methods=["POST", "OPTIONS"])
 @require_auth
 def agentic_generate_dagster():
+    """POST: return the files of a Dagster project built from the graph and ``dockerfile_json``.
+
+    ValueError gives 400 {"error"}; other errors go to internal_error_response.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
 
@@ -316,7 +364,7 @@ def agentic_generate_dagster():
     dockerfile_json = data.get("dockerfile_json") or data.get("dockerfiles_json")
 
     try:
-        print("[analytics_api.py] Generating Dagster project with deterministic artifact builder.")
+        LOGGER.debug("[analytics_api.py] Generating Dagster project with deterministic artifact builder.")
         pipeline_graph = _pipeline_graph_from_payload_or_backend(data)
         files = build_dagster_project_files(pipeline_graph, dockerfile_json)
         return jsonify(
@@ -335,13 +383,21 @@ def agentic_generate_dagster():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        print("[analytics_api.py] Error generating Dagster project:", exc)
+        LOGGER.error("[analytics_api.py] Error generating Dagster project: %s", mask_credentials(str(exc)))
         return internal_error_response(exc)
 
 
 @app.route("/agentic_generate_deployment_bundle", methods=["POST", "OPTIONS"])
 @require_auth
 def agentic_generate_deployment_bundle():
+    """POST: build a deployment bundle, validate it in the codegen service and return it.
+
+    ``targets`` selects Argo and/or Dagster; ``validation.mode`` "fast" skips
+    target loading and materialization. Codegen may replace files with
+    repaired ones and may run Dagster, whose outputs and a run-result.json are
+    added. Failed validation gives 422 with the reports; ValueError gives 400;
+    other errors go to internal_error_response.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
 
@@ -361,7 +417,7 @@ def agentic_generate_deployment_bundle():
     fast_validation = validation_mode == "fast"
 
     try:
-        print("[analytics_api.py] Generating canonical deployment bundle.")
+        LOGGER.debug("[analytics_api.py] Generating canonical deployment bundle.")
         pipeline_graph = _pipeline_graph_from_payload_or_backend(data)
         bundle = build_deployment_bundle_files(
             pipeline_graph,
@@ -373,6 +429,8 @@ def agentic_generate_deployment_bundle():
         repair_report = None
         run_record = None
         if validate_bundle:
+            # Fast mode keeps the caller's other options but forces the three
+            # expensive checks off.
             service_report = _post_deployment_validation_request(
                 files=bundle["files"],
                 targets=bundle["manifest"]["targets"],
@@ -397,6 +455,8 @@ def agentic_generate_deployment_bundle():
                 raise RuntimeError(
                     "Codegen deployment validation omitted its validation report"
                 )
+            # Repaired files replace the generated ones only when codegen
+            # reports success.
             repaired_files = service_report.get("repaired_files")
             if (
                 service_report.get("ok")
@@ -414,6 +474,7 @@ def agentic_generate_deployment_bundle():
                     }
                 ), 422
 
+            # The reports become files of the bundle.
             bundle["files"].append(
                 {
                     "path": "validation/deployment-validation-report.json",
@@ -441,6 +502,8 @@ def agentic_generate_deployment_bundle():
                 and bool(bundle["manifest"]["targets"].get("dagster"))
                 and bool(validation_options.get("materialize", True))
             )
+            # Dagster materialization ran in codegen: add its outputs and a
+            # run record; the run id is new and not stored anywhere else.
             if execution_requested:
                 run_outputs = service_report.get("run_outputs")
                 if not isinstance(run_outputs, list):
@@ -503,13 +566,18 @@ def agentic_generate_deployment_bundle():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        print("[analytics_api.py] Error generating deployment bundle:", exc)
+        LOGGER.error("[analytics_api.py] Error generating deployment bundle: %s", mask_credentials(str(exc)))
         return internal_error_response(exc)
 
 
 @app.route("/agentic_generate_version_yamls", methods=["POST", "OPTIONS"])
 @require_auth
 def agentic_generate_version_yamls():
+    """POST: return Argo YAML for every saved version of the pipeline.
+
+    Answers {"versions": [...]} with the version metadata and ``yaml``.
+    ValueError gives 400 {"error"}; other errors go to internal_error_response.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
 
@@ -556,7 +624,7 @@ def agentic_generate_version_yamls():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        print("[analytics_api.py] Error generating version YAMLs:", exc)
+        LOGGER.error("[analytics_api.py] Error generating version YAMLs: %s", mask_credentials(str(exc)))
         return internal_error_response(exc)
 
 
@@ -564,6 +632,15 @@ def agentic_generate_version_yamls():
 @app.route("/agentic_pipeline_editor", methods=["POST", "OPTIONS"])
 @require_auth
 def agentic_pipeline_editor():
+    """POST: run one pipeline-editor chat turn and return the assistant message and graph.
+
+    Only workspace owners and editors may call it (403 otherwise). The turn is
+    recorded in the conversation store under ``turn_id``; a repeated request
+    with the same turn_id and content gets the stored answer. A cancelled
+    turn gives 409, an LLM provider error its own status, other failures 500
+    with a fixed message; 503 when the conversation store is unavailable.
+    With ``preview_changes`` the graph is proposed, not saved.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
 
@@ -592,7 +669,8 @@ def agentic_pipeline_editor():
     authorization = _request_authorization_header()
     preview_changes = payload.get("preview_changes") is True
 
-    # Fingerprint the operation, never store credentials/configuration in history.
+    # Fingerprint of the request; a reused turn_id must carry the same one.
+    # It holds no API key; only the hash is stored.
     operation = {"user_message": user_message, "canvas_graph": canvas_graph,
                  "active_version_uid": active_version_uid, "active_version_name": active_version_name,
                  "preview_changes": preview_changes, "model": llm_config.model, "provider": llm_config.provider}
@@ -609,6 +687,7 @@ def agentic_pipeline_editor():
     except SQLAlchemyError:
         return jsonify({"error": "Conversation history is unavailable; the request was not started."}), 503
 
+    # Every answer after start() is also saved as the result of the turn.
     def respond(response, http_status=200, status="completed"):
         try:
             store.finish(scope, turn_id, response, http_status, status)
@@ -680,6 +759,11 @@ def agentic_pipeline_editor():
 
 
 async def _run_persistent_pipeline_turn(store, scope, turn_id, kwargs):
+    """Run the editor turn and cancel it when the stored turn is cancelled or ends.
+
+    Writes a heartbeat to the conversation store first and then every 5 s; a
+    failed heartbeat also cancels the turn.
+    """
     if await asyncio.to_thread(store.heartbeat, scope, turn_id):
         raise asyncio.CancelledError
     task = asyncio.create_task(run_pipeline_editor_turn(**kwargs))
@@ -707,6 +791,11 @@ async def _run_persistent_pipeline_turn(store, scope, turn_id, kwargs):
 @app.route("/agentic_pipeline_editor/cancel", methods=["POST", "OPTIONS"])
 @require_auth
 def agentic_pipeline_editor_cancel():
+    """POST: ask to stop the running turn ``turn_id`` and answer 202 without waiting.
+
+    Records the request in the conversation store (503 if that fails) and
+    cancels the turn in this process's registry.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
 
@@ -732,6 +821,11 @@ def agentic_pipeline_editor_cancel():
 @app.route("/agentic_pipeline_editor/reset", methods=["POST", "OPTIONS"])
 @require_auth
 def agentic_pipeline_editor_reset():
+    """POST: clear the caller's active conversation and its saved chat state.
+
+    Fails with the ConversationError status (for example while a turn is
+    running) or 503 when the store is unavailable.
+    """
     if request.method == "OPTIONS":
         return _preflight_response()
 

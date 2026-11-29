@@ -1020,10 +1020,9 @@ class PipelineAgentGuardrailTest(unittest.TestCase):
             "template": "File",
         })))
 
-        query = run_query.await_args_list[0].args[0]
-        self.assertIn("template_label:'Custom'", query)
-        self.assertIn("param_json: '{}'", query)
-        self.assertNotIn("template_label:'File'", query)
+        props = run_query.await_args_list[0].kwargs["parameters"]["step_props"]
+        self.assertEqual("Custom", props["template_label"])
+        self.assertEqual("{}", props["param_json"])
 
     @patch("inlumen.design.team.ProviderAwareGroupChat")
     @patch("inlumen.design.team.AssistantAgent")
@@ -1077,21 +1076,26 @@ class PipelineAgentGuardrailTest(unittest.TestCase):
 
         lookup_query = run_query.await_args_list[0].args[0]
         create_query = run_query.await_args_list[1].args[0]
-        self.assertIn("rp.uid = 'reusable-1'", lookup_query)
-        self.assertIn("rv.uid = 'version-2'", lookup_query)
+        lookup_parameters = run_query.await_args_list[0].kwargs["parameters"]
+        create_parameters = run_query.await_args_list[1].kwargs["parameters"]
+        self.assertIn("rp.uid = $pipeline_uid", lookup_query)
+        self.assertIn("rv.uid = $version_uid", lookup_query)
+        self.assertEqual(("reusable-1", "version-2"),
+                         (lookup_parameters["pipeline_uid"], lookup_parameters["version_uid"]))
         self.assertEqual(
             "resolve_reusable_pipeline_for_creation",
             run_query.await_args_list[0].args[1],
         )
-        self.assertIn("subpipeline_json:", create_query)
-        self.assertIn("primary_input_port: 'audio'", create_query)
-        self.assertIn("primary_output_port: 'conversation_analysis'", create_query)
-        self.assertIn("flow.target_port = 'audio'", create_query)
+        self.assertIn("subpipeline_json", create_parameters["step_props"])
+        self.assertEqual("audio", create_parameters["step_props"]["primary_input_port"])
+        self.assertEqual("conversation_analysis", create_parameters["step_props"]["primary_output_port"])
+        self.assertEqual("audio", create_parameters["target_port"])
         self.assertIn(
             "WHEN prev.type = 'subpipeline' THEN coalesce(prev.primary_output_port, 'output')",
             create_query,
         )
-        self.assertIn("referenced_version_uid: 'version-2'", create_query)
+        self.assertIn("referenced_version_uid: $referenced_version_uid", create_query)
+        self.assertEqual("version-2", create_parameters["referenced_version_uid"])
         self.assertIn("version-2", result)
 
     @patch("inlumen.design.team.ProviderAwareGroupChat")
@@ -1127,17 +1131,19 @@ class PipelineAgentGuardrailTest(unittest.TestCase):
         })))
 
         query = run_query.await_args_list[0].args[0]
-        self.assertIn("template_label:'Parallel Map'", query)
-        self.assertIn("definition_id:'core.flow'", query)
-        self.assertIn("definition_version:1", query)
+        parameters = run_query.await_args_list[0].kwargs["parameters"]
+        props = parameters["step_props"]
+        self.assertEqual("Parallel Map", props["template_label"])
+        self.assertEqual("core.flow", props["definition_id"])
+        self.assertEqual(1, props["definition_version"])
         self.assertIn("OPTIONAL MATCH (p)-[:HAS_STEP]->(candidateTail:STEP)", query)
         self.assertIn("WHERE NOT (candidate)-[:FLOWS_TO]->(:STEP)", query)
         self.assertIn("CASE WHEN size(tails) = 1 THEN head(tails)", query)
-        self.assertIn("configuration_status:'unconfigured'", query)
-        self.assertIn("param_json: '{}'", query)
-        self.assertNotIn("max_concurrency", query)
-        self.assertNotIn("failure_policy", query)
-        self.assertIn("flow.target_port = 'items'", query)
+        self.assertEqual("unconfigured", props["configuration_status"])
+        self.assertEqual("{}", props["param_json"])
+        self.assertNotIn("max_concurrency", json.dumps(parameters))
+        self.assertNotIn("failure_policy", json.dumps(parameters))
+        self.assertEqual("items", parameters["target_port"])
 
     @patch("inlumen.design.team.ProviderAwareGroupChat")
     @patch("inlumen.design.team.AssistantAgent")
@@ -1199,13 +1205,12 @@ class PipelineAgentGuardrailTest(unittest.TestCase):
         self.assertIn("WITH collect(candidate)[0] AS p", predecessor_query)
         self.assertIn("pipeline_uid: p.uid", predecessor_query)
         query = run_query.await_args_list[1].args[0]
-        self.assertIn(
-            "MATCH (p:PIPELINE {uid:'active-design-pipeline', status:'design'})",
-            query,
-        )
+        parameters = run_query.await_args_list[1].kwargs["parameters"]
+        self.assertIn("MATCH (p:PIPELINE {uid:$pipeline_uid, status:'design'})", query)
+        self.assertEqual("active-design-pipeline", parameters["pipeline_uid"])
         self.assertIn("prev.type = 'flow'", query)
-        self.assertIn("flow.source_port = 'when_false'", query)
-        self.assertIn("flow.target_port = 'data'", query)
+        self.assertEqual("when_false", parameters["source_port"])
+        self.assertEqual("data", parameters["target_port"])
         self.assertIn("THEN prevY + 180.0", query)
 
     @patch("inlumen.design.team.ProviderAwareGroupChat")
@@ -1247,11 +1252,12 @@ class PipelineAgentGuardrailTest(unittest.TestCase):
         self.assertIn("oldFlow.source_port AS oldSourcePort", query)
         self.assertIn("oldFlow.target_port AS oldTargetPort", query)
         self.assertIn("MERGE (after)-[incomingFlow:FLOWS_TO]->(s)", query)
-        self.assertIn("incomingFlow.target_port = 'input'", query)
+        parameters = run_query.await_args.kwargs["parameters"]
+        self.assertEqual("input", parameters["new_input_port"])
         self.assertIn("MERGE (s)-[outgoingFlow:FLOWS_TO]->(before)", query)
-        self.assertIn("outgoingFlow.source_port = 'output'", query)
-        self.assertNotIn("implementation_json", query)
-        self.assertIn("param_json: '{}'", query)
+        self.assertEqual("output", parameters["new_output_port"])
+        self.assertNotIn("implementation_json", parameters["step_props"])
+        self.assertEqual("{}", parameters["step_props"]["param_json"])
         self.assertEqual("insert_between_steps", run_query.await_args.args[1])
 
     @patch("inlumen.design.team.ProviderAwareGroupChat")
@@ -1352,10 +1358,11 @@ class PipelineAgentGuardrailTest(unittest.TestCase):
         query = run_query.await_args.args[0]
         self.assertIn("collect(DISTINCT existingTarget) AS existingTargets", query)
         self.assertIn("source.type = 'flow'", query)
-        self.assertIn("OR false", query)
+        parameters = run_query.await_args.kwargs["parameters"]
+        self.assertIs(False, parameters["allow_fan_out"])
         self.assertIn("MERGE (source)-[flow:FLOWS_TO]->(target)", query)
-        self.assertIn("flow.source_port = 'when_false'", query)
-        self.assertIn("flow.target_port = 'input'", query)
+        self.assertEqual("when_false", parameters["source_port"])
+        self.assertEqual("input", parameters["target_port"])
         self.assertIn("trueTarget.y = coalesce(source.y, 0.0) - 180.0", query)
         self.assertIn("falseTargetIsMerge", query)
         self.assertEqual("connect_steps", run_query.await_args.args[1])
@@ -1417,8 +1424,9 @@ class PipelineAgentGuardrailTest(unittest.TestCase):
         })))
 
         mutation_query = run_query.await_args_list[1].args[0]
-        self.assertIn("flow.source_port = 'data'", mutation_query)
-        self.assertIn("flow.target_port = 'input'", mutation_query)
+        mutation_parameters = run_query.await_args_list[1].kwargs["parameters"]
+        self.assertEqual("data", mutation_parameters["source_port"])
+        self.assertEqual("input", mutation_parameters["target_port"])
         self.assertNotIn("source.data", mutation_query)
         self.assertNotIn("task.input", mutation_query)
 
@@ -1536,8 +1544,10 @@ class PipelineAgentGuardrailTest(unittest.TestCase):
         })))
 
         mutation_query = run_query.await_args_list[1].args[0]
-        self.assertIn("flow.source_port = 'output'", mutation_query)
-        self.assertIn("flow.target_port = 'data'", mutation_query)
+        mutation_parameters = run_query.await_args_list[1].kwargs["parameters"]
+        self.assertIn("flow.source_port = $source_port", mutation_query)
+        self.assertEqual("output", mutation_parameters["source_port"])
+        self.assertEqual("data", mutation_parameters["target_port"])
 
     @patch("inlumen.design.team.ProviderAwareGroupChat")
     @patch("inlumen.design.team.AssistantAgent")
@@ -1574,8 +1584,9 @@ class PipelineAgentGuardrailTest(unittest.TestCase):
 
         query = run_query.await_args.args[0]
         self.assertIn("MATCH (source)-[flow:FLOWS_TO]->(target)", query)
-        self.assertIn("coalesce(flow.source_port, '') = 'output'", query)
-        self.assertIn("coalesce(flow.target_port, '') = 'data'", query)
+        parameters = run_query.await_args.kwargs["parameters"]
+        self.assertIn("coalesce(flow.source_port, '') = $source_port", query)
+        self.assertEqual(("output", "data"), (parameters["source_port"], parameters["target_port"]))
         self.assertIn("DELETE connection", query)
         self.assertEqual("disconnect_steps", run_query.await_args.args[1])
 
@@ -1612,14 +1623,11 @@ class PipelineAgentGuardrailTest(unittest.TestCase):
         })))
 
         query = run_query.await_args.args[0]
-        self.assertIn("flowStep.template_label = 'Condition'", query)
-        self.assertIn("connection.target_port = 'value'", query)
+        parameters = run_query.await_args.kwargs["parameters"]
+        self.assertEqual("Condition", parameters["behavior"])
+        self.assertEqual("value", parameters["input_port"])
         self.assertIn("['when_true', 'when_false']", query)
-        self.assertIn("'when_true'", query)
-        self.assertIn(
-            'flowStep.param_json = \'{"expression": "value.is_valid == true"}\'',
-            query,
-        )
+        self.assertEqual('{"expression": "value.is_valid == true"}', parameters["param_json"])
         self.assertIn("THEN 'configured'", query)
         self.assertEqual("configure_flow_step", run_query.await_args.args[1])
 
@@ -1682,16 +1690,14 @@ class PipelineAgentGuardrailTest(unittest.TestCase):
         query = run_query.await_args.args[0]
         self.assertIn("subpipelineStep.subpipeline_json", query)
         self.assertIn("subpipelineStep.ports_json", query)
-        self.assertIn("subpipelineStep.primary_input_port = 'audio'", query)
-        self.assertIn(
-            "subpipelineStep.primary_output_port = 'conversation_analysis'",
-            query,
-        )
-        self.assertIn("WHEN connection.target_port = 'input' THEN 'audio'", query)
-        self.assertIn("WHEN connection.source_port = 'output' THEN 'conversation_analysis'", query)
-        self.assertIn("input_port_mapping:{`input`: 'audio'}", query)
-        self.assertIn("output_port_mapping:{`output`: 'conversation_analysis'}", query)
-        self.assertIn("referenced_version_uid:'version-1'", query)
+        parameters = run_query.await_args.kwargs["parameters"]
+        self.assertEqual("audio", parameters["primary_input_port"])
+        self.assertEqual("conversation_analysis", parameters["primary_output_port"])
+        self.assertIn("coalesce($input_mapping[connection.target_port], connection.target_port)", query)
+        self.assertIn("coalesce($output_mapping[connection.source_port], connection.source_port)", query)
+        self.assertEqual({"input": "audio"}, parameters["input_mapping"])
+        self.assertEqual({"output": "conversation_analysis"}, parameters["output_mapping"])
+        self.assertEqual("version-1", parameters["version_uid"])
         self.assertEqual("resolve_reusable_pipeline", run_query.await_args_list[0].args[1])
         self.assertEqual("inspect_subpipeline_contract", run_query.await_args_list[1].args[1])
         self.assertEqual("configure_subpipeline_step", run_query.await_args.args[1])
