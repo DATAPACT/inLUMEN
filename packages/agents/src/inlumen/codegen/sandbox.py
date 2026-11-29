@@ -1507,9 +1507,12 @@ def run_docker_validation(
     The base image is ``python:3.11-slim`` unless ``node-manifest.json`` names
     another. Requirements from ``requirements.txt`` are installed into a cached
     image first. When the manifest declares the current contract id
-    (``CONTRACT_ID``), inputs are checked before the run; if outputs are also
-    declared, they are checked with ``validate_result``, which rewrites the
-    output manifest. Otherwise ``validate_output_manifest`` checks them. ``checks`` is extended in place.
+    (``CONTRACT_ID``), the inputs are checked before the run. After the run,
+    the outputs are checked with ``validate_result``, which rewrites the
+    output manifest, when the manifest declares that contract id and the
+    ``expected_outputs`` argument is not empty; in every other case
+    ``validate_output_manifest`` checks them against ``expected_outputs``.
+    ``checks`` is extended in place.
     """
     errors: list[str] = []
     warnings: list[str] = []
