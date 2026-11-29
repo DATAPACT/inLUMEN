@@ -55,12 +55,11 @@ def create_bucket(bucket_name):
 
 def remove_bucket(bucket_name):
     '''
-        Remove the top-level objects of the bucket, then the bucket itself.
+        Remove every object of the bucket, nested ones included, then the bucket.
 
-        Objects are listed without ``recursive=True``, so objects under a
-        prefix (for example ``.generated/...``) are not removed, and the bucket
-        removal then fails. Errors are logged and not raised, so the caller
-        cannot tell whether the bucket is gone.
+        Returns True when the bucket is gone afterwards (also when it did not
+        exist) and False when it could not be removed. Errors are logged, not
+        raised.
     '''
     global client
     try:
@@ -68,18 +67,19 @@ def remove_bucket(bucket_name):
     except S3Error as exc:
         LOGGER.error("[minio_access.py] Error occurred: %s", mask_credentials(str(exc)))
     try:
-        objects = client.list_objects(bucket_name)
-        object_list = list(objects)
-        if len(object_list) != 0:
-            # Delete each object in the bucket
-            object_names = [obj.object_name for obj in object_list]
-            for obj_name in object_names:
-                remove_object(bucket_name, obj_name)
-        # After all objects have been removed, delete the empty bucket
+        if not client.bucket_exists(bucket_name):
+            return True
+        # recursive=True lists the objects under prefixes such as .generated/;
+        # without it they stay and the bucket cannot be removed.
+        object_names = [obj.object_name for obj in client.list_objects(bucket_name, recursive=True)]
+        for obj_name in object_names:
+            remove_object(bucket_name, obj_name)
         client.remove_bucket(bucket_name)
         LOGGER.info("[minio_access.py] Bucket '%s' has been deleted, along with its content.", bucket_name)
+        return True
     except Exception as e:
-        LOGGER.error("[minio_access.py] An error occurred: %s", mask_credentials(str(e)))
+        LOGGER.error("[minio_access.py] Bucket '%s' could not be removed: %s", bucket_name, mask_credentials(str(e)))
+        return False
 
 def list_objects(bucket_name, prefix = None, recursive = False):
     '''

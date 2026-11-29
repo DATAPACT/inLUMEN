@@ -37,6 +37,9 @@ class _FakeClient:
         self.fail_with = fail_with
         self.removed = []
 
+    def bucket_exists(self, bucket_name):
+        return True
+
     def list_objects(self, bucket_name, prefix=None, recursive=False):
         if self.fail_with:
             raise self.fail_with
