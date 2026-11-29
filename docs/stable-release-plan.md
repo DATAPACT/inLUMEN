@@ -61,6 +61,18 @@ where they say "held" or "open".
   passed the validation in the sandbox as user `65532:65532` and ran to the
   end (`docs/releases/v1.0.0/real-model-run.md`). One pipeline, one machine;
   not a success rate. It showed a save conflict in the editor (#299).
+- Issue round, 2026-11-29, all merged and deployed: #301 closes #296 (the
+  PostgreSQL job also checks the service locks, about 3 s more; backend on
+  minio 7.2.20); #302 replaces Dependabot #292 and #293 and makes six of the
+  major updates of #297; #303 closes #299 (the saved graph names the Main
+  version from the first read, so applying a chat proposal on a new workspace
+  saves without a conflict); #304 closes #294 (a failed image pull is reported
+  with its real reason) and #295 (run records are saved with a revision
+  check). Open: #297, with ESLint 10 (blocked by `eslint-plugin-jsx-a11y`),
+  eslint-plugin-react-hooks 7 (39 findings), React 19,
+  react-resizable-panels 4, TypeScript 7 and the neo4j driver 6. Not
+  verified: a real failed pull from a registry, two runner replicas, and the
+  fix of #299 with a real model or in a browser.
 
 ## How to read the state
 
