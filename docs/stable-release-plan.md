@@ -1,6 +1,6 @@
 # Plan for the first stable release (1.0.0)
 
-Written 2026-11-28 against `main` at `104c00f`; states last updated 2026-11-28 after two rounds of work. This page defines what
+Written 2026-11-28 against `main` at `104c00f`; states last updated 2026-11-29 after four rounds of work. This page defines what
 "stable" means for inLUMEN as criteria that can be checked, records the gap
 for each criterion with its evidence, and lists the work that closes the gaps.
 On 2026-11-28 Roberto delegated the open decisions to the orchestrating agent
@@ -268,13 +268,13 @@ were fixed by the author and checked again.
 | WS5 | Library API: declared names, `py.typed`, changelog, stability section | S3 | #244 | PR open |
 | WS6 | Documentation: corrections, requirements, user guide, format reference, upgrade guide, troubleshooting, contribution guide, changelog, draft support policy | S8, S2 | #246 | PR open |
 | WS7a | Code base: release records in `docs/releases/`, root README, repository structure page, one index | S10, S8 | #243 | PR open |
-| WS7b | Code base: wrong and stale comments, dead code, `print()` to logging in `backend/storage/` and `backend/graph/` | S10 | — | Planned, after #240, #241 and #248 are merged (same files) |
-| WS7c | Code base: docstrings and comments, one area per pull request, no behaviour change (proved by an equal syntax tree) | S10 | #248 for the runner, the code generation service and `shared/` | PR open for the first area. Backend, library, frontend: Planned, each after the open pull requests of its area are merged |
-| WS7d | Code base: frontend helper moves; unused-code checks switched on | S10 | — | Planned, after #239 and #245 are merged |
-| WS7e | Code base: `deployment_artifacts.py` split with re-exports, two pull requests | S10 | — | In progress (round 3) |
+| WS7b | Code base: wrong and stale comments, dead code, `print()` to logging, lint findings. Then the defects found on the way: graph queries of the design agent with values written into the query text, bucket removal that left nested objects, a 500 answer on workspace creation, the private service address in responses, one explicit logging set-up | S10, S4, S7 | #251, #265 | PR open |
+| WS7c | Code base: docstrings and comments, no behaviour change (proved by an equal syntax tree or equal compiled output) | S10 | #248 runner and code generation service; #259 backend (68 files); #257 library (47 files); #258 frontend (44 files) | PR open |
+| WS7d | Code base: frontend helper moves; unused-code checks switched on; request reference shown for server errors; primary and accent colours at 4.5:1 with a test | S10, S6, S7 | #250, #253, #255 | PR open |
+| WS7e | Code base: `deployment_artifacts.py` (5,398 lines) split into ten modules with every import path kept; generated bundles byte-identical (418 files) | S10 | #256, #252, #254 | PR open |
 | WS7f | Code base: backend tests into folders by area | S10 | — | Optional, last |
-| WS8 | Release preparation: versions, "prerelease" wording (the places are listed in #246), release notes, verification record, compatibility statement, the checks on the candidate | S1, S5, S8, S11 | — | Planned, last; Decisions 1 to 6 |
-| WS9 | Sandbox user and options; backup before a migration; release image tags | S4, S9 | — | Decision 9; needs a real-model run to confirm that generated pipelines still run |
+| WS8 | Release preparation for `v1.0.0-rc.1`: versions, wording, release notes, compatibility page, decided policies. Checks on the candidate: upgrade from Beta 6, fresh installation, release gates, one real-model run | S1, S5, S8, S11 | #267, #268 for the text | Text: PR open. **Checks on the candidate: not done** (the worker was stopped before a result) |
+| WS9 | Sandbox as a non-root user with the limits of deployed pipelines; backup before a migration with pending steps; tool network; release image tags; blocking audit | S4, S9 | #261, #262, #263, #264, #260 | PR open. Not run on the VM; one real-model run still needed for #261 |
 | WS10 | Locked Python dependencies with known advisories | S4 | #242, #247 | PR open |
 
 ### Order of merges
@@ -301,6 +301,26 @@ and #247 have another pull request's branch as base; #245 already has `main`).
 | 8 | #242 dependency upgrades, then #247 pillow 13 (stacked) | Backend image: Flask 3.1.3, Werkzeug 3.1.9, pyjwt 2.15.0, urllib3 2.8.0, certifi, opentelemetry-api, pip, setuptools, and with #247 pillow 13.0.0. Code generation image: certifi, urllib3. Runner image: certifi. After a key rotation in Keycloak the backend can answer 401 for up to 30 s. A form body of 600 kB is now accepted | **Check first:** on the backend host, `curl -sI "$KEYCLOAK_JWKS_URL"` must answer `200`. This is the address where the backend fetches Keycloak's signing keys. pyjwt 2.15.0 does not follow redirects there; with a redirect, every request that checks a token is answered with 503. Also before merging #242: update its branch from `main` (after #244) and wait for the "Code generation service" check, because #244 and #242 both edit `codegen/uv.lock` |
 | 9 | #239, then #245 (#245 contains the commits of #239) | Keyboard access to the library; messages for failures that were silent; a 30 s limit for read requests; corrected names and roles for assistive technology; two heading colours in the graph change preview | — |
 | 10 | #238 Dependabot and CodeQL | Dependabot opens pull requests by itself; two CodeQL checks run on every pull request | Decision 8 |
+
+#### After step 10: the pull requests of rounds 3 and 4
+
+These build on the thirteen above. Their base branch is `claude/stable-integration`
+(or a pull request below them in a stack); after steps 1 to 10 set the base of
+the first of each stack to `main`. Stacks are merged with a merge commit, lower
+one first.
+
+| Step | Pull requests, in order | What it changes at run time | Before the merge |
+|---|---|---|---|
+| 11 | #256, #252, #254 export split | Nothing: moved code. #256 reads a step id from a bucket name in linear time with the same result | — |
+| 12 | #251, #259, #265 backend | Logs of the backend go to stderr through loggers (before: partly `print()` to stdout); per-request trace lines are no longer printed. Node deletion removes nested objects of the bucket. POST `/api/workspaces` answers 403 for a user without tenant. Four responses no longer carry the private address of the code generation service. A failed workspace reset names the step that failed | An operator who collects only stdout must collect stderr |
+| 13 | #262, #263 deployment (on #259) | Before a migration with pending schema steps the deployment runs the backup and stops if it fails. The deployment creates the network `inlumen_tools` if it is missing | **On the VM first:** the runner's user owns the restic repository folder and has the password file; a backup by hand ends within 30 minutes; no network `inlumen_tools` exists with other options |
+| 14 | #257, #261 library and sandbox | Generated code runs as user 65532 (the service is root in production), with 256 processes and a 256 MB `/tmp`; the install container has no capabilities | One real-model run on the candidate (not done) |
+| 15 | #250, #253, #258, and #255 after #250 | Server errors show a reference to the request; darker primary and accent colours | — |
+| 16 | #260, #264 | The audit of the three locks blocks; a new advisory then also stops deployments until the lock is upgraded or the advisory is accepted for at most 90 days. A pushed tag `v*` adds the version to the images of that commit | #260 after #242 and #247 |
+| 17 | #267, #268 documentation and versions | Version fields become `1.0.0rc1`; the code generation and runner images are rebuilt | After steps 13 and 16, which the pages describe |
+
+Drafts #249 and #266 hold these branches merged together for the Test suite.
+They are never merged.
 
 All thirteen branches were merged together in a scratch worktree without a
 conflict. On ten of them (all except #247, #248 and this plan) the full suite
@@ -354,8 +374,8 @@ anything: those steps stay with Roberto.
 
 ### 1. Merges
 
-The thirteen pull requests in the table above, in that order. All are open,
-reviewed and green on 2026-11-28. None is merged.
+The 31 pull requests in the two tables above, in that order. All are open,
+reviewed by a separate agent and green on 2026-11-29. None is merged.
 
 ### 2. Decisions
 
@@ -365,13 +385,8 @@ None is open. They were delegated and are recorded under [Decisions](#decisions)
 
 | Work | Waits for |
 |---|---|
-| WS7b, WS7c (backend, library, frontend), WS7d: comments, dead code, helper moves | The merges of the pull requests in the same area |
-| WS7e: split of `deployment_artifacts.py` | Decision 10 |
-| WS9: sandbox user, backup before a migration, release image tags | Decision 9 |
-| Audit steps made blocking | Merges of #237, #242, #247 |
-| The 15 ruff findings (12 backend, 2 library, 1 script); then the lint can block | Merges of #240, #241, #244 |
-| The frontend shows the request id of a failed request | Merges of #239, #240 |
-| The `dark:` style variant never applies (`frontend/src/index.css:10`); the primary button colour has a contrast of 3.56:1 and 3.77:1, 4.5:1 is needed | A decision on the colours; found by #239 and #245 |
+| **Checks on the candidate** (Decisions 3 to 5): upgrade of a Beta 6 installation with realistic data, fresh installation from the guide, release gates, one real-model run for the sandbox change, deployment success rate, ServiceCraftBench on three pipelines. `docs/releases/v1.0.0-rc.1/compatibility.md` has its upgrade result open | A worker started and was stopped before a result; to be started again |
+| The Python lint made blocking (the findings are fixed in #251 and #257); `CODEGEN_SANDBOX_USER` passed through the Compose files | A small pull request; the worker was stopped before opening it |
 | Coverage for the frontend; the three tests that need a Dagster image in CI | A package change in `frontend/`; a built image in CI |
 | Image scan and list of image contents (SBOM); actions pinned by commit | Proposals in #237; not started |
 | A format version for stored graphs | Proposal in #241; not started |
@@ -397,6 +412,7 @@ the pull request named:
 ### 4. Checks that need the VM or Roberto
 
 - The JWKS address check before #242 (step 8 above).
+- Before #262 and #263 (step 13): the runner's user owns the restic repository folder and has the password file; the time of one backup; no `inlumen_tools` network with other options.
 - A restore from the backup, and a copy of the backup outside the VM.
 - The upgrade of one Beta 6 installation with realistic data (Decision 3).
 - One generated pipeline designed, run and exported on the deployed instance;
