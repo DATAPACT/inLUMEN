@@ -1,0 +1,13 @@
+# Advisories that the blocking pip-audit steps of the Test suite accept for a
+# limited time (.github/workflows/test-suite.yml, job "Python dependency
+# audit"). Use this only when no fixed release exists or the fix cannot be
+# taken yet, and say why in the line above the entry.
+#
+# One advisory per line: the id that pip-audit prints, then the last day on
+# which it is accepted (YYYY-MM-DD, UTC). Choose a date at most 90 days ahead.
+# After that day the entry no longer applies and the audit fails again.
+# Example (not active):
+# # pyjwt: no fixed release yet; the library is not used for X.
+# # PYSEC-2025-183 2027-02-28
+#
+# No advisory is accepted on 28 Nov 2026.
