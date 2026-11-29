@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import create_engine, text
 
 from auth.auth_middleware import current_workspace_id
+from workspaces.workspace_paths import contained_path, safe_workspace_id
 from workspaces.workspace_store import LOCAL_WORKSPACE_ID
 
 
@@ -67,16 +68,20 @@ def _engine():
 def state_file(session_id: str) -> Path:
     """Return the state file path of a session in the current workspace.
 
-    Creates the workspace directory. Raises ValueError for an unsafe session id.
+    Creates the workspace directory. Raises ValueError for an unsafe session
+    id and workspaces.workspace_paths.UnsafeWorkspacePath (400) for an unsafe
+    workspace id.
     """
     workspace_id = current_workspace_id()
-    workspace_dir = (
-        STATE_DIR
-        if workspace_id == LOCAL_WORKSPACE_ID
-        else STATE_DIR / "chat-sessions" / workspace_id
-    )
-    workspace_dir.mkdir(parents=True, exist_ok=True)
-    return workspace_dir / f"{_session_id(session_id)}.json"
+    filename = f"{_session_id(session_id)}.json"
+    if workspace_id == LOCAL_WORKSPACE_ID:
+        path = contained_path(STATE_DIR, filename)
+    else:
+        path = contained_path(
+            STATE_DIR, "chat-sessions", safe_workspace_id(workspace_id), filename
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def load_state_from_disk(session_id: str) -> Any:
@@ -167,7 +172,9 @@ def clear_workspace_chat_states() -> int:
     # directories can be cleared in bulk without touching unrelated state.
     if workspace_id == LOCAL_WORKSPACE_ID:
         return 0
-    directory = STATE_DIR / "chat-sessions" / workspace_id
+    directory = contained_path(
+        STATE_DIR, "chat-sessions", safe_workspace_id(workspace_id)
+    )
     removed = 0
     if directory.is_dir():
         for path in directory.glob("*.json"):

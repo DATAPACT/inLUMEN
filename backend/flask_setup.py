@@ -14,6 +14,9 @@ import re
 import time
 import traceback
 import uuid
+
+import pydantic
+import requests
 from flask import g, has_request_context, jsonify, request
 from werkzeug.exceptions import HTTPException
 
@@ -142,6 +145,22 @@ def internal_error_response(exc: BaseException, message: str = INTERNAL_ERROR_ME
     response.status_code = status_code
     response.headers['X-Request-ID'] = request_id
     return response
+
+
+# ValueError subclasses raised by libraries. Routes that answer a ValueError
+# with its text (a validation message written for the user) catch these first:
+# their text is not written for the user, and can hold an internal address
+# (requests InvalidURL, MissingSchema) or internal data (pydantic).
+LIBRARY_VALUE_ERRORS = (requests.exceptions.RequestException, pydantic.ValidationError)
+LIBRARY_ERROR_MESSAGE = 'The request could not be processed.'
+
+
+def library_error_response(exc: BaseException, status_code: int):
+    """Answer a library ValueError with a fixed message and the route's 4xx status.
+
+    The exception text and traceback are logged (see internal_error_response).
+    """
+    return internal_error_response(exc, LIBRARY_ERROR_MESSAGE, status_code=status_code, code='invalid_request')
 
 
 PUBLIC_API_PREFIX = '/api/v1'

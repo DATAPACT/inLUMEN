@@ -453,8 +453,13 @@ def _step_id_from_file_ref(file_ref: dict[str, Any]) -> str:
     if step_id:
         return step_id
     bucket = str(file_ref.get("bucket") or "").strip().lower()
-    match = re.search(r"files-step-id-(.+)$", bucket)
-    return match.group(1).strip() if match else ""
+    # Same result as re.search(r"files-step-id-(.+)$", bucket), in linear time:
+    # "." does not match a newline and the name has no newline at its end, so
+    # the match lies in the last line, after the first marker there, and needs
+    # at least one character. The regular expression took quadratic time on
+    # names that repeat the marker (CodeQL py/polynomial-redos).
+    _, marker, step_id = bucket.rsplit("\n", 1)[-1].partition("files-step-id-")
+    return step_id.strip() if marker else ""
 
 
 def _root_contract_descriptors(

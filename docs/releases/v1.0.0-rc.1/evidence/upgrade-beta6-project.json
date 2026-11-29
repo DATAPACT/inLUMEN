@@ -1,0 +1,249 @@
+{
+  "schema_version": "inlumen.project@2",
+  "project": {
+    "name": "inLUMEN Project",
+    "description": "",
+    "exported_at": "2026-11-29T02:35:32.587Z"
+  },
+  "pipeline": {
+    "nodes": [
+      {
+        "id": "count_result",
+        "kind": "destination",
+        "template": {
+          "id": "destination.file",
+          "name": "File"
+        },
+        "label": "Customers JSON",
+        "description": "Customer count.",
+        "position": {
+          "x": 680,
+          "y": 360
+        },
+        "inputs": [
+          {
+            "id": "data",
+            "name": "customers",
+            "type": "JSON",
+            "required": true,
+            "description": ""
+          }
+        ],
+        "outputs": [],
+        "parameters": {
+          "filename": "customers.json"
+        }
+      },
+      {
+        "id": "count",
+        "kind": "task",
+        "template": {
+          "id": "custom.custom-logic",
+          "name": "Custom Logic"
+        },
+        "label": "Count customers",
+        "description": "Count distinct customers in orders.csv with the supplied code.",
+        "position": {
+          "x": 380,
+          "y": 360
+        },
+        "inputs": [
+          {
+            "id": "input",
+            "name": "orders",
+            "type": "Table",
+            "required": true,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "id": "output",
+            "name": "customers",
+            "type": "JSON",
+            "required": true,
+            "description": ""
+          }
+        ],
+        "parameters": {
+          "model_plan": {
+            "kind": "python"
+          }
+        },
+        "implementation": {
+          "kind": "python"
+        },
+        "sample_data": [
+          {
+            "filename": "inlumen.task.json",
+            "bucket": "files-step-id-count",
+            "role": "code"
+          },
+          {
+            "filename": "main.py",
+            "bucket": "files-step-id-count",
+            "role": "code"
+          }
+        ]
+      },
+      {
+        "id": "result",
+        "kind": "destination",
+        "template": {
+          "id": "destination.file",
+          "name": "File"
+        },
+        "label": "Summary JSON",
+        "description": "Capture the summary as a downloadable file.",
+        "position": {
+          "x": 680,
+          "y": 160
+        },
+        "inputs": [
+          {
+            "id": "data",
+            "name": "summary",
+            "type": "JSON",
+            "required": true,
+            "description": ""
+          }
+        ],
+        "outputs": [],
+        "parameters": {
+          "filename": "summary.json"
+        }
+      },
+      {
+        "id": "summary",
+        "kind": "task",
+        "template": {
+          "id": "custom.custom-logic",
+          "name": "Custom Logic"
+        },
+        "label": "Summarize orders",
+        "description": "Read orders.csv and write summary.json; also writes the SHA-256 of its node secret to show that the secret decrypts.",
+        "position": {
+          "x": 380,
+          "y": 160
+        },
+        "inputs": [
+          {
+            "id": "input",
+            "name": "orders",
+            "type": "Table",
+            "required": true,
+            "description": ""
+          }
+        ],
+        "outputs": [
+          {
+            "id": "output",
+            "name": "summary",
+            "type": "JSON",
+            "required": true,
+            "description": ""
+          }
+        ],
+        "parameters": {
+          "api_token": "",
+          "model_plan": {
+            "kind": "python"
+          }
+        },
+        "implementation": {
+          "kind": "python"
+        },
+        "sample_data": [
+          {
+            "filename": "inlumen.task.json",
+            "bucket": "files-step-id-summary",
+            "role": "code"
+          },
+          {
+            "filename": "main.py",
+            "bucket": "files-step-id-summary",
+            "role": "code"
+          }
+        ]
+      },
+      {
+        "id": "orders",
+        "kind": "source",
+        "template": {
+          "id": "source.file",
+          "name": "File"
+        },
+        "label": "Orders CSV",
+        "description": "Upload orders.csv from this example.",
+        "position": {
+          "x": 80,
+          "y": 160
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "data",
+            "name": "orders",
+            "type": "Table",
+            "required": true,
+            "description": ""
+          }
+        ],
+        "parameters": {},
+        "sample_data": [
+          {
+            "filename": "orders.csv",
+            "bucket": "files-step-id-orders",
+            "role": "data"
+          }
+        ]
+      }
+    ],
+    "connections": [
+      {
+        "id": "reactflow__edge-count-output-count_result-data",
+        "from": {
+          "node": "count",
+          "port": "output"
+        },
+        "to": {
+          "node": "count_result",
+          "port": "data"
+        }
+      },
+      {
+        "id": "reactflow__edge-summary-output-result-data",
+        "from": {
+          "node": "summary",
+          "port": "output"
+        },
+        "to": {
+          "node": "result",
+          "port": "data"
+        }
+      },
+      {
+        "id": "reactflow__edge-orders-data-count-input",
+        "from": {
+          "node": "orders",
+          "port": "data"
+        },
+        "to": {
+          "node": "count",
+          "port": "input"
+        }
+      },
+      {
+        "id": "reactflow__edge-orders-data-summary-input",
+        "from": {
+          "node": "orders",
+          "port": "data"
+        },
+        "to": {
+          "node": "summary",
+          "port": "input"
+        }
+      }
+    ]
+  }
+}
