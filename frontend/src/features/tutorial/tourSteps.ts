@@ -27,13 +27,25 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: 'library',
     title: 'Component library',
-    text: 'The left panel lists the building blocks of a pipeline, such as sources, tasks and destinations. Drag one onto the canvas to add it. The Library button in the header shows or hides this panel.',
+    text: 'The left panel lists the building blocks of a pipeline, such as sources, tasks and destinations. The Library button in the header shows or hides this panel.',
+    targets: [mark('library'), mark('library-toggle')],
+  },
+  {
+    id: 'add-step',
+    title: 'Add a step',
+    text: 'Drag an item from the library and drop it on the canvas to add it as a step. Without a mouse, move to an item with Tab and press Enter or Space: the step is placed in a free spot on the canvas.',
     targets: [mark('library'), mark('library-toggle')],
   },
   {
     id: 'canvas',
     title: 'Canvas',
     text: 'The pipeline is drawn here. Drag a step to move it. To connect two steps, drag from a port of one step to a port of the other.',
+    targets: [mark('canvas')],
+  },
+  {
+    id: 'delete-step',
+    title: 'Delete a step',
+    text: 'Right-click a step or a connection and choose Delete. You can also select one or more steps and press Delete or Backspace. Undo brings a deleted step back.',
     targets: [mark('canvas')],
   },
   {

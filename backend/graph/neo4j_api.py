@@ -14,6 +14,7 @@ status 'reusable') and PROVENANCE_EVENT nodes. File contents live in MinIO
 (storage.minio_access); saved versions keep copies in the version snapshot
 bucket. Most routes that change the graph also record a provenance event.
 """
+import copy
 import logging
 
 from flask import Flask, request, jsonify, g
@@ -43,7 +44,7 @@ from inlumen.contracts.node_parameters import (
     secret_params_json,
     without_secret_param_values,
 )
-from storage.minio_access import create_bucket, list_objects, read_object_bytes, remove_object, upload_object
+from storage.minio_access import MISSING_OBJECT_CODES, create_bucket, list_objects, object_exists, read_object_bytes, remove_object, upload_object
 from inlumen.contracts.node_definitions.instance import normalize_definition_properties
 from inlumen.contracts.graph_records import flow_edges, flows_from_edges, reusable_graph, step_node, step_properties
 from inlumen.contracts.pipeline_graph_validation import validate_pipeline_graph
@@ -68,7 +69,7 @@ NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD = get_neo4j_settings()
 graph_data = []
 
 app = Flask(__name__)
-from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, mask_credentials
+from flask_setup import UpstreamRejected, configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, mask_credentials
 install_request_observability(app)
 # Registered before graph_revision_headers, so that it runs after that hook
 # (Flask runs after_request hooks in reverse order). The 409 response that
@@ -815,6 +816,100 @@ def _iter_graph_file_entries(graph: dict):
             }
 
 
+def _graph_file_references(graph: dict):
+    """Yield (flow_id, step label, file_ref) for every named file of every canvas node."""
+    raw_nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
+    for raw_node in raw_nodes:
+        if not isinstance(raw_node, dict):
+            continue
+        data = raw_node.get("data") if isinstance(raw_node.get("data"), dict) else raw_node
+        flow_id = str(raw_node.get("id") or data.get("id") or "").strip()
+        label = str(data.get("label") or flow_id)
+        for _, _, _, file_ref in _iter_graph_file_entries({"nodes": [raw_node]}):
+            yield flow_id, label, file_ref
+
+
+def _is_missing_object_error(exc: BaseException) -> bool:
+    """True when a copy failed because the source object or bucket is not in this workspace."""
+    if isinstance(exc, PermissionError):  # a bucket of another workspace
+        return True
+    return getattr(exc, "code", None) in MISSING_OBJECT_CODES
+
+
+MAX_CHECKED_FILES = 500
+
+
+class TooManyFilesToCheck(ValueError):
+    """The graph names more files than one check reads."""
+
+
+def _file_source(file_ref: dict) -> tuple[str, str]:
+    """(bucket, object) that a version save copies a file from.
+
+    The snapshot is used only when both its bucket and its object name are
+    known; a half-filled snapshot pointer is not mixed with the step bucket.
+    """
+    if file_ref.get("snapshot_bucket") and file_ref.get("snapshot_object"):
+        return file_ref["snapshot_bucket"], file_ref["snapshot_object"]
+    return file_ref["bucket"], file_ref["filename"]
+
+
+def _files_to_check(graph: dict):
+    """Yield (flow_id, label, sub-pipeline label or "", file_ref) as a version save sees them.
+
+    Works on a copy: snapshot pointers are filled in from each step's
+    generated artifact (hydrate_reusable_file_references), as before a save.
+    The files of the steps inside a resolved sub-pipeline reference are
+    included, with the label of the sub-pipeline step.
+    """
+    graph = hydrate_reusable_file_references(copy.deepcopy(graph) if isinstance(graph, dict) else {})
+    for flow_id, label, file_ref in _graph_file_references(graph):
+        yield flow_id, label, "", file_ref
+    for raw_node in graph.get("nodes") if isinstance(graph.get("nodes"), list) else []:
+        data = raw_node.get("data") if isinstance(raw_node, dict) and isinstance(raw_node.get("data"), dict) else {}
+        subpipeline = data.get("subpipeline") if isinstance(data.get("subpipeline"), dict) else {}
+        resolved = subpipeline.get("resolved_graph")
+        if not isinstance(resolved, dict):
+            continue
+        outer = str(data.get("label") or raw_node.get("id") or "")
+        for flow_id, label, file_ref in _graph_file_references(hydrate_reusable_file_references(resolved)):
+            yield flow_id, label, outer, file_ref
+
+
+def _missing_graph_files(graph: dict) -> list[dict]:
+    """The files of ``graph`` that are not in this workspace's file storage.
+
+    Each file is looked up where a version save reads it (_file_source,
+    after the same filling-in of snapshot pointers). Returns
+    ``[{"node_id", "label", "filename", "bucket", "default_bucket"}]`` in graph
+    order, plus ``"subpipeline"`` for a file inside a sub-pipeline reference;
+    ``default_bucket`` is true when the bucket is the step's own bucket, which
+    is what a reference without a bucket resolves to. Raises
+    TooManyFilesToCheck above MAX_CHECKED_FILES files; other storage errors
+    are raised.
+    """
+    entries = list(_files_to_check(graph))
+    if len(entries) > MAX_CHECKED_FILES:
+        raise TooManyFilesToCheck(
+            f"The design names {len(entries)} files; at most {MAX_CHECKED_FILES} can be checked at once."
+        )
+    missing = []
+    for flow_id, label, outer, file_ref in entries:
+        bucket, name = _file_source(file_ref)
+        if not bucket_belongs_to_workspace(bucket) or not object_exists(bucket, name):
+            item = {
+                "node_id": flow_id,
+                "label": label,
+                "filename": file_ref["filename"],
+                "bucket": file_ref["bucket"],
+                "default_bucket": file_ref["bucket"] == node_bucket_name(flow_id),
+            }
+            if outer:
+                item["subpipeline"] = outer
+            missing.append(item)
+    return missing
+
+
 def _count_graph_files(graph: dict) -> int:
     return sum(1 for _ in _iter_graph_file_entries(graph))
 
@@ -863,8 +958,7 @@ def _snapshot_version_files(version_uid: str, graph: dict) -> list[dict]:
         }
         try:
             _copy_minio_object(
-                file_ref.get("snapshot_bucket") or file_ref["bucket"],
-                file_ref.get("snapshot_object") or file_ref["filename"],
+                *_file_source(file_ref),
                 version_snapshot_bucket(),
                 snapshot_object,
             )
@@ -874,6 +968,20 @@ def _snapshot_version_files(version_uid: str, graph: dict) -> list[dict]:
             LOGGER.warning("[neo4j_api.py] Could not snapshot file object %s in bucket %s: %s", file_ref.get("filename"), file_ref.get("bucket"), mask_credentials(str(exc)))
             snapshot["status"] = "missing"
             snapshot["error"] = str(exc)
+            if _is_missing_object_error(exc):
+                # The file is not in this workspace's storage, for example a
+                # reference from a Project JSON of another installation. That
+                # is a fault of the data, not of the server.
+                step = next(
+                    (label for _, label, ref in _graph_file_references(graph)
+                     if (ref["filename"], ref["bucket"]) == (file_ref["filename"], file_ref["bucket"])),
+                    file_ref["bucket"],
+                )
+                raise UpstreamRejected(
+                    422,
+                    f"Version was not saved: the file {file_ref['filename']} of step {step} is not in the file "
+                    "storage of this installation. Remove the file from the step, or upload it again.",
+                ) from exc
             raise RuntimeError("Version was not saved because a file snapshot could not be copied") from exc
         snapshots.append(snapshot)
     return snapshots
@@ -2622,8 +2730,11 @@ def neo4j_reusable_pipelines():
             try:
                 _snapshot_version_files(pipeline_uid, graph)
             except Exception as exc:
+                # Keep this route's own message, also for a missing file, which
+                # _snapshot_version_files reports with a version-save message.
+                cause = exc.__cause__ if isinstance(exc, UpstreamRejected) and exc.__cause__ else exc
                 return internal_error_response(
-                    exc, "Reusable pipeline was not saved because an attachment is unavailable",
+                    cause, "Reusable pipeline was not saved because an attachment is unavailable",
                     status_code=422, code="attachment_unavailable",
                 )
             record = session.run("""
@@ -2916,14 +3027,57 @@ def neo4j_save_pipeline_main():
         return internal_error_response(e)
 
 
+@app.route('/neo4j_get_pipeline_version', methods=['GET'])
+@require_auth
+def neo4j_get_pipeline_version():
+    """GET: the stored graph of version ``uid`` of the design pipeline; reads only.
+
+    The canvas keeps Main's graph before an import that replaces Main while
+    another version is open, so that Undo can put it back. 400 without uid,
+    404 when not found.
+    """
+    version_uid = str(request.args.get("uid") or "").strip()
+    if not version_uid:
+        return jsonify({"error": "Missing version uid"}), 400
+    try:
+        with driver.session() as session:
+            record = session.run("""
+            MATCH (:PIPELINE {status:'design'})-[:HAS_VERSION]->(v:PIPELINE_VERSION {uid: $version_uid})
+            RETURN v.uid AS uid, v.name AS name, v.graph_json AS graph_json
+            """, version_uid=version_uid).single()
+        if not record:
+            return jsonify({"error": f"Pipeline version not found: {version_uid}"}), 404
+        try:
+            graph = json.loads(record["graph_json"] or "{}")
+        except ValueError:
+            graph = {}
+        graph = graph if isinstance(graph, dict) else {}
+        graph.setdefault("nodes", [])
+        graph.setdefault("edges", [])
+        return jsonify({"version": {"uid": record["uid"], "name": record["name"]}, "graph": graph}), 200
+    except Exception as e:
+        LOGGER.error("[neo4j_api.py] Error reading pipeline version: %s", mask_credentials(str(e)))
+        return internal_error_response(e)
+
+
+def _active_version_uid(session, pipeline_uid: str) -> str:
+    """The pipeline's active version uid; Main when none is stored."""
+    record = session.run("""
+    MATCH (p:PIPELINE {uid: $pipeline_uid})
+    RETURN p.active_version_uid AS active_version_uid
+    """, pipeline_uid=pipeline_uid).single()
+    return str((record["active_version_uid"] if record else None) or MAIN_VERSION_UID)
+
+
 @app.route('/neo4j_save_pipeline_active_version', methods=['POST', 'OPTIONS'])
 @require_auth
 def neo4j_save_pipeline_active_version():
-    """POST: store ``graph`` in version ``uid`` (default Main) and make it active.
+    """POST: store ``graph`` in version ``uid`` (default Main), which must be the active version.
 
     The live steps are not changed. Copies the files to new MinIO snapshots.
-    404 when a non-Main version does not exist. No provenance event. OPTIONS
-    answers 200 {}.
+    404 when a non-Main version does not exist; 409 (code inactive_version,
+    with ``active_version_uid``) when ``uid`` is not the pipeline's active
+    version. No provenance event. OPTIONS answers 200 {}.
     """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
@@ -2943,6 +3097,17 @@ def neo4j_save_pipeline_active_version():
                 if not record:
                     return jsonify({"error": f"Pipeline version not found: {version_uid}"}), 404
                 version_name = version_name or record["name"] or ""
+
+            # Only the active version follows the canvas. A client that still
+            # names another version (for example after an import made Main
+            # active) must read the overview again, not overwrite that version.
+            active_uid = _active_version_uid(session, pipeline_uid)
+            if version_uid != active_uid:
+                return jsonify({
+                    "error": "This version is no longer the active version, so it was not changed. Reload to see the active version.",
+                    "code": "inactive_version",
+                    "active_version_uid": active_uid,
+                }), 409
 
             if version_uid == MAIN_VERSION_UID:
                 version = _upsert_main_pipeline_version(session, pipeline_uid, graph, graph.get("updated_at"))
@@ -3549,6 +3714,28 @@ def neo4j_sync_graph():
     except Exception as e:
         LOGGER.error("[neo4j_api.py] Error syncing visible graph: %s", mask_credentials(str(e)))
         return internal_error_response(e)
+
+
+@app.route('/neo4j_check_graph_files', methods=['POST', 'OPTIONS'])
+@require_auth
+def neo4j_check_graph_files():
+    """POST: list the files of ``graph`` that are not in this workspace's file storage.
+
+    Reads only; nothing is stored. The canvas calls it before an import, so
+    that file references of another installation are found before anything
+    changes. Answers {"missing": [{"node_id", "label", "filename"}]}; 503 when
+    the file storage cannot be read. OPTIONS answers 200 {}.
+    """
+    if request.method == 'OPTIONS':
+        return jsonify({}), 200
+    payload = request.get_json(force=True) or {}
+    graph = payload.get("graph") if isinstance(payload.get("graph"), dict) else {}
+    try:
+        return jsonify({"missing": _missing_graph_files(graph)}), 200
+    except TooManyFilesToCheck as e:
+        return jsonify({"error": f"{e} Import a design with fewer attached files."}), 413
+    except Exception as e:
+        return internal_error_response(e, "The file storage could not be read to check the files.", status_code=503, code="storage_unavailable")
 
 
 @app.route('/neo4j_restore_graph_history', methods=['POST', 'OPTIONS'])
