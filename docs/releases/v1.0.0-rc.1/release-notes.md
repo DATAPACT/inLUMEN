@@ -1,8 +1,9 @@
 # inLUMEN 1.0.0 release candidate 1 (`v1.0.0-rc.1`)
 
-> **Not released.** This is the text prepared for the release candidate
-> `v1.0.0-rc.1`. No tag, release or package exists for it yet. Written on
-> 2026-11-29 from the code of the integration branch of the stable work.
+> **Tagged on 2026-11-29.** This is the text prepared for the release
+> candidate `v1.0.0-rc.1`, written on 2026-11-29 from the code of the
+> integration branch of the stable work. The candidate is followed by
+> [1.0.0](../v1.0.0/release-notes.md), released the same day.
 
 `v1.0.0-rc.1` is the first release candidate of the first stable version of
 inLUMEN, 1.0.0. It is a pre-release: it is published so that the upgrade from

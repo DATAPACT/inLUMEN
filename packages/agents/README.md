@@ -60,18 +60,14 @@ max_tokens=…)` returning `inlumen.codegen.model.ModelReply` can be the model.
 
 ## Install
 
-The version in this folder is 1.0.0rc1, the release candidate that goes with
-inLUMEN `v1.0.0-rc.1`. It is not on PyPI, and the tag `v1.0.0-rc.1` does not
-exist yet. Once the tag exists, install from it:
+The version in this folder is 1.0.0, the stable version that goes with
+inLUMEN 1.0.0 (tag `v1.0.0`, released on 2026-11-29). It is not on PyPI;
+install it from the tag:
 ```sh
-pip install "inlumen-agents[design,codegen] @ git+https://github.com/DATAPACT/inLUMEN@v1.0.0-rc.1#subdirectory=packages/agents"
+pip install "inlumen-agents[design,codegen] @ git+https://github.com/DATAPACT/inLUMEN@v1.0.0#subdirectory=packages/agents"
 ```
-The latest release tag is `v1.0.0-beta.6` (version 1.0.0b6, also not on PyPI;
-replace the tag above to install it). PyPI has only development builds, up to
-1.0.0b6.dev6 (they need an exact version or `--pre`):
-```sh
-pip install "inlumen-agents[design,codegen]==1.0.0b6.dev6"
-```
+PyPI has only development builds of an earlier version, up to 1.0.0b6.dev6;
+do not use them for 1.0.0.
 Extras: `design` for `inlumen.design`, `codegen` for `inlumen.codegen`;
 `inlumen.contracts` needs neither.
 

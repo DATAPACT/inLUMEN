@@ -7,12 +7,35 @@ GitHub.
 
 ## Unreleased
 
-Nothing yet after the release candidate below.
+Nothing yet after 1.0.0.
 
-## 1.0.0 release candidate 1 (`v1.0.0-rc.1`) — not yet tagged
+## 1.0.0 — 2026-11-29
 
-The first release candidate of the stable version 1.0.0. It is not tagged or
-published yet. [Release notes](docs/releases/v1.0.0-rc.1/release-notes.md),
+The first stable version. [Release notes](docs/releases/v1.0.0/release-notes.md),
+[compatibility](docs/releases/v1.0.0/compatibility.md), and what was
+[not verified](docs/releases/v1.0.0/release-notes.md#not-verified-in-this-release).
+The library, the code generation service, the runner and the frontend carry
+the version `1.0.0`; the backend has no version field. From this release on,
+the [support and versioning policy](docs/support-policy.md) applies: semantic
+versioning, the formats and the public API listed there are kept for all of
+1.x, and security fixes are made for the latest 1.x release.
+
+Changes since the release candidate:
+
+- Version numbers set to 1.0.0; the library classifier is
+  "Development Status :: 5 - Production/Stable".
+- Documentation states 1.0.0 as the current release; release notes and a
+  compatibility statement for 1.0.0.
+
+The changes since Beta 6 are those of the release candidate below. They
+include deletion of steps and connections by right click and with the Delete
+key, and two new tour steps (#279), which were merged after the candidate's
+release notes were written.
+
+## 1.0.0 release candidate 1 (`v1.0.0-rc.1`) — 2026-11-29
+
+The first release candidate of the stable version 1.0.0, tagged on
+2026-11-29. [Release notes](docs/releases/v1.0.0-rc.1/release-notes.md),
 [compatibility](docs/releases/v1.0.0-rc.1/compatibility.md). The library,
 the code generation service and the runner carry the version `1.0.0rc1`, the
 frontend `1.0.0-rc.1`; the backend has no version field.
@@ -41,7 +64,7 @@ part is the work for the first stable release
 - **Delete by right click.** A right click on a step or a connection opens a
   menu with **Delete**; the Delete key now works next to Backspace. The tour
   has two new steps, on adding a step by drag and drop (or Enter) and on
-  deleting it.
+  deleting it (#279).
 - **Plugins.** A pipeline run joins the Docker network named by
   `INLUMEN_RUN_TOOL_NETWORK` (default `inlumen_tools`) when it exists (#215).
 - **Maintenance.** The code that passes files between steps in a bundle exists once (#219,

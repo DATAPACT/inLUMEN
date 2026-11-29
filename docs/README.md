@@ -278,7 +278,7 @@ Step 5: Wait for the stack to finish starting. The root compose file now:
 - mounts the frontend and backend source folders for development
 - keeps graph and object storage logic inside the backend gateway instead of exposing adapter services
 - connects the LLM agents to the OpenAI-compatible endpoint selected in the UI
-- was checked on macOS ARM64 with Docker Desktop for Beta 3 to Beta 6 (see the release records); Linux is used by the reference deployment; Windows was not checked
+- was checked on macOS ARM64 with Docker Desktop for Beta 3 to Beta 6 and for the release candidate of 1.0.0 (see the release records); Linux is used by the reference deployment; Windows was not checked
 
 Step 6: Configure an LLM provider in **Settings** if you use the chat or code generation: the design model is used by the chat, the code model by code generation. Exporting a bundle from code that is already attached uses no model. In production an administrator can provide a shared model instead.
 
@@ -545,7 +545,7 @@ The gateway API does not expose MinIO credentials. When file access is available
 
 ## **Other Information**
 
-The next release is the release candidate `v1.0.0-rc.1` of the first stable version. What 1.x keeps stable and which releases get security fixes is in the [support and versioning policy](./support-policy.md); known limits are in the [release notes of the candidate](./releases/v1.0.0-rc.1/release-notes.md#known-limits).
+The current release is 1.0.0, the first stable version, released on 2026-11-29 ([release notes](./releases/v1.0.0/release-notes.md)). What 1.x keeps stable and which releases get security fixes is in the [support and versioning policy](./support-policy.md); known limits are in the [release notes of the release candidate](./releases/v1.0.0-rc.1/release-notes.md#known-limits), and what was not verified is in the [release notes of 1.0.0](./releases/v1.0.0/release-notes.md#not-verified-in-this-release).
 
 ## **OpenAPI Specification**
 

@@ -1,19 +1,27 @@
 # Changelog of inlumen-agents
 
 The package is versioned with inLUMEN releases: `v1.0.0-beta.6` is 1.0.0b6,
-`v1.0.0-rc.1` is 1.0.0rc1 (ADR 0005). Each entry lists the changes a user of the library can see. The
+`v1.0.0-rc.1` is 1.0.0rc1, `v1.0.0` is 1.0.0 (ADR 0005). Each entry lists the changes a user of the library can see. The
 public API is defined in the Stability section of the [README](README.md); a
 change to it is always listed here.
 
 ## Unreleased
 
-Nothing yet after 1.0.0rc1.
+Nothing yet after 1.0.0.
 
-## 1.0.0rc1 (not yet tagged)
+## 1.0.0 (29 November 2026)
 
-Release candidate, with inLUMEN `v1.0.0-rc.1`. It is not tagged and not on
-PyPI yet. The classifier stays "Development Status :: 4 - Beta" until the
-stable release 1.0.0. Changes since `v1.0.0-beta.6` (27 November 2026).
+The first stable version, with inLUMEN `v1.0.0`. It is tagged `v1.0.0`; it is
+not on PyPI (install it from the tag, see the [README](README.md#install)).
+The classifier is now "Development Status :: 5 - Production/Stable". The
+public API declared in the Stability section of the README is kept for all of
+1.x. No change to the code since 1.0.0rc1.
+
+## 1.0.0rc1 (29 November 2026)
+
+Release candidate, with inLUMEN `v1.0.0-rc.1`, tagged on 29 November 2026.
+It is not on PyPI. The classifier stayed "Development Status :: 4 - Beta"
+for the candidate. Changes since `v1.0.0-beta.6` (27 November 2026).
 
 ### Added
 

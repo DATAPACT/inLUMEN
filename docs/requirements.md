@@ -19,7 +19,7 @@ the page says so.
 
 | Platform | State |
 |---|---|
-| macOS on ARM64 (Apple silicon) with Docker Desktop | Checked: the local release checks of Beta 3 to Beta 6 ran here |
+| macOS on ARM64 (Apple silicon) with Docker Desktop | Checked: the local release checks of Beta 3 to Beta 6 and of the 1.0.0 release candidate ran here |
 | Linux | The reference deployment runs on a Linux VM; the application images are built on x86-64 Linux by CI. No local walkthrough on Linux is recorded |
 | Windows | Not checked |
 

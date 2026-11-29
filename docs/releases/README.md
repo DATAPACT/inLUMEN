@@ -8,7 +8,7 @@ to date. The guides for the current version are listed in the
 ## Layout
 
 One folder per release, named after the version (`beta2` to `beta6`, then
-the tag from `v1.0.0-rc.1` on). A
+the tag from `v1.0.0-rc.1` on: `v1.0.0-rc.1`, `v1.0.0`). A
 folder holds only the pages that exist for that release:
 
 | File | Content |
@@ -24,15 +24,17 @@ The evidence folders keep the names they had before they were moved here
 (for example `evidence/beta6-2026-11-26/`), so that the paths written in the
 records and in the evidence files stay easy to find.
 
-The plan for the next release, [release-plan.md](../release-plan.md), is still
-in `docs/`, because open pull requests edit it. It moves here later, together
-with the plan for the first stable release.
+The plan for the release after Beta 6, [release-plan.md](../release-plan.md),
+is still in `docs/`, together with the
+[plan for the first stable release](../stable-release-plan.md). Both may move
+here later.
 
 ## Releases
 
 | Release | Records |
 |---|---|
-| 1.0.0 release candidate 1 (`v1.0.0-rc.1`, not yet tagged) | [Release notes](v1.0.0-rc.1/release-notes.md), [compatibility statement](v1.0.0-rc.1/compatibility.md); the verification record `verification.md` is written by the checks on the candidate |
+| 1.0.0 (`v1.0.0`, 2026-11-29), the current release | [Release notes](v1.0.0/release-notes.md), [compatibility statement](v1.0.0/compatibility.md); the checks were made on the release candidate, see its verification record |
+| 1.0.0 release candidate 1 (`v1.0.0-rc.1`, tagged on 2026-11-29) | [Release notes](v1.0.0-rc.1/release-notes.md), [compatibility statement](v1.0.0-rc.1/compatibility.md), [verification](v1.0.0-rc.1/verification.md) |
 | 1.0.0 Beta 6 | [Plan](beta6/plan.md), [release notes](beta6/release-notes.md), [verification](beta6/verification.md), [compatibility statement](beta6/compatibility.md) |
 | 1.0.0 Beta 5 | [Plan](beta5/plan.md), [release notes](beta5/release-notes.md), [verification](beta5/verification.md) |
 | 1.0.0 Beta 4 | [Release notes](beta4/release-notes.md), [verification](beta4/verification.md) |

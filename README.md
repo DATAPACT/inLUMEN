@@ -36,7 +36,7 @@ Details: [requirements](docs/requirements.md).
 - [Security policy](SECURITY.md)
 - [License: Apache License 2.0](LICENSE)
 
-Status: the next release is the release candidate `v1.0.0-rc.1` of the
-first stable version, 1.0.0 ([release notes](docs/releases/v1.0.0-rc.1/release-notes.md),
-[support policy](docs/support-policy.md)). The latest published release is
-[1.0.0 Beta 6](https://github.com/DATAPACT/inLUMEN/releases/tag/v1.0.0-beta.6).
+Status: the current release is 1.0.0, the first stable version, released on
+2026-11-29 ([release notes](docs/releases/v1.0.0/release-notes.md),
+[what was not verified](docs/releases/v1.0.0/release-notes.md#not-verified-in-this-release),
+[support policy](docs/support-policy.md)).
