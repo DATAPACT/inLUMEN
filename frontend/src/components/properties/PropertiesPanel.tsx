@@ -1749,7 +1749,7 @@ export function PropertiesPanel({
                   description="This component invokes a saved reusable pipeline. Its definition cannot be edited."
                 >
                   <div className="rounded-md border border-cyan-400/20 bg-cyan-500/5 p-3 text-xs">
-                    <div className="font-medium text-cyan-600 dark:text-cyan-300">
+                    <div className="font-medium text-cyan-600">
                       {selectedNode.data.subpipeline?.reference?.pipeline_name || 'No reusable pipeline attached'}
                     </div>
                     <div className="mt-1 text-muted-foreground">
@@ -1791,7 +1791,7 @@ export function PropertiesPanel({
                     Create reusable pipelines from <strong className="text-foreground">Lab → Reusable pipelines → Manage</strong> using the main canvas. Reusable pipelines cannot contain another Subpipeline.
                   </div>
                   {selectedNode.data.subpipeline?.graph && !selectedNode.data.subpipeline?.reference && (
-                    <p role="alert" className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
+                    <p role="alert" className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700">
                       This component contains a legacy embedded pipeline. Rebuild it on the main canvas, save it for reuse, then select the saved pipeline here. The embedded metadata remains preserved.
                     </p>
                   )}
@@ -1847,12 +1847,12 @@ export function PropertiesPanel({
                 </div>
               </div>
               {pendingAttachment.compatibility.conflicts.length === 0 ? (
-                <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-emerald-700 dark:text-emerald-300">
+                <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3 text-emerald-700">
                   Connected ports have an unambiguous compatible mapping. No connections will be lost.
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <p className="text-xs text-amber-600 dark:text-amber-300">
+                  <p className="text-xs text-amber-600">
                     Choose where each existing connection should move. Only type-compatible ports are available.
                   </p>
                   {pendingAttachment.compatibility.conflicts.map((conflict) => {

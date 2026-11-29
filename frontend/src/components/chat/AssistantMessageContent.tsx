@@ -62,7 +62,7 @@ export const AssistantMessageContent = ({ content }: AssistantMessageContentProp
         ),
         code: ({ className, children }) => (
           <code
-            className={`${className ?? ''} rounded bg-background/80 px-1.5 py-0.5 font-mono text-[11px] text-emerald-600 dark:text-emerald-300`}
+            className={`${className ?? ''} rounded bg-background/80 px-1.5 py-0.5 font-mono text-[11px] text-emerald-600`}
           >
             {children}
           </code>
