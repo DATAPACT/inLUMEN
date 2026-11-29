@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy import create_engine, text
 
 from auth.auth_middleware import current_workspace_id
+from workspaces.workspace_paths import contained_path, safe_workspace_id
 from workspaces.workspace_store import LOCAL_WORKSPACE_ID
 
 
@@ -54,6 +55,24 @@ def _engine():
         return engine
 
 
+def _workspace_file(fallback_path: Path) -> Path:
+    """Return the configuration file of the current workspace.
+
+    The local workspace uses ``fallback_path``; any other workspace uses
+    ``<stem>-<workspace id><suffix>`` in the same directory. Raises ValueError
+    for an unsafe workspace id.
+    """
+    workspace_id = current_workspace_id()
+    if workspace_id == LOCAL_WORKSPACE_ID:
+        filename = fallback_path.name
+    else:
+        filename = (
+            f"{fallback_path.stem}-{safe_workspace_id(workspace_id)}"
+            f"{fallback_path.suffix}"
+        )
+    return contained_path(fallback_path.parent, filename)
+
+
 def load_chatbot_configs(fallback_path: Path) -> list[dict[str, Any]]:
     """Return the workspace's configurations; empty for a missing or unreadable file."""
     if _database_url():
@@ -74,14 +93,7 @@ def load_chatbot_configs(fallback_path: Path) -> list[dict[str, Any]]:
                 configs.append(payload)
         return configs
 
-    workspace_id = current_workspace_id()
-    scoped_path = (
-        fallback_path
-        if workspace_id == LOCAL_WORKSPACE_ID
-        else fallback_path.with_name(
-            f"{fallback_path.stem}-{workspace_id}{fallback_path.suffix}"
-        )
-    )
+    scoped_path = _workspace_file(fallback_path)
     try:
         payload = json.loads(scoped_path.read_text(encoding="utf-8"))
     except (FileNotFoundError, json.JSONDecodeError):
@@ -124,14 +136,7 @@ def save_chatbot_configs(fallback_path: Path, configs: list[dict[str, Any]]) -> 
                 )
         return
 
-    workspace_id = current_workspace_id()
-    scoped_path = (
-        fallback_path
-        if workspace_id == LOCAL_WORKSPACE_ID
-        else fallback_path.with_name(
-            f"{fallback_path.stem}-{workspace_id}{fallback_path.suffix}"
-        )
-    )
+    scoped_path = _workspace_file(fallback_path)
     scoped_path.parent.mkdir(parents=True, exist_ok=True)
     scoped_path.write_text(
         json.dumps({"configs": configs}, indent=2, sort_keys=True),
