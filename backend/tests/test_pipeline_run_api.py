@@ -1,5 +1,7 @@
 import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -144,6 +146,82 @@ class PipelineRunApiTest(unittest.TestCase):
         self.assertEqual(
             "pipeline_run_capacity_full", response.json["details"]["code"]
         )
+
+
+def secret_graph_response():
+    """A design whose Task declares the secret parameter api_token (as after a bundle import)."""
+    return LocalApiResponse(
+        content=json.dumps(
+            {
+                "pipeline": {"uid": "pipeline-1", "version": "Main", "active_version_uid": "main"},
+                "nodes": [
+                    {
+                        "id": "node-1",
+                        "data": {
+                            "type": "task",
+                            "label": "Summarize orders",
+                            "param": {"api_token": "", "threshold": 2},
+                            "secret_params": ["api_token"],
+                        },
+                    },
+                    {
+                        "id": "node-2",
+                        "data": {
+                            "type": "source",
+                            "label": "Plugin source",
+                            "template_label": "plugin:example.tool",
+                            "param": {"user_key": ""},
+                            "secret_params": ["user_key"],
+                        },
+                    },
+                ],
+                "edges": [],
+            }
+        ).encode(),
+        status_code=200,
+        headers={"Content-Type": "application/json"},
+    )
+
+
+class MissingSecretRunTest(unittest.TestCase):
+    """D2: a run of a step whose declared secret has no stored value is refused."""
+
+    def setUp(self):
+        self.client = inlumen_api.app.test_client()
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.environment = patch.dict(os.environ, {
+            "INLUMEN_SECRET_DB_PATH": str(Path(self.temp_dir.name) / "secrets.sqlite3"),
+            "INLUMEN_SECRET_KEY_PATH": str(Path(self.temp_dir.name) / "secrets.key"),
+        })
+        self.environment.start()
+
+    def tearDown(self):
+        from auth.node_secrets import clear_node_secrets
+
+        clear_node_secrets()
+        self.environment.stop()
+        self.temp_dir.cleanup()
+
+    @patch("inlumen_api.runner_request")
+    @patch("inlumen_api.prepare_dagster_execution_bundle")
+    @patch("inlumen_api._proxy", return_value=secret_graph_response())
+    def test_run_is_refused_until_the_secret_is_entered(self, _proxy, prepare, runner):
+        from auth.node_secrets import set_node_secret
+
+        response = self.client.post("/api/pipeline-runs", json={})
+        self.assertEqual(422, response.status_code)
+        self.assertIn("Summarize orders (api_token)", response.json["error"])
+        # A plugin step checks its own secrets when it runs; it is not named here.
+        self.assertNotIn("user_key", json.dumps(response.json))
+        prepare.assert_not_called()
+        runner.assert_not_called()
+
+        prepare.return_value = {"files": [], "manifest": {}, "runtime_secrets": {}}
+        runner.return_value = {"run_id": "run-1", "status": "queued"}
+        set_node_secret("node-1", "api_token", "generated-test-value")
+        response = self.client.post("/api/pipeline-runs", json={})
+        self.assertEqual(202, response.status_code)
+        runner.assert_called_once()
 
 
 class PipelineRunOptionsTest(unittest.TestCase):

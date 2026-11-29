@@ -718,7 +718,8 @@ def test_a_bundle_zip_gives_back_parameters_and_names_missing_secrets():
         data = _zip({folder + "bundle-manifest.json": json.dumps(_manifest()), folder + "run-spec.json": json.dumps(run_spec)})
         result = design_from_artifact(data, filename="invoices.zip")
         nodes = {node["id"]: node for node in _pipeline(result)["nodes"]}
-        assert nodes["3"]["parameters"] == {"threshold": 2, "language": "en"}
+        # The secret parameter comes back without a value.
+        assert nodes["3"]["parameters"] == {"threshold": 2, "language": "en", "API_KEY": ""}
         assert nodes["5"]["parameters"] == {"filename": "totals.json"}
         assert nodes["1"]["parameters"] == {} and nodes["2"]["parameters"] == {}
         notes = " ".join(result["notes"])
@@ -729,6 +730,29 @@ def test_a_bundle_zip_gives_back_parameters_and_names_missing_secrets():
     plain = design_from_artifact(_zip({"bundle-manifest.json": json.dumps(_manifest())}), filename="invoices.zip")
     assert all(node["parameters"] == {} for node in _pipeline(plain)["nodes"])
     assert "Sensitive parameters" not in " ".join(plain["notes"])
+
+
+def test_a_bundle_zip_declares_its_secret_parameters_without_values():
+    """D2: run-spec.json lists each secret as an object with its name (see export/run_spec.py).
+
+    The import must give the step back its secret parameter, with an empty
+    value, and name the steps that need a secret entered again.
+    """
+    run_spec = {"schema_version": "inlumen.run-spec@4", "nodes": [
+        {"id": "3", "parameters": {"threshold": 2}, "secret_parameters": [
+            {"name": "api_token", "environment": "INLUMEN_SECRET_3_API_TOKEN", "argo_secret_key": "node-3-api-token"},
+        ]},
+        {"id": "5", "parameters": {}, "secret_parameters": []},
+    ]}
+    data = _zip({"bundle-manifest.json": json.dumps(_manifest()), "run-spec.json": json.dumps(run_spec)})
+    result = design_from_artifact(data, filename="invoices.zip")
+    nodes = {node["id"]: node for node in _pipeline(result)["nodes"]}
+    assert nodes["3"]["parameters"] == {"threshold": 2, "api_token": ""}
+    assert nodes["5"]["parameters"] == {}
+    assert result["secrets_to_enter"] == [{"node_id": "3", "label": "Extract", "names": ["api_token"]}]
+    assert "Enter them again for: Extract (api_token)." in " ".join(result["notes"])
+    # No value of the secret is in the result.
+    assert "INLUMEN_SECRET_3_API_TOKEN" not in json.dumps(result)
 
 
 # ------------------------------------------------- bundle manifest versions

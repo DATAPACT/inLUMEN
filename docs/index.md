@@ -7,7 +7,7 @@ is the long text on the editor, its architecture and its API.
 ## Install and use
 
 - [Requirements](./requirements.md): Docker, platforms that were checked, browsers, host size
-- [Deterministic prototype walkthrough](./prototype-quickstart.md): a first run without an LLM key
+- [Deterministic walkthrough](./prototype-quickstart.md): a first run without an LLM key
 - [User guide](./user-guide.md): the main tasks in the order you meet them
 - [Project description, installation and use](./README.md)
 - [Plugins](./plugins.md)
@@ -19,7 +19,8 @@ is the long text on the editor, its architecture and its API.
 ## Operate
 
 - [Production multi-user deployment](./production-multi-user.md)
-- [Upgrade from Beta 6](./upgrade.md)
+- [Upgrade from Beta 6](./upgrade.md): in-place upgrade, settings that changed, rollback
+- [Migrations](./migrations/README.md): the schema version of the database and the rule for 1.x
 - [Hardening and operations](./hardening-and-operations.md)
 - [Authenticated uploads and codegen inputs](./operations/authenticated-file-inputs.md)
 - [Argo bundle release check](./operations/argo-bundle-verification.md)
@@ -28,7 +29,7 @@ is the long text on the editor, its architecture and its API.
 ## Formats and reference
 
 - [File formats and API versions](./reference/formats.md): where each schema is, its version field, and what happens with an unknown version
-- Published JSON schemas: [`contracts/v4`](../contracts/v4/README.md) (current artifact contract), [`contracts/v3`](../contracts/v3/README.md), [`contracts/v2`](../contracts/v2/README.md) (also holds the Project JSON schema), [`contracts/task-package-v1`](../contracts/task-package-v1/README.md)
+- Published JSON schemas: [`contracts/v4`](../contracts/v4/README.md) (current artifact contract), [`contracts/v3`](../contracts/v3/README.md), [`contracts/v2`](../contracts/v2/README.md) (also holds the Project JSON schema), [`contracts/task-package-v1`](../contracts/task-package-v1/README.md) and its [compatibility rule](../contracts/task-package-v1/COMPATIBILITY.md)
 - [Artifact contract v2 to v3](./migrations/artifact-contract-v2-to-v3.md)
 - [Artifact contract v3 to v4](./migrations/artifact-contract-v3-to-v4.md)
 - [Repository structure](./repository-structure.md): what each folder holds and where a new file goes
@@ -44,8 +45,8 @@ is the long text on the editor, its architecture and its API.
 
 ## Releases
 
-- [Release plan and roadmap](./release-plan.md): what the next release contains and what comes after
-- [Plan for the first stable release (1.0.0)](./stable-release-plan.md): criteria, gaps, workstreams and open decisions
-- [Release records](./releases/README.md): plans, release notes, verification records and evidence of each beta, one folder per release
+- [Release plan and roadmap](./release-plan.md): the history of the beta plans, and what comes after 1.0.0
+- [Plan for the first stable release (1.0.0)](./stable-release-plan.md): criteria, gaps, workstreams and decisions
+- [Release records](./releases/README.md): plans, release notes, verification records and evidence of each release, one folder per release; the next one is [`v1.0.0-rc.1`](./releases/v1.0.0-rc.1/release-notes.md)
 - [Changelog](../CHANGELOG.md): the main changes of each release
-- [Support and versioning policy](./support-policy.md): **draft, not agreed**
+- [Support and versioning policy](./support-policy.md): what 1.x keeps stable and which releases get security fixes

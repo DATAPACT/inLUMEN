@@ -3,8 +3,8 @@
 What each folder holds, where tests live, which files are copies, and where a
 new file goes. Each folder has one purpose; a file that does not fit the
 purpose of its folder belongs somewhere else. The section
-[Planned moves](#planned-moves) lists changes to this layout that are proposed
-and not done yet.
+[Moves](#moves) lists the changes to this layout that were made for 1.0.0 and
+those planned after it.
 
 ## Top-level folders
 
@@ -17,14 +17,14 @@ Dockerfiles, the Compose files and the CI paths depend on these names.
 | `frontend/` | The web application (React, Vite, Tailwind CSS). |
 | `codegen/` | The code generation service (FastAPI). It wraps `inlumen.codegen`, validates generated packages and deployment bundles, and runs generated code in Docker. |
 | `runner/` | The pipeline runner service (FastAPI). It runs saved pipelines in the background with Dagster. |
-| `packages/agents/` | The `inlumen-agents` Python library: the pipeline design agent (`inlumen.design`), the code generator (`inlumen.codegen`) and the shared contracts (`inlumen.contracts`). The backend and the code generation service install it. On PyPI only development builds are published (latest `1.0.0b6.dev6`); version `1.0.0b6` of `packages/agents/pyproject.toml` is not published. |
+| `packages/agents/` | The `inlumen-agents` Python library: the pipeline design agent (`inlumen.design`), the code generator (`inlumen.codegen`) and the shared contracts (`inlumen.contracts`). The backend and the code generation service install it. On PyPI only development builds are published (latest `1.0.0b6.dev6`); the version in `packages/agents/pyproject.toml`, `1.0.0rc1`, is not published. |
 | `shared/` | Small Python modules used by more than one service. They are copied into the services; see [Copies made by `scripts/sync_shared.py`](#copies-made-by-scriptssync_sharedpy). |
 | `contracts/` | Published JSON schemas and examples, one folder per contract version; see [Contract folders](#contract-folders). |
 | `examples/` | Example pipelines, Task packages and plugin definitions used by the documentation, the development stack and the tests. |
 | `evals/` | Evaluation material, one folder per evaluation (`design-edits`, `pipeline-intents`). See [`evals/README.md`](../evals/README.md). |
 | `scripts/` | Operations and CI tooling: tests, backups, deployment, checks. See [`scripts/README.md`](../scripts/README.md). |
 | `docs/` | Documentation. See the [documentation index](./index.md). Release records are in [`docs/releases/`](./releases/README.md), one folder per release. |
-| `.github/` | CI workflows (`workflows/`: tests, container images, deployment) and the configuration of the workflow linter (`actionlint.yaml`). |
+| `.github/` | CI workflows (`workflows/`: tests, container images, deployment, CodeQL, a manual stress test), the configuration of Dependabot (`dependabot.yml`) and of the workflow linter (`actionlint.yaml`), and the advisories that the Python dependency audit accepts until a date (`pip-audit-accepted.txt`). |
 
 ## Inside `backend/`
 
@@ -34,10 +34,10 @@ imported by their full path, for example `from graph.neo4j_api import ...`.
 
 | Folder | Contents |
 |---|---|
-| root | `inlumen_api.py` (the gateway application and entry point), `public_api.py` (`/api/v1`), `analytics_api.py`, `migrate.py` (database schema), `dev_runner.py`, and shared helpers (`runtime_config.py`, `flask_setup.py`, `async_runtime.py`, `local_api_client.py`, `run_artifact_names.py`, which is a copy) |
+| root | `inlumen_api.py` (the gateway application and entry point), `public_api.py` (`/api/v1`), `analytics_api.py`, `migrate.py` (applies the database schema steps) and `schema_migrations.py` (the numbered steps and the table `schema_version`; see [Migrations](migrations/README.md)), `dev_runner.py`, and shared helpers (`runtime_config.py`, `flask_setup.py` with the logging set-up, the request id and the JSON error answers, `async_runtime.py`, `local_api_client.py`, `run_artifact_names.py`, which is a copy) |
 | `auth/` | Authentication middleware, permissions and encrypted node secrets |
 | `chat/` | Chat routes, chat state and stored conversations |
-| `export/` | Deployment artifacts (Dagster bundle, run spec, Dockerfiles), the Argo bundle, runtimes, Task packages, and design from an artifact or from code |
+| `export/` | Deployment artifacts (Dagster bundle, run spec, Dockerfiles), the Argo bundle, runtimes, Task packages, and design from an artifact or from code; see [Inside `backend/export/`](#inside-backendexport) |
 | `generators/` | The registry of per-node runtime generators and its routes |
 | `graph/` | The Neo4j API, the graph client, graph documents and graph revisions |
 | `llm/` | LLM configuration, stored credentials and the application-wide LLM settings |
@@ -50,20 +50,49 @@ imported by their full path, for example `from graph.neo4j_api import ...`.
 | `workspaces/` | Workspace records, storage scoping and queries |
 | `tests/` | All backend tests, in one folder, with test data in `tests/fixtures/` |
 
+### Inside `backend/export/`
+
+The deployment export was one file of about 5,400 lines. For 1.0.0 it was
+split into the modules below without a change of behaviour: the bundles built
+for nine test designs are the same, byte for byte, before and after the split.
+`deployment_artifacts.py` imports back every name it defined before, so the
+old import paths still work.
+
+| Module | Contents |
+|---|---|
+| `deployment_artifacts.py` | Entry module of the deployment export: assembles and zips a bundle, and re-exports the names of the modules below |
+| `artifact_templates.py` | Constants and fixed text of the export, for example the artifact contract (`inlumen.artifact-contract@4`) |
+| `bundle_common.py` | Helpers shared by all parts of the export: error type, YAML writer, bundle file record, payload readers |
+| `pipeline_steps.py` | Steps and edges of a design, secrets, bindings, step order and the runtime contract of each step |
+| `dockerfile_artifacts.py` | Dockerfiles of the steps: generation, validation and lookup |
+| `step_requirements.py` | Python, model and system requirements of the steps |
+| `dagster_project.py` | Dagster project files of a bundle, and the checks of the input files of the first steps |
+| `argo_workflow.py` | The Argo workflow object and its YAML, and their validation |
+| `argo_shared_runtime.py` | The shared Argo image, conflicts between step requirements, the Argo bundle plan and its helper files |
+| `argo_bundle.py` | Helper files that make an exported Argo bundle self-contained |
+| `run_spec.py` | The engine-neutral run specification (`run-spec.json`, `inlumen.run-spec@4`) |
+| `deployment_agents.py` | The runtime package and Dockerfile of each step |
+| `filesystem_handoff.py`, `filesystem_runtime.py`, `map_runtime.py`, `runtime_environment.py` | Code for the run time of a pipeline: hand-off of files between steps, Parallel Map, and the environment variables that a Task reads |
+| `task_packages.py` | ZIP inspection and validation of Task packages (nothing is run) |
+| `design_from_artifact.py` | A design built from an inLUMEN bundle or an Argo workflow, and the code files of a ZIP that the design agent reads for a design from code |
+
 ## Inside `frontend/src/`
 
 | Folder | Contents |
 |---|---|
 | root | `main.tsx` (start), `App.tsx` (routes and providers), `index.css` (Tailwind theme) |
 | `pages/` | The two routes: `Index.tsx` (the editor page, which holds the editor state) and `NotFound.tsx` |
-| `components/` | React components that draw the interface, grouped by area (`chat/`, `flow/`, `plugins/`, `properties/`, `runs/`, `settings/`, `subpipeline/`, `versions/`); top-level shell parts (`Sidebar.tsx`, `Toolbar.tsx`, `AccountMenu.tsx`, `ErrorBoundary.tsx`) |
+| `components/` | React components that draw the interface, grouped by area (`chat/`, `flow/`, `nodes/` (step icons), `plugins/`, `properties/`, `runs/`, `settings/`, `sidebar/` (library groups), `subpipeline/`, `tutorial/` (the tour), `versions/`); top-level shell parts (`Sidebar.tsx`, `Toolbar.tsx`, `AccountMenu.tsx`, `ErrorBoundary.tsx`) and `libraryItemKeyboard.ts` (the keyboard props of a library item) |
 | `components/ui/` | Generic interface elements (buttons, dialogs, menus) generated with shadcn/ui; no inLUMEN logic |
-| `features/` | Logic and data without rendering, grouped by area (`chat/`, `deployment/`, `flow/`, `nodes/`, `plugins/`, `runs/`, `tutorial/`) |
-| `lib/` | Helpers used by every area: the authenticated `apiFetch`, polling, workspace storage, session errors |
+| `features/` | Logic and data without rendering, grouped by area (`chat/`, `deployment/`, `editor/` (panel layout, theme and preview preferences of the editor page), `flow/`, `nodes/`, `plugins/`, `runs/`, `tutorial/`) |
+| `lib/` | Helpers used by every area: the authenticated `apiFetch` with its time limit for reads, the request reference in error messages (`errorReference.ts`), error text (`errorMessage.ts`), file downloads (`fileDownload.ts`, `useRevokeObjectUrlsOnUnmount.ts`), polling, workspace storage, session errors |
 | `config/` | API base URL and authentication settings read from the build environment |
 | `context/` | React contexts for the signed-in session |
 | `assets/` | Static images bundled into the application |
 | `test-utils/` | Helpers for unit tests only |
+
+`themeContrast.test.ts` at the root checks the contrast of the text colours of
+both themes in `index.css`.
 
 ### `components/` and `features/`
 
@@ -86,17 +115,13 @@ Files that break the rule today:
 
 | File | What breaks the rule |
 |---|---|
-| `features/tutorial/Tutorial.tsx` | A component that draws the tour, in `features/` |
-| `features/nodes/registry/iconRegistry.tsx` | Returns drawn icon elements, in `features/` |
-| `components/Sidebar.tsx` | Calls the API directly (Task package download, Dockerfile and bundle generation, pipeline overview); holds helper functions (lines 73-316) and the `PaletteGroup` component |
-| `components/PaletteGroup.test.tsx` | Tests `PaletteGroup`, which is defined in `Sidebar.tsx`, not in a file of its own |
+| `components/Sidebar.tsx` | Calls the API directly (Task package download, Dockerfile and bundle generation, pipeline overview) |
 | `components/settings/ApplicationLLMSettings.tsx` | Calls the API directly |
-| `pages/Index.tsx` | Calls the chat API directly; holds helper functions (lines 88-228) |
-| `components/flow/FlowCanvas.tsx` | Holds pure helper functions (lines 127-470) before the component |
-| `components/properties/PropertiesPanel.tsx` | Holds pure helper functions (lines 112-250) |
+| `pages/Index.tsx` | Calls the chat API directly |
 | `components/versions/` | One folder for one file (`VersionsPanel.tsx`) |
 
-The line ranges are those of commit `104c00f`.
+The first three need an API client in `features/`; this is planned after
+1.0.0 (see [Moves](#moves)).
 
 ## Inside `packages/agents/src/inlumen/`
 
@@ -118,6 +143,7 @@ The line ranges are those of commit `104c00f`.
 | Frontend, unit | Beside the code: `name.test.ts` or `name.test.tsx` next to `name.ts` or `name.tsx` | `python scripts/run_tests.py --component frontend` (also runs lint, type check and build) |
 | Frontend, browser | `frontend/e2e/` (Playwright; each spec answers the API requests itself, shared helpers are in `frontend/e2e/helpers/`) | `npm run test:e2e` in `frontend/` |
 | Compose files | No test files; the configuration of both stacks is checked | `python scripts/run_tests.py --component compose` |
+| Deployment and backup scripts | `scripts/tests/test_deploy_vm.sh` (runs `deploy_vm.sh` and `backup_vm.sh` against stand-in commands) | `python scripts/run_tests.py --component scripts` |
 
 The load-test tool is in `frontend/loadtest/`, with its own tests in
 `frontend/loadtest/tests/`. A test goes with the code it imports: a test that
@@ -156,7 +182,12 @@ these copies or generated files by hand.
   one. The Project JSON schema (`project.schema.json`) is only in `contracts/v2`.
 - `contracts/<name>-v<major>`: a contract with its own version line, for
   example `task-package-v1` and `plugin-manifest-v1`. These two folders are
-  written by `scripts/sync_shared.py`.
+  written by `scripts/sync_shared.py`, except
+  `task-package-v1/COMPATIBILITY.md` (the rule for changes within version 1)
+  and `task-package-v1/fixtures.json`.
+- `contracts/openapi-v1.json`: a frozen copy of the OpenAPI document of the
+  backend. `backend/tests/test_openapi_compatibility.py` fails when a route or
+  field of `/api/v1` is removed or changed in an incompatible way.
 
 ## Files at the root
 
@@ -174,20 +205,23 @@ these copies or generated files by hand.
 - **A guide** goes in `docs/` and gets a line in the [documentation index](./index.md); a release plan, release notes or a verification record goes in `docs/releases/<version>/`.
 - **Run outputs, model files and local state** are not committed. The ignore rules cover `state/`, `outputs/`, `evals/*/results/` and `evals/*/models/`.
 
-## Planned moves
+## Moves
 
-The plan for the first stable release proposes the moves below. **None of them
-is done yet**, except the move of the release records into `docs/releases/`.
-The top-level folders stay as they are.
+The plan for the first stable release proposed the moves below. The top-level
+folders stay as they are. Each move that is done was made in its own pull
+request, without a change of behaviour.
 
 | Move | Reason | State |
 |---|---|---|
 | Beta release plans, release notes, verification records and evidence → `docs/releases/<version>/` | Guides and release records are different kinds of pages | Done |
-| `docs/release-plan.md` and the plan for the stable release → `docs/releases/` | Same reason; waits until the open pull requests that edit them are merged | Not done |
-| `PaletteGroup` out of `Sidebar.tsx` into `components/sidebar/`, with its test | The test then lies beside its component | Not done |
-| Pure helper functions out of `FlowCanvas.tsx`, `PropertiesPanel.tsx`, `pages/Index.tsx` and `Sidebar.tsx` into modules beside them | Smaller files, no change to component logic | Not done |
-| `backend/export/deployment_artifacts.py` split along its parts (templates, step extraction, Dockerfiles, Argo workflow, Dagster project, run spec), with re-exports so that importers keep their import path | The largest file (about 5,400 lines) | Not done; waits for a decision |
-| `backend/tests/*` → `backend/tests/<area>/` | About 60 test files in one folder | Not done; optional, last |
+| `PaletteGroup` out of `Sidebar.tsx` into `components/sidebar/`, with its test | The test then lies beside its component | Done |
+| Pure helper functions out of `FlowCanvas.tsx`, `PropertiesPanel.tsx`, `pages/Index.tsx` and `Sidebar.tsx` into modules in `features/` and `lib/` (for example `features/flow/graphHistory.ts`, `features/nodes/nodeParameters.ts`, `features/editor/editorPreferences.ts`, `lib/fileDownload.ts`) | Smaller files, no change to component logic | Done |
+| `features/tutorial/Tutorial.tsx` → `components/tutorial/`, `features/nodes/registry/iconRegistry.tsx` → `components/nodes/` | Both draw, so they belong in `components/` | Done |
+| `backend/export/deployment_artifacts.py` split along its parts, with re-exports so that importers keep their import path | The largest file (about 5,400 lines) | Done; see [Inside `backend/export/`](#inside-backendexport) |
+| `docs/release-plan.md` and the plan for the stable release → `docs/releases/` | Same reason as the release records | Planned after 1.0.0 |
+| API clients in `features/` for the direct API calls in `Sidebar.tsx`, `Index.tsx` and `ApplicationLLMSettings.tsx` | The rule for `components/` | Planned after 1.0.0 |
+| `neo4j_api.py` helpers into their own modules, `inlumen_api.py` into blueprints, `FlowCanvas.tsx`, `pages/Index.tsx` and `PropertiesPanel.tsx` into hooks and smaller components | Large files; tests patch these modules, or only browser tests cover them | Planned after 1.0.0 |
+| `backend/tests/*` → `backend/tests/<area>/` | About 80 test files in one folder | Optional, not planned |
 
 Not advised: moving the helpers at the root of `backend/` into a `core/`
 package (imports in about 70 modules and the start command of the image would

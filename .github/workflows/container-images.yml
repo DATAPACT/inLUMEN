@@ -192,18 +192,36 @@ jobs:
           fi
           version="${TAG#v}"
           read -ra images <<< "$IMAGES"
-          # Check all four first, so that a missing image tags none of them.
-          missing=()
+          digest() {  # digest <image reference>: manifest digest, empty if missing
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"' || true
+          }
+          # Check all four first, so that a missing image or a version tag that
+          # already names other images tags none of them.
+          missing=(); moved=(); todo=()
           for image in "${images[@]}"; do
-            if ! docker buildx imagetools inspect "$prefix/$image:$COMMIT_SHA" >/dev/null 2>&1; then
+            source=$(digest "$prefix/$image:$COMMIT_SHA")
+            if [ -z "$source" ]; then
               missing+=("$prefix/$image:$COMMIT_SHA")
+              continue
+            fi
+            current=$(digest "$prefix/$image:$version")
+            if [ -z "$current" ]; then
+              todo+=("$image")
+            elif [ "$current" != "$source" ]; then
+              moved+=("$prefix/$image:$version is $current, commit $COMMIT_SHA is $source")
+            else
+              echo "$prefix/$image:$version already names this commit's image"
             fi
           done
           if [ ${#missing[@]} -gt 0 ]; then
-            echo "::error::No published image for commit $COMMIT_SHA: ${missing[*]}. Container images publishes only commits of main whose Test suite passed. Tag such a commit, or publish it first (manual run of Container images on main)."
+            echo "::error::No published image for commit $COMMIT_SHA: ${missing[*]}. Container images publishes only commits of main whose Test suite passed. Tag such a commit, or wait until its images are published and run this job again."
             exit 1
           fi
-          for image in "${images[@]}"; do
+          if [ ${#moved[@]} -gt 0 ]; then
+            echo "::error::Version $version already names other images: ${moved[*]}. A version tag is never moved; release a new version instead."
+            exit 1
+          fi
+          for image in ${todo[@]+"${todo[@]}"}; do
             # --prefer-index=false copies the manifest as it is, so the version
             # tag has the same digest as the commit tag.
             docker buildx imagetools create --prefer-index=false \

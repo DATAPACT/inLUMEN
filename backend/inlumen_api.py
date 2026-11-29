@@ -23,6 +23,7 @@ import hashlib
 import json
 import logging
 import os
+import traceback
 import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -95,6 +96,7 @@ from auth.node_secrets import (
     clear_node_secrets,
     configured_node_secrets,
     delete_node_secret,
+    missing_node_secrets,
     normalize_parameter_name,
     set_node_secret,
 )
@@ -175,7 +177,7 @@ CHATBOT_CONFIGS_PATH = Path(
 )
 
 app = Flask(__name__)
-from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, log_exception, UpstreamRejected, upstream_detail
+from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, LIBRARY_VALUE_ERRORS, library_error_response, log_exception, mask_credentials, UpstreamRejected, upstream_detail
 install_request_observability(app)
 validate_production_auth_configuration()
 validate_auth_mode_configuration()
@@ -357,6 +359,8 @@ def application_workspaces():
             workspace = create_workspace(
                 principal.user_id, str(_request_json().get("name") or "")
             )
+        except LIBRARY_VALUE_ERRORS as exc:
+            return library_error_response(exc, 400)
         except ValueError as exc:
             return _json_error(400, str(exc))
         except WorkspaceAccessDenied:
@@ -1454,8 +1458,13 @@ def _persist_codegen_run_report(run_report: Any) -> dict[str, Any] | None:
         )
         storage_response.raise_for_status()
     except Exception as exc:
+        # The exception text (storage address, library message) stays in the log.
+        LOGGER.warning(
+            "Could not store a generation run report:\n%s",
+            mask_credentials("".join(traceback.format_exception(type(exc), exc, exc.__traceback__))),
+        )
         warnings = report.get("warnings") if isinstance(report.get("warnings"), list) else []
-        warnings.append(f"Failed to persist generation run report: {exc}")
+        warnings.append("Failed to persist generation run report.")
         report["warnings"] = warnings
     return report
 
@@ -2288,6 +2297,8 @@ def admin_application_llm():
         save_application_llm(config, key.strip(), enabled=payload["enabled"], revision=revision, updated_by=current_principal().user_id)
     except ApplicationLLMConflict as exc:
         return _json_error(409, str(exc))
+    except LIBRARY_VALUE_ERRORS as exc:
+        return library_error_response(exc, 400)
     except ValueError as exc:
         return _json_error(400, str(exc))
     app.logger.info("Shared LLM updated by user=%s revision=%s enabled=%s", current_principal().user_id, revision + 1, payload["enabled"])
@@ -2539,6 +2550,18 @@ def pipeline_runs():
         node_ids = {str(node.get("id")) for node in graph.get("nodes") or [] if isinstance(node, dict)}
         if rerun_from and rerun_from not in node_ids:
             return _json_error(400, f"rerun_from names no step of this pipeline: {rerun_from}")
+        # A step that declares a secret parameter does not run without its
+        # value. A step imported from a bundle is in this state, since a
+        # bundle never holds secret values.
+        missing_secrets = missing_node_secrets(graph)
+        if missing_secrets:
+            steps = "; ".join(f"{item['label']} ({', '.join(item['names'])})" for item in missing_secrets)
+            return _json_error(
+                422,
+                f"Enter the secret parameters of these steps before the run: {steps}. "
+                "Select the step and enter the value in its parameters.",
+                {"missing_secrets": missing_secrets},
+            )
         executable = prepare_dagster_execution_bundle(graph)
         runner_payload = {
             "workspace_id": current_principal().workspace_id,
@@ -2567,6 +2590,8 @@ def pipeline_runs():
         return _pipeline_runner_error_response(exc)
     except DeploymentArtifactValidationError as exc:
         return _json_error(422, str(exc), exc.errors)
+    except LIBRARY_VALUE_ERRORS as exc:
+        return library_error_response(exc, 422)
     except ValueError as exc:
         return _json_error(422, str(exc))
     except Exception as exc:
@@ -2761,6 +2786,13 @@ def pipeline_updated_at():
     return _proxy_response(dispatch_graph_request, "neo4j_get_pipeline_updated_at")
 
 
+@app.route("/api/pipeline/file-check", methods=["POST", "OPTIONS"])
+@require_auth
+def pipeline_file_check():
+    """POST: the files of a graph that are not in the file storage (Neo4j API; reads only)."""
+    return _proxy_response(dispatch_graph_request, "neo4j_check_graph_files")
+
+
 @app.route("/api/pipeline/history/restore", methods=["POST", "OPTIONS"])
 @require_auth
 def pipeline_history_restore():
@@ -2800,6 +2832,13 @@ def pipeline_version_main():
 def pipeline_version_active():
     """POST: set the active pipeline version (Neo4j)."""
     return _proxy_response(dispatch_graph_request, "neo4j_save_pipeline_active_version")
+
+
+@app.route("/api/pipeline/versions/graph", methods=["GET", "OPTIONS"])
+@require_auth
+def pipeline_version_graph():
+    """GET: the stored graph of one pipeline version (Neo4j; reads only)."""
+    return _proxy_response(dispatch_graph_request, "neo4j_get_pipeline_version")
 
 
 @app.route("/api/pipeline/versions/restore", methods=["POST", "OPTIONS"])
@@ -3011,6 +3050,8 @@ def node_secret(node_id: str, parameter_name: str):
         value = _request_json().get("value")
         set_node_secret(node_id, clean_name, value)
         return jsonify({"name": clean_name, "configured": True}), 200
+    except LIBRARY_VALUE_ERRORS as exc:
+        return library_error_response(exc, 422)
     except ValueError as exc:
         return _json_error(422, str(exc))
 
@@ -3359,6 +3400,8 @@ def pipeline_task_packages(action):
         if response.status_code == 409:
             return _json_error(409, "Graph changed during import. Validate the packages again.")
         return _response_from_upstream(response)
+    except LIBRARY_VALUE_ERRORS as exc:
+        return library_error_response(exc, 422)
     except (ArtifactContractError, ValueError, UnicodeError) as exc:
         return _json_error(422, "Invalid Task package", str(exc))
     except Exception as exc:
@@ -3403,6 +3446,8 @@ def pipeline_design_from_artifact():
             return _json_error(400, "Choose a model in Settings before importing a ZIP of code")
         llm_config = llm_config_from_payload({"llm_config": raw_config})
         model_client = select_model_client(llm_config, parallel_tool_calls=False)
+    except LIBRARY_VALUE_ERRORS as exc:
+        return library_error_response(exc, 400)
     except ValueError as exc:
         return _json_error(400, "The model configuration is not valid", str(exc))
     try:
@@ -3482,6 +3527,8 @@ def download_task_packages():
         if len(buffer.getvalue()) > MAX_ARCHIVE:
             return _json_error(413, "Code ZIP exceeds 50 MB")
         return Response(buffer.getvalue(), mimetype="application/zip", headers={"Content-Disposition": 'attachment; filename="pipeline-code.zip"'})
+    except LIBRARY_VALUE_ERRORS as exc:
+        return library_error_response(exc, 422)
     except ValueError as exc:
         # ArtifactContractError and JSONDecodeError are ValueErrors; the text
         # names the Task and the file.
@@ -3992,6 +4039,8 @@ def node_files(node_id: str):
         ):
             try:
                 probe, size_bytes = read_attachment_probe(uploaded.stream)
+            except LIBRARY_VALUE_ERRORS as exc:
+                return library_error_response(exc, 422)
             except (OSError, ValueError) as exc:
                 return _json_error(
                     422,

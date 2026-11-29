@@ -44,13 +44,16 @@ python scripts/run_tests.py --component codegen    # code generation service
 python scripts/run_tests.py --component runner     # pipeline runner
 python scripts/run_tests.py --component frontend   # unit tests, lint, type check, build
 python scripts/run_tests.py --component compose    # both Compose configurations
+python scripts/run_tests.py --component scripts    # deploy and backup scripts (bash)
 ```
 
 It does not run everything that CI runs. Only CI runs the check of the
 generated copies (`python scripts/sync_shared.py --check`, which you can run
-yourself), the browser tests, the dependency audit, the job on graph
-transactions and workspace isolation against a database, and the image
-builds (the development image and the `Container images` workflow).
+yourself), the browser tests, the dependency audits, the Python, workflow and
+shell lint, CodeQL, the job on graph transactions and workspace isolation
+against a database, and the image builds (the development image and the
+`Container images` workflow). The checks of CI are listed in
+[dependency audit and lint](docs/hardening-and-operations.md#dependency-audit-and-lint).
 
 Each component runs with its own virtual environment (`backend/.venv`,
 `packages/agents/.venv`, `codegen/.venv`, `runner/.venv`) when it exists, and
@@ -60,6 +63,50 @@ requests themselves and need no running backend.
 
 Add a test for every change, beside the code it tests; see
 [where tests live](docs/repository-structure.md#where-tests-live).
+
+## Checks that a change must pass
+
+- **No unused code.** The frontend lint (`npm run lint`) fails on an unused
+  variable or import; a name that starts with `_` may stay unused on purpose.
+  The type check (`npm run typecheck`) fails on an unused local or parameter.
+  For Python, CI reports the findings of
+  `ruff check --isolated --select F,E9` (unused or undefined names, syntax
+  errors) on `backend`, `codegen`, `runner`, `packages/agents/src`, `scripts`
+  and `shared`; run it yourself before a pull request.
+- **No `print()` in backend modules.** Backend code logs with the `logging`
+  module (`logging.getLogger(__name__)`). The test
+  `backend/tests/test_storage_graph_logging.py` fails on a `print()` call in
+  any backend module, except the two command-line scripts `dev_runner.py` and
+  `migrate.py`.
+- **Accessibility.** The frontend lint includes the rules of
+  `eslint-plugin-jsx-a11y`. The browser tests run axe on the editor, the
+  dialogs and the tour (`frontend/e2e/accessibility.spec.ts`).
+- **Colour contrast.** `frontend/src/themeContrast.test.ts` reads the colour
+  tokens of both themes from `frontend/src/index.css` and fails when a text
+  colour has a contrast below 4.5:1 with its background. A new pairing of
+  text and background colours gets a line in that test.
+- **Dependencies.** A new Python dependency goes into the lock file of its
+  component; CI fails on a known advisory in `backend/requirements.lock`,
+  `codegen/uv.lock` or `runner/uv.lock`, and on an advisory in a production
+  dependency of the frontend.
+
+## Comments and docstrings
+
+- Every module starts with a docstring that says what it is for. Every public
+  function, class and method has a docstring that says what it does, what it
+  returns and what it raises, when that is not clear from its name and type
+  hints. TypeScript exports get a `/** ... */` comment on the same terms.
+- A comment says why the code does something, not what the next line does.
+  Remove a comment that no longer matches the code.
+- Three files keep their text as it is, because the text is copied into
+  generated pipelines and bundles: `backend/plugins/adapter_runtime.py`, the
+  shipped part of `backend/export/filesystem_handoff.py`, and
+  `packages/agents/src/inlumen/contracts/artifact_runtime.py`. The pydantic
+  models of `packages/agents/src/inlumen/codegen/schemas.py` use `#` comments,
+  because a docstring would enter the OpenAPI document.
+- A pull request that changes only comments or docstrings changes no code.
+  Show this by comparing the syntax tree of each changed Python file, without
+  docstrings, before and after (`ast.dump`).
 
 ## Shared files and generated copies
 

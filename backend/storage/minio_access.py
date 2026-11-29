@@ -145,6 +145,25 @@ def read_object_bytes(bucket_name, object_name, prefix = None, version_id=None, 
         response.close()
         response.release_conn()
 
+
+MISSING_OBJECT_CODES = {"NoSuchKey", "NoSuchBucket", "NoSuchObject"}
+
+
+def object_exists(bucket_name, object_name):
+    '''
+        True when the object is stored, False when it or its bucket is missing.
+
+        Other storage errors are raised.
+    '''
+    main()
+    try:
+        client.stat_object(bucket_name, object_name)
+    except S3Error as exc:
+        if exc.code in MISSING_OBJECT_CODES:
+            return False
+        raise
+    return True
+
 def download_last_object(bucket_name, file_path, prefix = None, version_id=None):
     '''
         Download the most recently modified object in the bucket into the directory ``file_path``.

@@ -67,7 +67,14 @@ Keycloak user therefore does not move or duplicate their data.
 The production Compose file fails closed: it always sets `AUTH_ENABLED=true`,
 requires Keycloak and database settings, serves a compiled frontend through
 Nginx, runs the backend with Gunicorn, publishes no origin ports, and exposes
-only the frontend to Cloudflare Tunnel over the private Compose network.
+only the frontend to Cloudflare Tunnel over the private Compose network. It
+sets `CORS_ALLOWED_ORIGINS` of the backend to `INLUMEN_PUBLIC_URL`, so only
+the public address of the frontend may call the API from a browser.
+
+The `migrate` service records the schema version of the database in the
+table `schema_version` and applies the missing steps; see
+[Migrations](migrations/README.md). Its log ends with
+`inLUMEN database schema is ready (this release knows version N)`.
 
 ## Application-provided LLM
 
@@ -244,7 +251,13 @@ overrides and set `INLUMEN_APP_PULL_POLICY=always`.
 
 The `Container images` workflow (`.github/workflows/container-images.yml`)
 publishes these images to GHCR after the Test suite passes for a push to
-`main`. Each image is tagged with the full commit SHA and with `main`:
+`main`. Each image is tagged with the full commit SHA and with `main`. When a
+release tag `v<version>` is pushed (for example `v1.0.0`), the job
+**Release tags** adds the tag `<version>` (`1.0.0`) to the four images that
+were already published for the tagged commit, with the same digest. It
+builds nothing; if one of the four images of that commit is missing, it tags
+none of them. A version tag is never moved: if it already names other images,
+the job fails, and a new version must be released instead.
 
 | Compose setting | Image |
 |---|---|
@@ -253,8 +266,9 @@ publishes these images to GHCR after the Test suite passes for a push to
 | `INLUMEN_RUNNER_IMAGE` | `ghcr.io/datapact/inlumen-runner-service` |
 | `INLUMEN_FRONTEND_IMAGE` | `ghcr.io/datapact/inlumen-frontend` |
 
-Deploy a specific commit tag rather than `main`, so that a restart cannot
-silently change versions and a rollback is a change of tag. On pull requests
+Deploy a specific commit or release tag rather than `main`, so that a
+restart cannot silently change versions and a rollback is a change of tag.
+The automated deploy below uses the commit tags. On pull requests
 that change Dockerfiles or dependency locks, the workflow only checks that the
 images build.
 
@@ -300,18 +314,41 @@ step. The `production` GitHub environment only accepts `main`. The job runs
 `scripts/deploy_vm.sh` on a self-hosted runner on the VM (label `inlumen-vm`).
 The script:
 
-1. Pulls the commit's images while the current version keeps running.
-2. Checks out the commit and starts it. Compose runs `migrate` first. Only the
+1. Creates the Docker network for plugin tools on a private address if it
+   does not exist (`INLUMEN_RUN_TOOL_NETWORK` in `.env.production`, default
+   `inlumen_tools`, a plain bridge network; see
+   [Plugins](plugins.md#tools-on-a-private-address)). A failed
+   `docker network create` is only logged; a value that is not a plain network
+   name stops the deploy before anything changes.
+2. Pulls the commit's images while the current version keeps running.
+3. Checks out the commit and starts it. Compose runs `migrate` first. Only the
    application containers restart; Postgres, Neo4j and MinIO keep running.
-3. Waits until backend, codegen, runner and frontend are healthy, run the
+4. Waits until backend, codegen, runner and frontend are healthy, run the
    expected images, and the public `/healthz` answers.
-4. If any of this fails, checks out the previous commit with its previous
+5. If any of this fails, checks out the previous commit with its previous
    images and starts it again.
 
-The deploy takes no backup, so that it stays short. The rollback restores code
-and images, not data: if a migration ran before the failure, restore the
-database from the latest weekly backup. Before merging a risky migration, run
-`scripts/backup_vm.sh` by hand.
+The deploy takes no backup, so that it stays short. Backups are the weekly
+ones (see [Weekly backups](#weekly-backups)); before merging a risky
+migration, run `scripts/backup_vm.sh` by hand on the VM. The rollback restores
+code and images, not data: it does not undo a schema step. If a migration ran
+before the failure, the older release keeps working on the newer schema (every
+1.x step only adds; see [Migrations](migrations/README.md#the-rule-for-1x)).
+To go back to the data before the migration, restore the last backup.
+
+Each step of the deploy has a time limit, so that the deploy ends within the
+60 minutes of the Deploy job: waiting for the lock 15 minutes, pulling
+10 minutes, health checks 10 minutes (and 10 more for the health checks of a
+rollback). If the deploy waited 15 minutes for a
+running backup or deploy, it stops without changes; run the Deploy workflow
+again. If the job is cancelled after the new version was started, the previous
+version is put back without waiting for its health checks; check it with
+`docker compose -p inlumen ps`.
+
+The deploy runs no schema check. To see beforehand whether a deploy will apply
+a schema step, ask the new backend image by hand with `migrate.py --pending`
+(it only reads; exit code 0 none pending, 3 pending, 1 database not readable).
+The command is in the header of `scripts/deploy_vm.sh`.
 
 The chosen images are written to `.env.deploy` beside `.env.production`;
 Compose must read both, in that order, for manual commands to use the same
@@ -333,8 +370,10 @@ snapshot of the Postgres database (`pg_dump`, no downtime), the Neo4j data
 (Neo4j is stopped for the few seconds of the copy), MinIO, the runner
 artifacts and `.env.production`. restic stores only data it has not stored
 before, so weekly runs are small, and every snapshot restores in full. It
-keeps 8 weekly and 6 monthly snapshots. Deploys and backups share a lock, so
-they never run at the same time.
+keeps 8 weekly and 6 monthly snapshots (`INLUMEN_BACKUP_KEEP_WEEKLY`,
+`INLUMEN_BACKUP_KEEP_MONTHLY`). Deploys and backups share a lock, so they
+never run at the same time. The deploy itself takes no backup: before a risky
+migration, run `scripts/backup_vm.sh` by hand.
 
 Setup on the VM, once:
 
@@ -347,14 +386,25 @@ chmod 600 ~/.config/inlumen-backup/restic-password
 ```
 
 Replace `/path/to/inLUMEN` with the folder of the checkout on the VM. Cron
-expands `$HOME` when the job runs.
+expands `$HOME` when the job runs. Run the script once by hand with `--init`
+after this setup: only a run with `--init` creates the repository.
+
+```sh
+/path/to/inLUMEN/scripts/backup_vm.sh --init   # first run creates the repository
+```
+
+If the password file exists but the repository folder does not, the script
+stops with "Repository ... does not exist, but the password file does". It
+does not create a second, empty repository: this usually means another user,
+another `$HOME` or a wrong `INLUMEN_RESTIC_REPO`.
 
 Store a copy of the password outside the VM. Without it the backups cannot be
 read. The repository (`~/backups/inlumen-restic`) is on the same disk as the
 data, so it protects against mistakes and bad migrations, not against losing
 the VM; copy it elsewhere for that (restic also supports S3 and SFTP).
 
-To restore, list the snapshots and restore one into a new directory:
+A restore from these backups has not been carried out on the reference VM
+yet. To restore, list the snapshots and restore one into a new directory:
 
 ```sh
 R="docker run --rm -i -e RESTIC_REPOSITORY=/repo -e RESTIC_PASSWORD_FILE=/pw \

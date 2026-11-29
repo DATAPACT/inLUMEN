@@ -152,8 +152,9 @@ What stops that today:
      because those names come from ServiceCraft's contract.
 
 7. **Versioning and installation.**
-   - The package is versioned with inLUMEN releases, e.g. `1.0.0b6` for
-     `v1.0.0-beta.6`.
+   - The package is versioned with inLUMEN releases, in the form of PEP 440:
+     `1.0.0b6` for `v1.0.0-beta.6`, `1.0.0rc1` for `v1.0.0-rc.1`, `1.0.0` for
+     `v1.0.0`.
    - Consumers install from a release tag, not a branch:
      `pip install "inlumen-agents[design,codegen] @ git+https://github.com/DATAPACT/inLUMEN@v1.0.0-beta.6#subdirectory=packages/agents"`.
      No git submodules.

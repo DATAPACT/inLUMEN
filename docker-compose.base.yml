@@ -105,6 +105,10 @@ services:
       CODEGEN_PIPELINE_CACHE_MAX_ENTRIES: ${CODEGEN_PIPELINE_CACHE_MAX_ENTRIES:-32}
       CODEGEN_ALLOW_DETERMINISTIC_FALLBACK: 'false'
       CODEGEN_DEPENDENCY_INSTALL_TIMEOUT_SECONDS: ${CODEGEN_DEPENDENCY_INSTALL_TIMEOUT_SECONDS:-600}
+      # User (uid:gid) of the containers that run generated code. Empty means
+      # not set: the service picks the user (inlumen.codegen.sandbox in
+      # packages/agents).
+      CODEGEN_SANDBOX_USER: ${CODEGEN_SANDBOX_USER:-}
       # Dagster workers create persistent per-workspace caches on demand.
       INLUMEN_MODEL_STORE_VOLUME: ${INLUMEN_MODEL_STORE_VOLUME:-inlumen_model_store}
       # Runs join this Docker network when it exists; see docs/plugins.md.

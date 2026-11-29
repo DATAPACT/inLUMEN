@@ -278,7 +278,7 @@ def current_version(connection) -> int:
 
 
 def recorded_version(connection) -> int:
-    """Recorded version, or 0 when the table ``schema_version`` does not exist.
+    """Return the recorded version, or 0 when ``schema_version`` does not exist.
 
     Unlike :func:`apply_pending`, this does not create the table.
     """
@@ -293,12 +293,11 @@ def pending_versions(
     *,
     lock_timeout_seconds: int = LOCK_TIMEOUT_SECONDS,
 ) -> list[int]:
-    """Numbers of the steps that the database does not have yet.
+    """Return the numbers of the steps that the database does not have yet.
 
     Reads only: the transaction is read-only and is rolled back. A database
     without ``schema_version`` (before the first migration) has every step
-    pending. ``scripts/deploy_vm.sh`` uses this to decide whether to take a
-    backup before the migration.
+    pending. ``migrate.py --pending`` reports it to an operator.
     """
     if engine.dialect.name != "postgresql":
         raise SchemaVersionError("Schema migrations need PostgreSQL (DATABASE_URL).")
