@@ -55,6 +55,8 @@ class MigrationLockTimeout(SchemaVersionError):
 
 @dataclass(frozen=True)
 class Step:
+    """One numbered schema step; ``apply`` runs its statements on a connection."""
+
     version: int
     description: str
     apply: Callable[[object], None]
@@ -222,7 +224,10 @@ STEPS: tuple[Step, ...] = (
 
 
 def validate_steps(steps: Sequence[Step]) -> None:
-    """Steps must be numbered 1, 2, 3, ... in list order, without gaps."""
+    """Raise SchemaVersionError unless steps are numbered 1, 2, 3, ... in order.
+
+    Each step also needs a non-empty description.
+    """
     for position, step in enumerate(steps, start=1):
         if step.version != position:
             raise SchemaVersionError(
@@ -234,6 +239,7 @@ def validate_steps(steps: Sequence[Step]) -> None:
 
 
 def latest_version(steps: Sequence[Step] = STEPS) -> int:
+    """Return the highest step number after checking the steps."""
     validate_steps(steps)
     return len(steps)
 
@@ -251,6 +257,7 @@ def pending_steps(steps: Sequence[Step], current_version: int) -> list[Step]:
 
 
 def newer_database_warning(database_version: int, code_version: int) -> str:
+    """Return the text printed when the database is newer than this release."""
     return (
         f"WARNING: the database has schema version {database_version}, but this "
         f"inLUMEN release knows only versions up to {code_version}. This happens "
@@ -260,6 +267,10 @@ def newer_database_warning(database_version: int, code_version: int) -> str:
 
 
 def current_version(connection) -> int:
+    """Return the highest recorded version, or 0 when ``schema_version`` is empty.
+
+    The table must exist; apply_pending creates it first.
+    """
     value = connection.execute(text("SELECT COALESCE(MAX(version), 0) FROM schema_version")).scalar_one()
     return int(value)
 
@@ -308,7 +319,12 @@ def migrate(
     lock_timeout_seconds: int = LOCK_TIMEOUT_SECONDS,
     warn: Callable[[str], None] | None = None,
 ) -> list[int]:
-    """Bring a PostgreSQL database to the latest version in one transaction."""
+    """Bring a PostgreSQL database to the latest version in one transaction.
+
+    Returns the numbers of the applied steps. Raises SchemaVersionError for a
+    database that is not PostgreSQL and MigrationLockTimeout when a lock wait
+    exceeds ``lock_timeout_seconds``; other database errors propagate.
+    """
     if engine.dialect.name != "postgresql":
         raise SchemaVersionError("Schema migrations need PostgreSQL (DATABASE_URL).")
     try:

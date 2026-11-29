@@ -1,4 +1,10 @@
-"""Bounded ZIP inspection and graph-aware Task package validation (no execution)."""
+"""Bounded ZIP inspection and graph-aware Task package validation (no execution).
+
+Uploaded code is only parsed, never run. Package rules come from
+inlumen.contracts.task_package_contract and connection checks from
+inlumen.contracts.artifact_runtime. inlumen_api calls this module for the
+Task package import and export routes; it touches no storage or graph itself.
+"""
 import hashlib
 import io
 import re
@@ -26,6 +32,13 @@ def task_package_folder(node_id, label):
 
 
 def read_packages(data):
+    """Split ZIP bytes into Task packages, one per folder that holds a main.py.
+
+    Returns ``{folder: {relative path: bytes}}``; the folder is ``"."`` for a
+    package at the ZIP root. Raises ArtifactContractError for archives of 50 MB
+    or more, more than 4096 entries, over 200 MB expanded, unsafe paths, links,
+    encrypted entries, platform-generated files, or no main.py.
+    """
     if len(data) >= MAX_ARCHIVE:
         raise ArtifactContractError('ZIP must be smaller than 50 MB')
     files, total = {}, 0
@@ -73,6 +86,15 @@ def read_packages(data):
 
 
 def inspect_packages(data, graph, mappings=None):
+    """Match each package of a ZIP to a Task of ``graph`` and validate it.
+
+    A package goes to the Task named in ``mappings`` (folder to node id), else
+    to the id after ``--`` in its folder name, else to a Task with a matching
+    label. Each package is then checked alone, against the connections of
+    its Task and of the Tasks fed by it, and for requirement conflicts across
+    packages. Returns ``(report, packages)``; problems are listed in the
+    report, and only ZIP and mapping errors raise ArtifactContractError.
+    """
     packages = read_packages(data)
     nodes = {str(n['id']): n for n in graph.get('nodes', []) if str(n.get('data', {}).get('type', '')).lower() == 'task'}
     mappings = mappings or {}
@@ -112,6 +134,8 @@ def inspect_packages(data, graph, mappings=None):
             for issue in getattr(exc, 'errors', [exc]):
                 item['errors'].append({'task': folder, 'filename': 'inlumen.task.json', 'message': str(issue), **getattr(issue, 'details', {})})
         checked.append(item)
+    # Connection checks: contracts of the graph's generated artifacts, a
+    # single-file Source's file, then the uploaded packages, in that order.
     contracts = {str(n['id']): (n.get('data', {}).get('generated_artifact') or {}).get('data_contract', {}) for n in graph.get('nodes', [])}
     for node in graph.get('nodes', []):
         source_data = node.get('data', {})

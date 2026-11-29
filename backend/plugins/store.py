@@ -11,6 +11,10 @@ tool owner tells us about their API:
 
 Plugins are available to every workspace. Deployments use the definition that
 is active when the bundle is built.
+
+The ``installed_plugins`` table lives in the same database as
+auth.node_secrets (DATABASE_URL, or its SQLite file). Reads are cached for
+CACHE_TTL_SECONDS; when the database is down, only built-in plugins are listed.
 """
 from __future__ import annotations
 
@@ -107,6 +111,7 @@ def _rows() -> list[dict[str, Any]]:
 
 
 def plugin_dir() -> Path:
+    """Return the folder of built-in ``*.plugin.json`` files (INLUMEN_PLUGIN_DIR or ./manifests)."""
     configured = os.getenv("INLUMEN_PLUGIN_DIR", "").strip()
     return Path(configured) if configured else Path(__file__).with_name("manifests")
 
@@ -150,10 +155,15 @@ def _all_rows() -> list[dict[str, Any]]:
 
 
 def list_installed_plugins() -> list[dict[str, Any]]:
+    """Return copies of all plugin rows sorted by id; database rows override built-in ones.
+
+    Each row has id, version, source, installed_by, installed_at and manifest.
+    """
     return [dict(row) for row in _all_rows()]
 
 
 def get_installed_plugin(plugin_id: str) -> dict[str, Any] | None:
+    """Return a copy of one plugin row (id matched case-insensitively), or None."""
     wanted = str(plugin_id or "").strip().lower()
     for row in _all_rows():
         if row["id"] == wanted:
@@ -162,17 +172,22 @@ def get_installed_plugin(plugin_id: str) -> dict[str, Any] | None:
 
 
 def is_builtin_plugin(plugin_id: str) -> bool:
+    """True when a valid built-in file defines this plugin id."""
     wanted = str(plugin_id or "").strip().lower()
     return any(row["id"] == wanted for row in _builtin_rows())
 
 
 def get_installed_manifest(plugin_id: str) -> dict[str, Any] | None:
+    """Return the active manifest of a plugin, or None when it is not installed."""
     row = get_installed_plugin(plugin_id)
     return row["manifest"] if row else None
 
 
 def install_plugin(manifest: Any, *, installed_by: str, source: str = MANUAL_SOURCE) -> dict[str, Any]:
-    """Add or update an administrator-defined plugin. Validated again on write."""
+    """Add or update an administrator-defined plugin. Validated again on write.
+
+    Raises PluginManifestError for an invalid manifest. Returns the stored row.
+    """
     normalized = validate_plugin_manifest(manifest)
     values = {
         "plugin_id": normalized["id"],
@@ -197,7 +212,10 @@ def install_plugin(manifest: Any, *, installed_by: str, source: str = MANUAL_SOU
 
 
 def uninstall_plugin(plugin_id: str) -> bool:
-    """Remove an administrator-defined plugin (built-in files stay)."""
+    """Remove an administrator-defined plugin (built-in files stay).
+
+    Returns True when a database row was deleted.
+    """
     with _engine().begin() as connection:
         result = connection.execute(
             text("DELETE FROM installed_plugins WHERE plugin_id=:plugin_id"),

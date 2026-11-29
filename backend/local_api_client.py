@@ -1,3 +1,12 @@
+"""In-process calls from the gateway to the graph and object Flask apps.
+
+``dispatch_flask_request`` sends a request through Flask's test client, so no
+network socket is used. graph.graph_client and storage.object_client use it,
+and inlumen_api turns the returned LocalApiResponse into a Flask response.
+Internal capabilities from auth.auth_middleware (workspace override, preview
+cleanup, query capability) are passed in the WSGI environ, where an outside
+HTTP client cannot set them.
+"""
 from __future__ import annotations
 
 import json
@@ -15,27 +24,35 @@ from auth.auth_middleware import (
 
 
 class LocalApiHTTPError(RuntimeError):
+    """Raised by LocalApiResponse.raise_for_status for a status of 400 or more."""
+
     pass
 
 
 @dataclass(frozen=True)
 class LocalApiResponse:
+    """Status, headers and body of an in-process response, with a small requests-like API."""
+
     content: bytes
     status_code: int
     headers: dict[str, str]
 
     @property
     def ok(self) -> bool:
+        """True for a status from 200 to 399."""
         return 200 <= self.status_code < 400
 
     @property
     def text(self) -> str:
+        """The body decoded as UTF-8; invalid bytes are replaced."""
         return self.content.decode("utf-8", errors="replace")
 
     def json(self) -> Any:
+        """The body parsed as JSON; raises ValueError when it is not JSON."""
         return json.loads(self.text)
 
     def raise_for_status(self) -> None:
+        """Raise LocalApiHTTPError with status and body text when the status is not ok."""
         if not self.ok:
             raise LocalApiHTTPError(f"{self.status_code} - {self.text}")
 
@@ -55,6 +72,14 @@ def dispatch_flask_request(
     internal_workspace_id: str | None = None,
     preview_cleanup: bool = False,
 ) -> LocalApiResponse:
+    """Send one request to ``app`` through its test client and return the response.
+
+    The body is taken from the first given of ``json_payload``, ``files`` (sent
+    as multipart together with ``form``), ``form`` and ``data``. File values may
+    be (filename, stream[, mimetype]) tuples; their streams are rewound first.
+    ``internal_workspace_id`` and ``preview_cleanup`` set the internal
+    capabilities that auth.auth_middleware checks in the target app.
+    """
     request_kwargs: dict[str, Any] = {
         "path": f"/{backend_path.lstrip('/')}",
         "method": method,

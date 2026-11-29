@@ -1,3 +1,10 @@
+"""Flask routes for the chat history of the pipeline editor.
+
+Reads and clears the caller's active conversation and records the user's
+decision on a preview proposal. Data comes from chat.conversations; clearing
+also deletes the agent state in chat.chat_state. Responses are sent with
+``Cache-Control: private, no-store``.
+"""
 from flask import Blueprint, jsonify, request
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -8,24 +15,35 @@ from graph.graph_client import record_applied_preview_tool_calls
 
 
 def create_chat_blueprint():
+    """Create the ``chat_history`` blueprint with its error handlers."""
     blueprint = Blueprint("chat_history", __name__)
 
     @blueprint.errorhandler(ConversationError)
     def conflict(error):
+        """Return a ConversationError as JSON with its own status and code."""
         return jsonify({"error": str(error), "code": error.code}), error.status
 
     @blueprint.errorhandler(SQLAlchemyError)
     def unavailable(_error):
+        """Return 503 when the conversation database fails."""
         return jsonify({"error": "Conversation history is temporarily unavailable."}), 503
 
     @blueprint.after_request
     def private(response):
+        """Forbid shared caches from keeping chat responses."""
         response.headers["Cache-Control"] = "private, no-store"
         return response
 
     @blueprint.route("/api/chat/conversation", methods=["GET", "DELETE", "OPTIONS"])
     @require_auth
     def active_conversation():
+        """Read a page of the caller's active conversation, or clear it (DELETE).
+
+        Requires auth; scoped to the caller's workspace and user. GET takes
+        ``after`` (revision), ``before`` (sequence) and ``limit`` (1 to 100)
+        and returns 400 for invalid values. DELETE also deletes the agent
+        state of the cleared conversation.
+        """
         if request.method == "OPTIONS":
             return "", 200
         store, scope = conversation_store(), chat_scope()
@@ -49,6 +67,12 @@ def create_chat_blueprint():
     @blueprint.route("/api/chat/messages/<message_id>", methods=["PATCH", "OPTIONS"])
     @require_auth
     def update_message(message_id):
+        """Mark a message's preview proposal ``applied`` or ``discarded``.
+
+        Requires auth. The first time a proposal is applied, its tool calls
+        are written to the pipeline history through the graph API; a failure
+        there is only logged.
+        """
         if request.method == "OPTIONS":
             return "", 200
         payload = request.get_json(silent=True) or {}

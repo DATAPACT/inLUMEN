@@ -1,3 +1,14 @@
+"""Versioned public API of the gateway (/api/v1), its OpenAPI document and Swagger UI.
+
+inlumen_api registers the blueprint from ``create_public_api_blueprint``.
+Errors have the form {"error": {"code", "message"[, "details"]}}; flask_setup
+reuses ``_error_response`` for errors under /api/v1 that no blueprint handler
+sees. The OpenAPI document is a hand-written dictionary (build_openapi_schema);
+no docstring is read at run time. Pipelines and versions are read from and
+written to the graph app in-process through graph.graph_client; signed file
+URLs come from MinIO through storage.minio_gateway. Importing the module calls
+``logging.basicConfig``.
+"""
 from __future__ import annotations
 
 import functools
@@ -47,6 +58,8 @@ ID_PATTERN = re.compile(r"^[A-Za-z0-9_.:-]{1,160}$")
 
 
 class ApiError(Exception):
+    """An error that the blueprint answers with ``status_code`` and the public error body."""
+
     def __init__(
         self,
         status_code: int,
@@ -67,10 +80,18 @@ def create_public_api_blueprint(
     *,
     check_upstreams: bool = False,
 ) -> Blueprint:
+    """Build the blueprint with the /api/v1 routes, /health, /ready, /docs and /openapi.json.
+
+    The base URL arguments are passed on to graph.graph_client, which ignores
+    them. With ``check_upstreams`` /ready also checks the graph app (and the
+    object app when ``object_api_base_url`` is set). Routes under /api/v1 and
+    /openapi.json need api_auth_required; OPTIONS answers an empty 200.
+    """
     public_api = Blueprint("public_api", __name__)
 
     @public_api.after_request
     def log_public_api_response(response):
+        """Log method, path and status of every blueprint response as one JSON line."""
         _log_event(
             "public_api_request",
             method=request.method,
@@ -81,6 +102,7 @@ def create_public_api_blueprint(
 
     @public_api.errorhandler(ApiError)
     def handle_api_error(error: ApiError):
+        """Answer an ApiError with its status and the public error body."""
         return _error_response(
             error.status_code,
             error.code,
@@ -90,6 +112,7 @@ def create_public_api_blueprint(
 
     @public_api.errorhandler(Exception)
     def handle_unexpected_error(error: Exception):
+        """Log the exception type only and answer 500 "internal_error"."""
         _log_event(
             "public_api_unhandled_error",
             path=request.path,
@@ -99,10 +122,16 @@ def create_public_api_blueprint(
 
     @public_api.route("/health", methods=["GET"])
     def health():
+        """GET: answer 200 {"status": "ok"} without authentication."""
         return jsonify({"status": "ok"}), 200
 
     @public_api.route("/ready", methods=["GET"])
     def readiness():
+        """GET: report the auth configuration (and upstreams if checked); 503 when not ready.
+
+        Not authenticated. Ready means the Keycloak JWKS URL or the static
+        API_AUTH_TOKEN is configured, depending on AUTH_ENABLED.
+        """
         auth_checks = _auth_readiness_checks()
         checks = dict(auth_checks)
         upstream_checks: dict[str, str] = {}
@@ -125,6 +154,7 @@ def create_public_api_blueprint(
     @public_api.route("/docs", methods=["GET"])
     @public_api.route("/swagger", methods=["GET"])
     def swagger_ui():
+        """GET: serve the Swagger UI page; it loads its assets from unpkg.com."""
         response = make_response(SWAGGER_UI_HTML, 200)
         response.headers["Content-Type"] = "text/html; charset=utf-8"
         return response
@@ -132,6 +162,7 @@ def create_public_api_blueprint(
     @public_api.route("/openapi.json", methods=["GET", "OPTIONS"])
     @api_auth_required
     def openapi_json():
+        """GET: return the OpenAPI document (authenticated)."""
         if request.method == "OPTIONS":
             return _preflight_response()
         return jsonify(build_openapi_schema())
@@ -139,6 +170,7 @@ def create_public_api_blueprint(
     @public_api.route("/api/v1/pipelines", methods=["GET", "OPTIONS"])
     @api_auth_required
     def list_pipelines():
+        """GET: list the workspace pipeline; the list has at most one entry."""
         if request.method == "OPTIONS":
             return _preflight_response()
         graph = _load_pipeline_graph(neo4j_api_base_url)
@@ -148,6 +180,10 @@ def create_public_api_blueprint(
     @public_api.route("/api/v1/pipelines", methods=["POST", "OPTIONS"])
     @api_auth_required
     def create_pipeline():
+        """POST: set the pipeline overview (name, label, description, version); answers 201.
+
+        Writes to the graph app. Unknown fields or bad values give 422.
+        """
         if request.method == "OPTIONS":
             return _preflight_response()
         payload = _validate_pipeline_create_request(_json_body())
@@ -157,6 +193,7 @@ def create_public_api_blueprint(
     @public_api.route("/api/v1/pipelines/<pipeline_id>", methods=["GET", "OPTIONS"])
     @api_auth_required
     def get_pipeline(pipeline_id: str):
+        """GET: return the pipeline summary and its current graph; 404 if the id does not match."""
         if request.method == "OPTIONS":
             return _preflight_response()
         requested_id = _validate_id("pipeline_id", pipeline_id)
@@ -169,6 +206,7 @@ def create_public_api_blueprint(
     @public_api.route("/api/v1/pipelines/<pipeline_id>/versions", methods=["GET", "OPTIONS"])
     @api_auth_required
     def list_pipeline_versions(pipeline_id: str):
+        """GET: list the saved versions, or only the active graph when none is saved."""
         if request.method == "OPTIONS":
             return _preflight_response()
         requested_id = _validate_id("pipeline_id", pipeline_id)
@@ -187,6 +225,7 @@ def create_public_api_blueprint(
     @public_api.route("/api/v1/pipelines/<pipeline_id>/artifacts/dockerfiles", methods=["GET", "OPTIONS"])
     @api_auth_required
     def get_pipeline_dockerfiles(pipeline_id: str):
+        """GET: return generated Dockerfiles and guardrails for the active graph; 422 on failure."""
         if request.method == "OPTIONS":
             return _preflight_response()
         graph, pipeline = _pipeline_graph_or_404(neo4j_api_base_url, pipeline_id)
@@ -202,6 +241,7 @@ def create_public_api_blueprint(
     @public_api.route("/api/v1/pipelines/<pipeline_id>/artifacts/argo-workflow.yaml", methods=["GET", "OPTIONS"])
     @api_auth_required
     def get_pipeline_argo_workflow_yaml(pipeline_id: str):
+        """GET: return Argo Workflow YAML for the active graph; 422 on failure."""
         if request.method == "OPTIONS":
             return _preflight_response()
         graph, _pipeline = _pipeline_graph_or_404(neo4j_api_base_url, pipeline_id)
@@ -213,6 +253,7 @@ def create_public_api_blueprint(
     @public_api.route("/api/v1/pipelines/<pipeline_id>/artifacts/argo-bundle.zip", methods=["GET", "OPTIONS"])
     @api_auth_required
     def get_pipeline_argo_bundle_zip(pipeline_id: str):
+        """GET: return the Argo deployment bundle of the active graph as a ZIP download."""
         if request.method == "OPTIONS":
             return _preflight_response()
         graph, pipeline = _pipeline_graph_or_404(neo4j_api_base_url, pipeline_id)
@@ -224,6 +265,7 @@ def create_public_api_blueprint(
     )
     @api_auth_required
     def get_pipeline_version_dockerfiles(pipeline_id: str, version_id: str):
+        """GET: return generated Dockerfiles and guardrails for one saved version."""
         if request.method == "OPTIONS":
             return _preflight_response()
         graph, pipeline, version = _pipeline_version_graph_or_404(
@@ -247,6 +289,7 @@ def create_public_api_blueprint(
     )
     @api_auth_required
     def get_pipeline_version_argo_workflow_yaml(pipeline_id: str, version_id: str):
+        """GET: return Argo Workflow YAML for one saved version."""
         if request.method == "OPTIONS":
             return _preflight_response()
         graph, _pipeline, _version = _pipeline_version_graph_or_404(
@@ -265,6 +308,7 @@ def create_public_api_blueprint(
     )
     @api_auth_required
     def get_pipeline_version_argo_bundle_zip(pipeline_id: str, version_id: str):
+        """GET: return the Argo deployment bundle of one saved version as a ZIP download."""
         if request.method == "OPTIONS":
             return _preflight_response()
         graph, pipeline, version = _pipeline_version_graph_or_404(
@@ -281,6 +325,11 @@ def create_public_api_blueprint(
     @public_api.route("/api/v1/workflows", methods=["GET", "OPTIONS"])
     @api_auth_required
     def list_workflows():
+        """GET: list one workflow per pipeline version.
+
+        With ``include_download_urls=true`` each entry has signed MinIO URLs
+        for the node files, valid SIGNED_URL_EXPIRES_SECONDS seconds.
+        """
         if request.method == "OPTIONS":
             return _preflight_response()
         include_urls = _bool_query("include_download_urls", default=False)
@@ -290,6 +339,7 @@ def create_public_api_blueprint(
     @public_api.route("/api/v1/workflows/versions", methods=["GET", "OPTIONS"])
     @api_auth_required
     def list_workflow_versions():
+        """GET: list the version fields of every workflow, without download URLs."""
         if request.method == "OPTIONS":
             return _preflight_response()
         workflows = _list_workflows(neo4j_api_base_url, include_download_urls=False)
@@ -367,6 +417,14 @@ def _keycloak_public_error_code(error_name: str, status_code: int) -> str:
 
 
 def api_auth_required(route_handler):
+    """Route decorator for the public API; OPTIONS requests pass without checks.
+
+    With AUTH_ENABLED it validates the Keycloak token, resolves the workspace
+    from the workspace header (404 if not a member, 503 if the store fails) and
+    checks the role with auth.permissions (403). Without it the Bearer token
+    must equal API_AUTH_TOKEN (401 missing, 403 wrong, 500 if unset) and the
+    local principal is used. Sets ``g.inlumen_principal``.
+    """
     @functools.wraps(route_handler)
     def decorated(*args, **kwargs):
         if request.method == "OPTIONS":
@@ -567,6 +625,12 @@ def _create_pipeline(
     neo4j_api_base_url: str | None,
     payload: dict[str, str],
 ) -> dict[str, Any]:
+    """Write the pipeline overview to the graph app and return the new pipeline summary.
+
+    Graph errors give ApiError 500; a graph 4xx gives 400, 404 or 422. When the
+    graph read afterwards finds no pipeline, the summary is built from the
+    payload and the write response.
+    """
     try:
         response = update_pipeline_overview(
             neo4j_api_base_url,
@@ -717,6 +781,11 @@ def _build_dockerfile_artifacts_or_error(
     *,
     require_attached_runtime: bool = False,
 ) -> dict[str, Any]:
+    """Return the Dockerfiles and guardrails of every step of ``graph`` as a dict.
+
+    ValueError and DeploymentArtifactValidationError become ApiError 422;
+    other errors propagate (the blueprint answers 500).
+    """
     try:
         from export.deployment_agents import generate_dockerfiles_with_agent
 
@@ -899,6 +968,11 @@ def _version_from_modified_at(modified_at: Any) -> str:
 
 
 def _parse_datetime(value: Any) -> datetime | None:
+    """Parse an ISO 8601 timestamp; return None when it cannot be parsed.
+
+    The fallback accepts a trailing Z, more than six fraction digits and a
+    +HHMM offset, which ``datetime.fromisoformat`` refuses before Python 3.11.
+    """
     if not value:
         return None
     text = str(value).strip()
@@ -1017,6 +1091,11 @@ def generate_signed_url(
     *,
     expires_seconds: int = SIGNED_URL_EXPIRES_SECONDS,
 ) -> str | None:
+    """Return a presigned MinIO GET URL for the object, or None on empty input or error.
+
+    The URL stays valid ``expires_seconds`` seconds. Errors are logged with
+    their type only.
+    """
     bucket = str(bucket_name or "").strip()
     object_key = str(object_name or "").strip()
     if not bucket or not object_key:
@@ -1034,6 +1113,11 @@ def generate_signed_url(
 
 
 def build_openapi_schema() -> dict[str, Any]:
+    """Return the OpenAPI 3.0.3 document served at /openapi.json.
+
+    It covers the /api/v1 routes of this module and the UI routes of the
+    gateway (added by the ``_ui_api_openapi_*`` helpers).
+    """
     protected_responses = {
         "400": {"$ref": "#/components/responses/BadRequest"},
         "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -1657,6 +1741,7 @@ def _ui_api_openapi_paths(
     protected_responses: dict[str, Any],
     not_found_responses: dict[str, Any],
 ) -> dict[str, Any]:
+    """Return the OpenAPI path items of the gateway routes used by the UI."""
     generic_ok = {
         "200": _json_response("#/components/schemas/AnyObject"),
         **protected_responses,
@@ -2371,6 +2456,7 @@ def _chat_cancel_operation(operation_id: str) -> dict[str, Any]:
 
 
 def _ui_api_openapi_parameters() -> dict[str, Any]:
+    """Return the reusable OpenAPI parameters referenced by the UI path items."""
     return {
         "NodeId": {
             "name": "node_id",
@@ -2407,6 +2493,7 @@ def _ui_api_openapi_parameters() -> dict[str, Any]:
 
 
 def _ui_api_openapi_schemas() -> dict[str, Any]:
+    """Return the OpenAPI component schemas of the UI path items."""
     return {
         "AnyObject": {"type": "object", "additionalProperties": True},
         "PipelineRunStartRequest": {

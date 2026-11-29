@@ -1,3 +1,10 @@
+"""Cheap checks that reject clearly invalid input attachments before upload.
+
+inlumen_api reads the first PROBE_LIMIT_BYTES of an upload with
+``read_attachment_probe`` and passes them to ``attachment_input_errors``.
+The checks find placeholder text and broken WAV headers; they do not parse
+any other file format. No other module is called.
+"""
 from __future__ import annotations
 
 from pathlib import PurePosixPath
@@ -16,7 +23,11 @@ _PLACEHOLDER_MARKERS = (
 
 
 def read_attachment_probe(stream: BinaryIO) -> tuple[bytes, int]:
-    """Read a bounded upload probe and restore the stream for storage."""
+    """Return the first PROBE_LIMIT_BYTES of the stream and its total size in bytes.
+
+    The stream position is restored afterwards, so the caller can still store
+    the whole file. The stream must be seekable.
+    """
     original_position = stream.tell()
     try:
         stream.seek(0, 2)
@@ -34,7 +45,11 @@ def attachment_input_errors(
     *,
     size_bytes: int | None = None,
 ) -> list[str]:
-    """Return cheap, deterministic errors for clearly invalid input attachments."""
+    """Return user-facing error messages for an attachment; an empty list means no problem found.
+
+    Only the first 64 KiB of ``probe`` are searched for placeholder markers.
+    ``size_bytes`` is the full file size; without it the probe length is used.
+    """
     name = PurePosixPath(str(filename or "")).name
     extension = PurePosixPath(name).suffix.lower()
     size = len(probe) if size_bytes is None else max(0, int(size_bytes))
