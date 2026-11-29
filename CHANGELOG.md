@@ -7,6 +7,11 @@ GitHub.
 
 ## Unreleased
 
+- The editor no longer shows "Couldn't save" after the first chat proposal
+  is applied on a new workspace. The saved graph now always names the Main
+  version "Main", also before that version is stored, so writing the
+  proposal's history no longer looks like an edit by another session
+  (#299).
 - Frontend dependency updates: next-themes 0.4, vite 8.4,
   eslint-plugin-react-refresh 0.5, lucide-react 1.x, sonner 2,
   @hookform/resolvers 7, globals 17, jsdom 31 and vitest 5. The browser tests
