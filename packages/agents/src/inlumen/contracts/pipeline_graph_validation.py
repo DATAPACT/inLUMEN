@@ -1,3 +1,13 @@
+"""Validation of a stored pipeline graph (canvas shape) before it is shown or run.
+
+:func:`validate_pipeline_graph` checks node ids, step configuration (Flow
+behaviors, plugins, connector parameters, Task implementations, Subpipeline
+references), connections and port types, Parallel Map scopes, required inputs
+and cycles, and reports the problems it finds as issues in the returned dict.
+The design agent's tools and guardrails, the design-from-code path, the
+backend Neo4j API and the design-from-artifact export call it.
+"""
+
 from __future__ import annotations
 
 import json
@@ -224,7 +234,19 @@ FLOW_EXPRESSION_PATTERN = re.compile(
 
 
 def validate_pipeline_graph(graph: Any, *, _nested_depth: int = 0) -> dict[str, Any]:
-    """Validate the persisted graph contract before it is returned to the canvas."""
+    """Validate the persisted graph contract before it is returned to the canvas.
+
+    ``graph`` has ``nodes`` and ``edges`` in the React Flow shape. Returns
+    ``{"valid": bool, "issues": [...]}``; each issue is a dict with
+    ``severity`` (``error`` or ``warning``), ``category``, ``code``,
+    ``message`` and, when known, ``node_id`` and ``edge_id``. The graph is
+    valid when no issue is an error; warnings (for example a missing required
+    parameter or a missing Task implementation) do not make it invalid.
+
+    ``_nested_depth=1`` validates the body of a reusable pipeline: any
+    Subpipeline node in it is then an error, because only one level of
+    nesting is supported.
+    """
     if not isinstance(graph, dict):
         return {
             "valid": False,
@@ -264,6 +286,7 @@ def validate_pipeline_graph(graph: Any, *, _nested_depth: int = 0) -> dict[str, 
         kinds[node_id] = kind
         ports_by_node[node_id] = ports
 
+        # Flow nodes: the template label must name one of FLOW_BEHAVIORS.
         if kind == "flow":
             parameters = _parameters(data)
             if template_label not in FLOW_BEHAVIORS:
@@ -291,6 +314,7 @@ def validate_pipeline_graph(graph: Any, *, _nested_depth: int = 0) -> dict[str, 
                         node_id=node_id,
                     ))
             else:
+                # Parallel Map or Collect: both are checked for the map settings.
                 concurrency = parameters.get("max_concurrency")
                 if isinstance(concurrency, bool) or not isinstance(concurrency, int) or concurrency < 1:
                     issues.append(_issue(
@@ -313,6 +337,7 @@ def validate_pipeline_graph(graph: Any, *, _nested_depth: int = 0) -> dict[str, 
                         ),
                     ))
 
+        # A plugin step that cannot run gets one issue and no further checks.
         plugin_step = is_plugin_template(template_label)
         if plugin_step:
             plugin_error = _plugin_configuration_error(kind, template_label, _parameters(data))
@@ -468,6 +493,9 @@ def validate_pipeline_graph(graph: Any, *, _nested_depth: int = 0) -> dict[str, 
             "A runnable pipeline requires a terminal destination.",
         ))
 
+    # Connections: each edge must join two known components through existing
+    # ports whose types are compatible. Output types may be refined from the
+    # node's declared outputs (infer_output_types).
     inferred_outputs = {
         node_id: infer_output_types(
             kinds[node_id],
@@ -607,6 +635,7 @@ def validate_pipeline_graph(graph: Any, *, _nested_depth: int = 0) -> dict[str, 
         _issue("graph", item.code, item.message, node_id=item.node_id) for item in scope_issues
     )
 
+    # Required inputs (and required Flow outputs) must be connected.
     for node_id, ports in ports_by_node.items():
         for port in ports["inputs"]:
             if not port.get("required"):
@@ -644,6 +673,7 @@ def validate_pipeline_graph(graph: Any, *, _nested_depth: int = 0) -> dict[str, 
                         node_id=node_id,
                     ))
 
+    # Cycle check: Kahn's algorithm must visit every node.
     indegree = {node_id: len(incoming[node_id]) for node_id in node_by_id}
     queue = deque(node_id for node_id, degree in indegree.items() if degree == 0)
     visited = 0
@@ -664,6 +694,11 @@ def validate_pipeline_graph(graph: Any, *, _nested_depth: int = 0) -> dict[str, 
 
 
 def validation_issue_messages(report: dict[str, Any], limit: int = 8) -> list[str]:
+    """Return readable messages for the first ``limit`` errors of a validation report.
+
+    Warnings are left out. A message is prefixed with ``Node <id>:`` when the
+    issue names a node.
+    """
     issues = report.get("issues") if isinstance(report, dict) else []
     if not isinstance(issues, list):
         return []

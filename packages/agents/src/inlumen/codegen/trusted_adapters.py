@@ -1,3 +1,14 @@
+"""Fixed node functions that replace model-written ones for known tasks.
+
+For some nodes the platform does not use the function written by the code model but
+its own source, built here from the node's plan entry: Parallel Map and Collect flow
+nodes, input and output boundary nodes, audio preprocessing, faster-whisper speech
+recognition and RoBERTa sentiment analysis. ``apply_trusted_adapters`` swaps these
+functions into ``pipeline.py``; ``generator.py`` calls it. The ``*_function_source``
+functions return the source of one such node function; that source is code that
+runs inside the generated pipeline.
+"""
+
 from __future__ import annotations
 
 import ast
@@ -10,7 +21,17 @@ from .schemas import is_input_node_kind, is_output_node_kind
 
 
 def apply_trusted_adapters(source: str, plan: dict[str, Any]) -> str:
-    """Replace recognized tasks with compiler-owned compatible adapters."""
+    """Replace recognized tasks with compiler-owned compatible adapters.
+
+    For each node in ``plan["nodes"]``, the first matching rule picks an adapter:
+    a ``flow`` node with template Parallel Map or Collect, an input node, an output
+    node, task profile ``audio_preprocessing``, or a trusted adapter ID
+    (``faster-whisper``, ``transformers-roberta-sentiment``) in the implementation
+    plan. The node's top-level function is replaced; a missing one is appended.
+    Imports no longer used are then removed and the module is regenerated with
+    ``ast.unparse``, so comments are lost. Returns ``source`` unchanged when it does
+    not parse or no node matches.
+    """
     try:
         tree = ast.parse(source, filename="pipeline.py")
     except SyntaxError:
@@ -538,6 +559,14 @@ def _requested_sample_rate(text: str, parameters: dict[str, Any]) -> int | None:
 
 
 def faster_whisper_function_source(node: dict[str, Any]) -> str:
+    """Return the speech-recognition node function for the faster-whisper adapter.
+
+    ``node["implementation_plan"]`` must hold ``model_id`` and ``model_revision``
+    (``KeyError`` otherwise). The generated function loads the model only from the
+    verified local model store (``INLUMEN_MODEL_ROOT``, default ``/models``) and
+    fails when it is missing; the device and compute type can be set with
+    ``INLUMEN_ASR_DEVICE`` and ``INLUMEN_ASR_COMPUTE_TYPE``.
+    """
     implementation = dict(node.get("implementation_plan") or {})
     inference = dict(implementation.get("inference_parameters") or {})
     quality = dict(implementation.get("quality_policy") or {})
@@ -899,6 +928,14 @@ def faster_whisper_function_source(node: dict[str, Any]) -> str:
 
 
 def roberta_sentiment_function_source(node: dict[str, Any]) -> str:
+    """Return the sentiment node function for the transformers RoBERTa adapter.
+
+    ``node["implementation_plan"]`` must hold ``model_id`` and ``model_revision``
+    (``KeyError`` otherwise). The generated function loads the model only from the
+    verified local model store (``INLUMEN_MODEL_ROOT``, default ``/models``), scores
+    the single bound transcript in token windows of at most 512 tokens, and records
+    per-window probabilities; ``INLUMEN_SENTIMENT_DEVICE`` sets the device.
+    """
     implementation = dict(node.get("implementation_plan") or {})
     inference = dict(implementation.get("inference_parameters") or {})
     quality = dict(implementation.get("quality_policy") or {})
@@ -1163,6 +1200,10 @@ def _primary_output(node: dict[str, Any], fallback_filename: str) -> dict[str, A
 
 
 def _remove_unused_imports(body: list[ast.stmt]) -> list[ast.stmt]:
+    """Drop imported names that no statement reads; edits import nodes in place.
+
+    ``from __future__`` and ``*`` imports are kept.
+    """
     module = ast.Module(body=body, type_ignores=[])
     loaded_names = {
         item.id

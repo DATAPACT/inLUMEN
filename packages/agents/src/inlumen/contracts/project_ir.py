@@ -56,6 +56,12 @@ def _template(data: dict[str, Any], kind: str) -> dict[str, Any]:
 
 
 def _ir_node(node: dict[str, Any]) -> dict[str, Any]:
+    """Convert one canvas node to a Project JSON node.
+
+    Ports are normalized, a non-finite position becomes 0, attached files
+    become ``sample_data``, Task nodes carry their ``implementation``, and a
+    Subpipeline node keeps only its reference and interface (version 2).
+    """
     data = _object(node.get("data"))
     kind = normalize_step_type(data.get("type"), default="task")
     ports = normalize_node_ports(data.get("ports"), kind)
@@ -91,7 +97,12 @@ def _ir_node(node: dict[str, Any]) -> dict[str, Any]:
 
 
 def project_document(graph: dict[str, Any], *, name: str = "", description: str = "") -> dict[str, Any]:
-    """A Project JSON document for ``graph`` (nodes and edges in canvas shape)."""
+    """A Project JSON document for ``graph`` (nodes and edges in canvas shape).
+
+    ``name`` defaults to ``inLUMEN Project``. ``exported_at`` is the current
+    UTC time, so two calls on the same graph differ in that field. Non-dict
+    nodes and edges are skipped.
+    """
     nodes = [node for node in graph.get("nodes") or [] if isinstance(node, dict)]
     edges = [edge for edge in graph.get("edges") or [] if isinstance(edge, dict)]
     return {

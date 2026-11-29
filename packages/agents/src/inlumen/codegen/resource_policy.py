@@ -1,3 +1,17 @@
+"""CPU and memory profiles for pipeline execution, and admission of runs to a host.
+
+The module chooses a resource profile for a generated pipeline bundle, computes how
+much of the Docker host may be given to pipeline runs, and queues runs until their
+allocation fits (``RESOURCE_ADMISSION``, one instance per process). The codegen
+service uses it in ``codegen/app/deployment_validation.py`` and ``codegen/app/main.py``;
+``sandbox.py`` uses the ``standard`` profile for the node sandbox.
+
+Settings read from the environment (each must be a positive integer, otherwise
+``ValueError`` is raised when it is read): ``CODEGEN_EXECUTION_CPU_BUDGET``,
+``CODEGEN_EXECUTION_MEMORY_GIB``, ``CODEGEN_ML_CPU_THREADS`` and
+``CODEGEN_EXECUTION_MAX_ACTIVE_RUNS``.
+"""
+
 from __future__ import annotations
 
 import json
@@ -16,6 +30,8 @@ MIB = 1024**2
 
 @dataclass(frozen=True)
 class ResourceProfile:
+    """A named CPU and memory request for one pipeline run (``cpu`` in cores)."""
+
     name: str
     cpu: int
     memory_bytes: int
@@ -93,7 +109,16 @@ def _model_requirements(project_root: Path) -> list[dict[str, Any]]:
 
 
 def select_resource_profile(project_root: Path) -> tuple[ResourceProfile, str]:
-    """Select a platform-owned profile from reviewed bundle metadata."""
+    """Select a platform-owned profile from reviewed bundle metadata.
+
+    Returns the profile and a short reason. Rules, in order:
+    ``model-requirements.json`` lists models and one of them has a GPU or heavy
+    ``resource_class``, or no class, gives ``ml_cpu``; a ``lightweight_cpu`` model gives
+    ``standard``; otherwise ``requirements.txt`` is searched (substring, lower case) for
+    model frameworks such as ``torch`` (``ml_cpu``), then for data libraries such as
+    ``pandas`` (``standard``); otherwise ``lightweight``. Missing or unreadable files
+    count as empty.
+    """
     models = _model_requirements(project_root)
     resource_classes = {
         str(model.get("resource_class") or "").strip().lower()
@@ -117,7 +142,15 @@ def select_resource_profile(project_root: Path) -> tuple[ResourceProfile, str]:
 
 
 def host_allocatable_resources(docker_info: dict[str, Any]) -> dict[str, int]:
-    """Reserve capacity for Docker and the inLUMEN control-plane services."""
+    """Compute the CPU and memory that pipeline runs may use on this Docker host.
+
+    ``docker_info`` is the result of Docker's ``info()`` (``NCPU``, ``MemTotal`` in
+    bytes). A share of the host is held back: the larger of 2 cores and 20 % of the
+    cores (rounded up), and the larger of 2 GiB and 30 % of the memory, but always
+    leaving at least 1 core and 512 MiB to runs. The remainder is further capped by ``CODEGEN_EXECUTION_CPU_BUDGET``
+    and ``CODEGEN_EXECUTION_MEMORY_GIB`` when they are set. The result holds the host
+    totals, the reserved amounts and ``allocatable_cpu`` / ``allocatable_memory_bytes``.
+    """
     total_cpu = max(int(docker_info.get("NCPU") or 1), 1)
     total_memory = max(int(docker_info.get("MemTotal") or GIB), 512 * MIB)
     reserved_cpu = min(
@@ -154,6 +187,13 @@ def profile_allocation(
     *,
     reason: str,
 ) -> dict[str, Any]:
+    """Build the allocation for one run from a profile and the host capacity.
+
+    The ``ml_cpu`` profile takes its core count from ``CODEGEN_ML_CPU_THREADS`` when
+    set. CPU and memory are capped by the allocatable capacity, but never go below
+    1 core and 512 MiB. The returned dict also carries every key of ``capacity``,
+    which ``ResourceAdmissionController.acquire`` needs.
+    """
     requested_cpu = (
         _positive_setting("CODEGEN_ML_CPU_THREADS", profile.cpu)
         if profile.name == "ml_cpu" else profile.cpu
@@ -174,7 +214,14 @@ def profile_allocation(
 
 
 class ResourceAdmissionController:
-    """FIFO admission control for one execution-worker process."""
+    """FIFO admission control for one execution-worker process.
+
+    Runs wait in arrival order; only the run at the head of the queue may start, and
+    only when its CPU and memory fit next to the active runs and fewer than
+    ``max_active_runs`` runs are active. ``max_active_runs`` defaults to
+    ``CODEGEN_EXECUTION_MAX_ACTIVE_RUNS`` (10000 when unset). State is kept in memory
+    and is thread-safe; it is not shared between processes.
+    """
 
     def __init__(self, *, max_active_runs: int | None = None) -> None:
         self.max_active_runs = (
@@ -194,6 +241,7 @@ class ResourceAdmissionController:
             self._capacity = dict(capacity)
 
     def has_capacity(self) -> bool:
+        """Return whether a host capacity has been recorded with ``observe_capacity``."""
         with self._condition:
             return self._capacity is not None
 
@@ -234,6 +282,17 @@ class ResourceAdmissionController:
         cancelled: Callable[[], bool],
         on_wait: Callable[[dict[str, int]], None],
     ) -> dict[str, Any] | None:
+        """Block until the run is admitted; return a copy of its allocation, or None.
+
+        ``allocation`` must hold ``cpu``, ``memory_bytes``, ``allocatable_cpu`` and
+        ``allocatable_memory_bytes`` (as returned by ``profile_allocation``).
+        ``deadline`` is a ``time.monotonic()`` value. Returns None, and leaves the
+        queue, when ``cancelled()`` is true or the deadline has passed. While waiting,
+        ``on_wait`` is called (outside the lock) with the free CPU and memory, the
+        queue position and the active run count, about once per second or after each
+        ``release``. Calling it for a run that is already active returns its stored
+        allocation. The caller must call ``release`` when the run ends.
+        """
         self.enqueue(execution_id)
         with self._condition:
             if execution_id in self._active:
@@ -272,6 +331,10 @@ class ResourceAdmissionController:
                 self._condition.wait(timeout=min(max(deadline - time.monotonic(), 0), 1))
 
     def release(self, execution_id: str) -> None:
+        """Remove the run from the active set or the queue and wake waiting runs.
+
+        Safe to call more than once and for unknown IDs.
+        """
         with self._condition:
             self._active.pop(execution_id, None)
             if execution_id in self._waiting:
@@ -285,4 +348,5 @@ class ResourceAdmissionController:
             self._condition.notify_all()
 
 
+# Process-wide controller shared by the codegen service's execution paths.
 RESOURCE_ADMISSION = ResourceAdmissionController()
