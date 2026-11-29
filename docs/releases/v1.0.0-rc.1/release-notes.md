@@ -219,24 +219,67 @@ and the [release plan](../../release-plan.md#risks-and-unverified-points).
 - **Check endpoint** of a plugin tests from the backend, not from a run; it
   can pass for a tool that a run cannot reach.
 
+**Found on the candidate; fix in pull request `claude/stable-candidate-fixes`**
+
+These were seen in the checks of 29 November 2026 (verification record,
+"Defects found"):
+
+- **D1.** Importing a bundle while a saved version is active can overwrite
+  that version without its attached files; restoring it then gives a canvas
+  without files. Seen once, after an upgrade from Beta 6, with a version
+  saved by Beta 6; not repeated on a fresh installation. The file contents
+  stay in storage.
+- **D2.** Importing a bundle does not restore the secret parameters of a
+  step. A run of the imported design then gets no secret, without a warning.
+  Set the secret again in the **Inspector** after the import.
+- **D4.** A Project JSON exported from another installation, with references
+  to attached files, cannot be saved (HTTP 500, "Version was not saved
+  because a file snapshot could not be copied"), and the **Undo** of its
+  import is not saved either.
+
 **Not in 1.0.0**
 
 Nested reusable pipelines, running Argo workflows from inLUMEN, GPU resource
 profiles, a separate host or a rootless runtime for code generation, and the
 compliance agents (#9).
 
-## What is not verified yet
+## What was checked, and what is not verified yet
 
-The checks on this candidate (the in-place upgrade from Beta 6, a fresh
-installation from the documentation, the release gates, and one run with a
-real model) are recorded in the verification record of this release,
-`docs/releases/v1.0.0-rc.1/verification.md`. These notes claim none of their
-results. Known to be open before 1.0.0, from the stable plan:
+The checks on this candidate were made on 29 November 2026 on one machine
+(macOS, arm64, Docker Engine 29.8.0) and are recorded in the verification
+record of this release (`verification.md` in this folder). In short:
 
-- the generated-pipeline check and the tour on the deployed instance;
-- a run on x86-64 Linux; Windows is not checked;
+- **In-place upgrade from Beta 6** with the [upgrade guide](../../upgrade.md):
+  all data equal after the upgrade (design, files, node secret, model
+  configuration, versions, reusable pipeline, plugin, run history), the
+  secret decrypts, run, version restore and bundle import work. Rollback to
+  Beta 6 on the upgraded database worked. Limits: local mode, one workspace,
+  no Keycloak, the development Compose file. See the
+  [compatibility statement](compatibility.md#result-of-the-upgrade-check).
+- **Fresh installation** from the [walkthrough](../../prototype-quickstart.md):
+  all services started, the example ran (3 orders, 49.75), and
+  `scripts/verify_quickstart.py --materialize` passed. Files were attached and
+  the run started through the HTTP endpoints of the editor, not by clicking.
+- **Release gates without a model, the VM or the owner:** the regression
+  suites of all components, the PostgreSQL integration tests, the sandbox as
+  a non-root user with real Docker, the deterministic quickstart, the source
+  archive, the bundle round trip in the browser, undo after an import, and the
+  isolation of the tool network passed.
+
+Not checked on this candidate:
+
+- one run with a real model (design, code generation and the sandbox with
+  generated code); the steps for the owner are in the verification record;
+- the Argo bundle on a local Kubernetes cluster, the import of Argo
+  workflows and of a ZIP of code on the canvas, a plugin run on the private
+  network, and a Parallel Map bundle round trip;
+- the deployed instance, including the generated-pipeline check and the tour
+  there;
+- several workspaces and Keycloak login; an upgrade with the production file;
+- x86-64 hosts and Windows; a screen reader;
 - a restore drill and a copy of the backup outside the VM;
 - user acceptance;
 - one ServiceCraftBench run and the deployment success rate on
   `evals/pipeline-intents` (Decisions 4 and 5);
-- `inlumen-agents` 1.0.0rc1 is not on PyPI (only development builds up to 1.0.0b6.dev6 are).
+- `inlumen-agents` 1.0.0rc1 is not on PyPI (only development builds up to
+  1.0.0b6.dev6 are).

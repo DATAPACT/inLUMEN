@@ -1,9 +1,8 @@
 # Compatibility statement of `v1.0.0-rc.1`
 
 > **Not released.** Prepared for the release candidate `v1.0.0-rc.1`, which
-> is not tagged yet. The section [Result of the upgrade check](#result-of-the-upgrade-check)
-> is completed from the verification record of this release; until then it
-> states no result.
+> is not tagged yet. The [result of the upgrade check](#result-of-the-upgrade-check)
+> comes from the verification record of this release.
 
 What the release candidate reads and writes, what it does to a Beta 6
 installation, and what a rollback keeps. Read from the code of the
@@ -43,9 +42,9 @@ the versions that Beta 6 reads, so Beta 6 can open them; this was not tested.
 
 ## Upgrade from Beta 6
 
-An in-place upgrade from Beta 6 is the supported path for this candidate,
-once the check below is recorded (Decision 3 of the
-[stable plan](../../stable-release-plan.md#decisions-for-roberto)). Follow the
+An in-place upgrade from Beta 6 is the supported path for this candidate
+(Decision 3 of the [stable plan](../../stable-release-plan.md#decisions-for-roberto));
+the check below was made once, with the limits it states. Follow the
 [upgrade guide](../../upgrade.md): back up, review the settings
 (`CORS_ALLOWED_ORIGINS` with authentication, `INLUMEN_RUN_TOOL_NETWORK`),
 update and start, check the schema version and the data.
@@ -63,25 +62,32 @@ What changes for a Beta 6 installation:
 
 ## Result of the upgrade check
 
-> **To be completed.** This section is filled in from the verification
-> record of this release (`docs/releases/v1.0.0-rc.1/verification.md`), which
-> records one in-place upgrade of a Beta 6 installation with realistic data:
-> two workspaces where the mode allows, a design with several steps,
-> an attached file, a node secret, a model configuration, a saved version, a
-> reusable pipeline, an installed plugin and run history. Until it is filled
-> in, no in-place upgrade of a full installation is recorded, and the
-> statements above are read from the code and the CI test only.
+Observed on 29 November 2026 and recorded in the verification record of this
+release (`verification.md` in this folder, check 1). The code checked was the
+integration branch at `a802f3c`, and the guide followed was the
+[upgrade guide](../../upgrade.md) of this release.
+
+**Scope and limits.** One Beta 6 installation, built from the tag
+`v1.0.0-beta.6`, on one machine (macOS, arm64, Docker Engine 29.8.0). Local
+mode (`AUTH_ENABLED=false`): one workspace, no Keycloak. The development
+Compose file, with Neo4j and MinIO on named volumes. Not checked: several
+workspaces, Keycloak login, the production file with its `migrate` service
+and `backup_vm.sh`, x86-64 hosts, the deployed instance.
 
 | Item | Result |
 |---|---|
-| `schema_version` after the upgrade | *not recorded yet* |
-| Designs, versions and reusable pipelines equal after the upgrade | *not recorded yet* |
-| Attached files and node secrets | *not recorded yet* |
-| Model configuration listed | *not recorded yet* |
-| A run after the upgrade | *not recorded yet* |
-| Bundle export and import of an old design | *not recorded yet* |
-| Rollback to Beta 6 on the upgraded database | *not recorded yet* |
-| Deviations from the upgrade guide | *not recorded yet* |
+| State before the upgrade | Created through the HTTP API of Beta 6: a design with 5 steps and 4 connections, 5 attached files, a node secret, a model configuration with a fake key, a saved version, a reusable pipeline, an installed example plugin, and one run without a model |
+| `migrate.py --pending` before, then `migrate.py` | Exit 3 ("steps pending: 1"), then exit 0 with "steps applied: 1"; a second run applied nothing |
+| `schema_version` after the upgrade | One row: `1`, "Schema as created by inLUMEN 1.0.0" |
+| Designs, versions, reusable pipeline, plugins, run history | Equal to the state before the upgrade (counts and checksums) |
+| Attached files and node secrets | The 5 files have the same SHA-256; the secret decrypts (a run wrote the expected hash) |
+| Model configuration listed | Yes, with `has_api_key: true` |
+| Project JSON exported again | Identical except `project.exported_at` |
+| A run after the upgrade | Succeeded, same outputs as on Beta 6 |
+| Bundle export and import of an old design | The tested snapshot of the Beta 6 run (`inlumen.deployment-bundle@3`) imported, with code and data attached, and its run succeeded. Two defects were seen in this import (D1, D2; see the known limits in the [release notes](release-notes.md#known-limits)) |
+| Logs of backend, runner and codegen | No error |
+| Rollback to Beta 6 on the upgraded database | Beta 6 started; all data were equal; a version restore and a run with the secret worked; `schema_version` stays and Beta 6 does not read it |
+| Deviations from the upgrade guide | The backup step did not name the bind mounts of the development Compose file and `backend/state/node-secrets.key`; no stop step; `verify` prints nothing; the guide still marked these rows as not checked. The guide is corrected |
 
 ## Rollback
 
@@ -89,8 +95,7 @@ What changes for a Beta 6 installation:
   keeps schema version 1.
 - An earlier 1.x release works on a newer 1.x database, because every step
   within 1.x only adds.
-- Beta 6 does not read `schema_version`, and step 1 changes no table that
-  Beta 6 uses. Whether Beta 6 runs on the upgraded database is part of the
-  check above.
+- Beta 6 does not read `schema_version`. In the check above, Beta 6 ran on
+  the upgraded database with all data equal (local mode, development file).
 - To go back to the data before the upgrade, restore the backup taken before
   it.

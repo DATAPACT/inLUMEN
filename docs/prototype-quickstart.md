@@ -15,8 +15,10 @@ Compose file has fixed container/network names and ports, so a second simultaneo
 installation needs explicitly isolated names, ports and storage.
 
 Use the tag of the release you install, for example `v1.0.0-rc.1`. That tag
-does not exist yet: the project owner creates it, and until then
-`git checkout` below fails with the default value. Its source SHA and
+does not exist yet: the project owner creates it. Until then `git checkout`
+below fails with the default value, with the message
+`--detach does not take a path argument`, which does not say that the tag is
+missing; use the commit SHA instead. Its source SHA and
 checksums will be listed on its release page. The
 latest published release is
 [`v1.0.0-beta.6`](https://github.com/DATAPACT/inLUMEN/releases/tag/v1.0.0-beta.6).
@@ -74,7 +76,8 @@ On first use the app opens a short tour of the main parts of the workspace:
 the component library, the canvas, the chat, the inspector, Save, Import and
 JSON export, the Run tab, and Help. Use **Next** and **Back** to move through
 it, or **Skip** (or the Escape key) to close it. It opens by itself only once
-per browser. To open it again, click **Help** in the header and then
+per browser, and not in a browser driven by test automation
+(`navigator.webdriver`); there, open it from **Help**. To open it again, click **Help** in the header and then
 **Start the tour**.
 
 ## Import, attach, and save
