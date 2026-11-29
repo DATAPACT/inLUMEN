@@ -23,6 +23,12 @@
 # docs/production-multi-user.md.
 #
 # Settings (environment):
+#   INLUMEN_BACKUP_HOME          home folder of the backups: the defaults
+#                                below, the staging folder and the restic
+#                                cache are under it (default: $HOME). Set it
+#                                when the script runs with another $HOME than
+#                                the user who owns the backups, for example
+#                                in a runner container (see below).
 #   INLUMEN_DEPLOY_DIR           checkout with .env.production
 #                                (default: this script's checkout)
 #   INLUMEN_RESTIC_REPO          repository directory
@@ -35,6 +41,14 @@
 #   INLUMEN_BACKUP_KEEP_MONTHLY  default: 6
 #   INLUMEN_BACKUP_LOCK_HELD     set to 1 by scripts/deploy_vm.sh only
 #   INLUMEN_BACKUP_TAG           snapshot tag (default: weekly)
+#
+# Running inside a container (the deployment runner): restic and the copies
+# run in containers started through the Docker socket, so every path given to
+# them is a path on the host. The repository folder, the folder of the
+# password file, the staging folder and the cache must therefore be mounted
+# in the runner container at the same paths as on the host, and
+# INLUMEN_BACKUP_HOME must name the host's home folder. Without that the
+# script stops before it changes anything.
 #
 # scripts/deploy_vm.sh also runs this script before a deploy that applies a
 # schema step, with the tag `pre-migration`. Such a run skips the retention
@@ -54,22 +68,27 @@ for argument in "$@"; do
 done
 
 DIR="${INLUMEN_DEPLOY_DIR:-$(cd "$(dirname "$0")/.." && pwd)}"
-REPO="${INLUMEN_RESTIC_REPO:-$HOME/backups/inlumen-restic}"
-PASSWORD_FILE="${INLUMEN_RESTIC_PASSWORD_FILE:-$HOME/.config/inlumen-backup/restic-password}"
+BACKUP_HOME="${INLUMEN_BACKUP_HOME:-$HOME}"
+REPO="${INLUMEN_RESTIC_REPO:-$BACKUP_HOME/backups/inlumen-restic}"
+PASSWORD_FILE="${INLUMEN_RESTIC_PASSWORD_FILE:-$BACKUP_HOME/.config/inlumen-backup/restic-password}"
 IMAGE="${INLUMEN_RESTIC_IMAGE:-restic/restic:0.19.1}"
 KEEP_WEEKLY="${INLUMEN_BACKUP_KEEP_WEEKLY:-8}"
 KEEP_MONTHLY="${INLUMEN_BACKUP_KEEP_MONTHLY:-6}"
 TAG="${INLUMEN_BACKUP_TAG:-weekly}"
 PROJECT=inlumen
 HOST_TAG=inlumen-vm
-STAGE="$HOME/backups/.inlumen-backup-staging"
-CACHE="$HOME/.cache/inlumen-restic"
+STAGE="$BACKUP_HOME/backups/.inlumen-backup-staging"
+CACHE="$BACKUP_HOME/.cache/inlumen-restic"
 
 log() { printf '[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
 cd "$DIR"
 [ -f .env.production ] || { log "$DIR/.env.production is missing"; exit 1; }
-[ -s "$PASSWORD_FILE" ] || { log "Password file $PASSWORD_FILE is missing or empty"; exit 1; }
+[ -s "$PASSWORD_FILE" ] || {
+  log "Password file $PASSWORD_FILE is missing or empty."
+  log "If the backups belong to another home folder than $HOME, set INLUMEN_BACKUP_HOME."
+  exit 1
+}
 
 # Deploys take the same lock; wait for a running deploy to finish.
 # scripts/deploy_vm.sh calls this script before a migration while it holds
@@ -122,7 +141,7 @@ trap cleanup EXIT
 # different user or $HOME than the one that made the backups so far. Creating
 # a new, empty repository then would hide that, so it needs --init.
 if [ ! -d "$REPO" ] && [ "$INIT" != 1 ]; then
-  log "Repository $REPO does not exist, but the password file does. Check the user and \$HOME,"
+  log "Repository $REPO does not exist, but the password file does. Check the user, \$HOME and INLUMEN_BACKUP_HOME,"
   log "or INLUMEN_RESTIC_REPO. To create a new repository on purpose, run once with --init."
   exit 1
 fi
