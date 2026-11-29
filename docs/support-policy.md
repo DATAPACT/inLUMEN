@@ -32,7 +32,7 @@ release:
 | Task package | version 1 | [format reference](reference/formats.md#task-package) |
 | Public API | `/api/v1` and its OpenAPI document | [format reference](reference/formats.md#public-api-apiv1-and-its-openapi-document) |
 | `inlumen-agents` | its declared public API | [`packages/agents/README.md`](../packages/agents/README.md#stability) |
-| Installation | an in-place upgrade from every 1.x release to a later 1.x release | [upgrade guide](upgrade.md), [schema rule](migrations/README.md#the-rule-for-1x) |
+| Installation | an in-place upgrade from every 1.x release to a later 1.x release. Limit: the schema version covers the backend tables only, not the six tables of the runner and the code generation service, nor the graphs stored in Neo4j | [upgrade guide](upgrade.md), [schema rule](migrations/README.md#the-rule-for-1x) |
 
 A new version of a format may be added in a minor release, as long as the
 version above is still read. The tests that check this, for example the

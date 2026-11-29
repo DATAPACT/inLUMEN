@@ -44,7 +44,8 @@ first stable release ([plan](docs/stable-release-plan.md)).
   [upgrade guide](docs/upgrade.md) and [rule for schema steps](docs/migrations/README.md) (#241).
 - **Formats.** Frozen Project JSON files, a frozen OpenAPI document
   (`contracts/openapi-v1.json`) and tests that fail on an incompatible change.
-  Import refuses a bundle manifest newer than `inlumen.deployment-bundle@3`.
+  The new bundle import refuses a manifest version other than
+  `inlumen.deployment-bundle@1` to `@3`.
   The rule for changes within Task package v1 is written down (#241).
 - **Library.** `inlumen-agents` declares its public API (`__all__`, a test
   that pins names and signatures), ships `py.typed`, has a changelog, and is

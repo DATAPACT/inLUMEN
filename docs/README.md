@@ -11,11 +11,11 @@ screenshot of the editor and the three ways to start, is the
 [README at the repository root](../README.md).
 
 ## **General Description**
-**inLUMEN** is a DATAPACT tool that evolves traditional AI/ML/data pipeline design tools into AI agent-driven co-design environments. The story begins with simple visions (or intents) and context provided by the user.
+**inLUMEN** is a DATAPACT tool for designing AI, machine learning and data pipelines together with AI agents. The user starts from an intent and a context.
 
 In DATAPACT, the **intent** translates to the pipeline goal: both in terms of structure, use and compliance goals. The **context** is the input data, code snippets, artifacts, constraints/rules/requirements, and resources.
 
-The user remains in control of the design, however supported by dedidated agents whose role is to make these visions come to life. inLUMEN materializes their intents by generating the pipeline steps as a directed graph, and gives recommandations on compliance-strengthening design choices.
+The user stays in control of the design; agents help turn the intent into a pipeline. inLUMEN draws the pipeline steps as a directed graph and suggests design choices that help compliance.
 
 Additionally, it generates deployment artifacts such as containers and workflow blueprints for external execution targets. Saved pipelines can be tested through durable background Dagster execution directly from the Run workspace, and the exact tested snapshot remains available as a downloadable Dagster bundle. Provenance is given via tracking reports on decisions taken by the user and agents during design and execution.
 
@@ -24,10 +24,10 @@ Additionally, it generates deployment artifacts such as containers and workflow 
 - Traceable decisions (provenance)​​
 
 ## **Main Goal/Functionalities**
-- Co-design Intelligent Pipeline Design Editor (GUI with chat dialog window)
+- Pipeline design editor with a chat window, where the user and the agents design together
 - Deployment Artifact Generation (Dockerfiles, YAML)
 - Durable background pipeline testing through Dagster
-- Agentic AI Backend (agents assist with compliance-strenghtening design refinements)
+- Agents in the backend that suggest design changes that help compliance
 
 ## **Pipeline component model**
 
@@ -142,7 +142,7 @@ The current deployment uses a gateway architecture. Frontend and CLI/API clients
 ![Current inLUMEN Architecture](./images/current-architecture.png)
 
 ## **Component Definition**
-inLUMEN's core functionality is provided by LLM-powered agents that serve as helpful assistants in pipeline design, translating high-level business-level intents to pure AI/data pipeline design choices. inLUMEN agents reason on user intents and context, draw pipeline steps, and give recommandations according to compliance insights provided by the user or via tool integrations. They can also support deployment artitfact generation, making pipelines deployable. The chat dialog window enables human-machine interactions to co-design pipelines. inLUMEN integrates with external DATAPACT tools through public workflow and artifact APIs.
+inLUMEN's core functions are provided by agents that use language models to help with pipeline design, translating high-level business-level intents to pure AI/data pipeline design choices. inLUMEN agents reason on user intents and context, draw pipeline steps, and give recommendations according to compliance information provided by the user or via tool integrations. They can also help generate deployment artifacts, making pipelines deployable. The chat dialog window enables human-machine interactions to co-design pipelines. inLUMEN integrates with external DATAPACT tools through public workflow and artifact APIs.
 
 ![inLUMEN Architecture](./images/conceptual_diagram_datapact_lumen.png)
 

@@ -326,7 +326,8 @@ The script:
    unclear (database not reachable, no answer within 2 minutes, an image
    without the check), it first runs `scripts/backup_vm.sh` of that commit,
    with the snapshot tag `pre-migration`. If the backup fails or takes longer
-   than 30 minutes (`INLUMEN_BACKUP_TIMEOUT`, in seconds, default 1800), the
+   than 30 minutes (`INLUMEN_BACKUP_TIMEOUT`, in seconds, 1 to 1800, default
+   1800; another value stops the deploy at once with exit code 2), the
    deploy stops here: nothing has changed, and the running version keeps
    running. With no pending step, no backup is taken.
 4. Checks out the commit and starts it. Compose runs `migrate` first. Only the
@@ -344,11 +345,14 @@ snapshot (see [Weekly backups](#weekly-backups)). The backup stops Neo4j for
 the seconds of its copy.
 
 The backup before a migration runs as the user of the GitHub runner on the
-VM. That user must be the user of the weekly backup, or share its `$HOME`: it
-needs the password file (`~/.config/inlumen-backup/restic-password`) and the
-repository (`~/backups/inlumen-restic`). Otherwise set
-`INLUMEN_RESTIC_PASSWORD_FILE` and `INLUMEN_RESTIC_REPO` for the runner.
-Without them, every deploy with a schema step stops before the migration.
+VM. `scripts/backup_vm.sh` runs `chmod 700` on the restic repository folder
+and stops if that fails, so that user must **own** the repository folder: in
+practice, the runner runs as the user of the weekly backup. It also needs the
+password file (`~/.config/inlumen-backup/restic-password`, or
+`INLUMEN_RESTIC_PASSWORD_FILE`) and must be allowed to run `docker`. A
+repository of its own (`INLUMEN_RESTIC_REPO`) would split the backups and
+needs `--init`. Without this, every deploy with a schema step stops before
+the migration.
 
 **Urgent deploy without a backup.** If the backup cannot be taken and a deploy
 cannot wait, an operator can skip the backup for one deploy. Run the deploy
@@ -423,8 +427,8 @@ stops with "Repository ... does not exist, but the password file does". It
 does not create a second, empty repository: this usually means another user,
 another `$HOME` or a wrong `INLUMEN_RESTIC_REPO`. Every deploy with a schema
 step stops until this is fixed. The deploy runs the same script before a
-migration, so the user of the GitHub runner must be able to read the same
-password file and repository (see [Automated deploys](#automated-deploys)).
+migration, so the user of the GitHub runner must own the same repository
+folder and read the same password file (see [Automated deploys](#automated-deploys)).
 
 Store a copy of the password outside the VM. Without it the backups cannot be
 read. The repository (`~/backups/inlumen-restic`) is on the same disk as the
