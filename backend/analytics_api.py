@@ -15,6 +15,7 @@ chat.conversations and run by pipeline_agent.service.
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -26,6 +27,7 @@ from urllib.request import Request, urlopen
 from flask import Flask, jsonify, has_request_context, make_response, request
 
 from async_runtime import run_async
+from flask_setup import mask_credentials
 from auth.auth_middleware import current_workspace_id, current_principal, require_auth
 from chat.conversations import ConversationError, chat_scope, conversation_store, registry_turn_id
 from chat.chat_routes import create_chat_blueprint
@@ -57,6 +59,8 @@ from workspaces.workspace_storage import node_bucket_name
 from workspaces.workspace_store import WORKSPACE_HEADER
 
 app = Flask(__name__)
+LOGGER = logging.getLogger(__name__)
+
 app.register_blueprint(create_chat_blueprint())
 from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response, UpstreamRejected, upstream_detail
 install_request_observability(app)
@@ -295,11 +299,10 @@ def agentic_generate_dockerfiles():
         pipeline_graph = _pipeline_graph_from_payload_or_backend(data)
         files = _file_refs_from_version_graph(pipeline_graph)
         filenames, buckets, ids = _dockerfile_inputs(files)
-        print("[analytics_api.py] Filenames received:", filenames)
-        print("[analytics_api.py] Buckets received:", buckets)
-        print("[analytics_api.py] Corresponding IDs to filenames that were received:", ids)
-
-        print("[analytics_api.py] Deriving deployment files from deterministic runtime packages.")
+        LOGGER.debug(
+            "[analytics_api.py] Deriving deployment files for %d input files from deterministic runtime packages.",
+            len(filenames),
+        )
         parsed = run_async(
             generate_dockerfiles_with_agent(
                 filenames,
@@ -314,7 +317,7 @@ def agentic_generate_dockerfiles():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        print("[analytics_api.py] Error generating dockerfiles:", exc)
+        LOGGER.error("[analytics_api.py] Error generating dockerfiles: %s", mask_credentials(str(exc)))
         return internal_error_response(exc)
 
 
@@ -331,10 +334,9 @@ def agentic_generate_yaml():
 
     data = request.get_json() or {}
     dockerfile_json = data.get("dockerfile_json") or data.get("dockerfiles_json")
-    print("[analytics_api.py] Dockerfile received:", dockerfile_json)
 
     try:
-        print("[analytics_api.py] Generating Argo YAML with deterministic artifact builder.")
+        LOGGER.debug("[analytics_api.py] Generating Argo YAML with deterministic artifact builder.")
         pipeline_graph = _pipeline_graph_from_payload_or_backend(data)
         yaml_text = build_argo_workflow_yaml(pipeline_graph, dockerfile_json)
         resp = make_response(yaml_text, 200)
@@ -343,7 +345,7 @@ def agentic_generate_yaml():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        print("[analytics_api.py] Error generating YAML:", exc)
+        LOGGER.error("[analytics_api.py] Error generating YAML: %s", mask_credentials(str(exc)))
         return internal_error_response(exc)
 
 
@@ -361,7 +363,7 @@ def agentic_generate_dagster():
     dockerfile_json = data.get("dockerfile_json") or data.get("dockerfiles_json")
 
     try:
-        print("[analytics_api.py] Generating Dagster project with deterministic artifact builder.")
+        LOGGER.debug("[analytics_api.py] Generating Dagster project with deterministic artifact builder.")
         pipeline_graph = _pipeline_graph_from_payload_or_backend(data)
         files = build_dagster_project_files(pipeline_graph, dockerfile_json)
         return jsonify(
@@ -380,7 +382,7 @@ def agentic_generate_dagster():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        print("[analytics_api.py] Error generating Dagster project:", exc)
+        LOGGER.error("[analytics_api.py] Error generating Dagster project: %s", mask_credentials(str(exc)))
         return internal_error_response(exc)
 
 
@@ -414,7 +416,7 @@ def agentic_generate_deployment_bundle():
     fast_validation = validation_mode == "fast"
 
     try:
-        print("[analytics_api.py] Generating canonical deployment bundle.")
+        LOGGER.debug("[analytics_api.py] Generating canonical deployment bundle.")
         pipeline_graph = _pipeline_graph_from_payload_or_backend(data)
         bundle = build_deployment_bundle_files(
             pipeline_graph,
@@ -563,7 +565,7 @@ def agentic_generate_deployment_bundle():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        print("[analytics_api.py] Error generating deployment bundle:", exc)
+        LOGGER.error("[analytics_api.py] Error generating deployment bundle: %s", mask_credentials(str(exc)))
         return internal_error_response(exc)
 
 
@@ -621,7 +623,7 @@ def agentic_generate_version_yamls():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        print("[analytics_api.py] Error generating version YAMLs:", exc)
+        LOGGER.error("[analytics_api.py] Error generating version YAMLs: %s", mask_credentials(str(exc)))
         return internal_error_response(exc)
 
 

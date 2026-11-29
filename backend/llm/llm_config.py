@@ -5,6 +5,7 @@ Request configs may select the shared application LLM
 Request rules per model and URL come from inlumen.llm_requests, clients from
 inlumen.llm_autogen. The API key is never logged or shown in repr.
 """
+import logging
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
 
@@ -12,6 +13,8 @@ from autogen_core.models import ChatCompletionClient
 from llm.application_llm import application_llm_request_config
 from inlumen.llm_requests import request_policy
 from inlumen.llm_autogen import OpenAIResponsesClient, ProviderAwareChatClient as OpenAIChatCompletionClient
+
+LOGGER = logging.getLogger(__name__)
 
 # OpenAI-compatible LLM providers. The app no longer starts or depends on a
 # local Ollama daemon; cloud and on-prem endpoints are selected by base URL.
@@ -289,13 +292,13 @@ def select_model_client(
 
 
 def log_llm_selection(prefix: str, llm_config: LLMConfig) -> None:
-    """Print provider, model, URL and limits of a config to stdout (no key)."""
+    """Log provider, model, URL and limits of a config at INFO (no key)."""
     openrouter_route = (
         f", openrouter_provider_only={','.join(llm_config.openrouter_provider_only)}"
         if llm_config.openrouter_provider_only
         else ""
     )
-    print(
+    LOGGER.info(
         f"[llm_config.py] {prefix}: provider={llm_config.provider}, "
         f"model={llm_config.model}, base_url={llm_config.base_url}"
         f"{f', max_tokens={llm_config.max_tokens}' if llm_config.max_tokens is not None else ''}"

@@ -23,12 +23,14 @@ The runner and codegen services create their own tables (``pipeline_runs``,
 
 from __future__ import annotations
 
-import sys
+import logging
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
+
+LOGGER = logging.getLogger(__name__)
 
 
 # Fixed key for pg_advisory_xact_lock; other locks in inLUMEN use other keys.
@@ -309,7 +311,7 @@ def apply_pending(
 
 
 def _print_warning(message: str) -> None:
-    print(message, file=sys.stderr, flush=True)
+    LOGGER.warning(message)
 
 
 def migrate(

@@ -5,13 +5,18 @@ decision on a preview proposal. Data comes from chat.conversations; clearing
 also deletes the agent state in chat.chat_state. Responses are sent with
 ``Cache-Control: private, no-store``.
 """
+import logging
+
 from flask import Blueprint, jsonify, request
 from sqlalchemy.exc import SQLAlchemyError
 
 from auth.auth_middleware import require_auth
 from chat.chat_state import clear_state_from_disk
+from flask_setup import mask_credentials
 from chat.conversations import ConversationError, chat_scope, conversation_store
 from graph.graph_client import record_applied_preview_tool_calls
+
+LOGGER = logging.getLogger(__name__)
 
 
 def create_chat_blueprint():
@@ -83,7 +88,7 @@ def create_chat_blueprint():
                 record_applied_preview_tool_calls(applied_calls, request.headers.get("Authorization"))
             except Exception as exc:
                 # The proposal is applied either way; only its history entries are missing.
-                print("[chat_routes] Could not record the applied preview's tool calls:", exc)
+                LOGGER.warning("[chat_routes] Could not record the applied preview's tool calls: %s", mask_credentials(str(exc)))
         return jsonify({"ok": True}), 200
 
     return blueprint
