@@ -277,6 +277,42 @@ def current_version(connection) -> int:
     return int(value)
 
 
+def recorded_version(connection) -> int:
+    """Return the recorded version, or 0 when ``schema_version`` does not exist.
+
+    Unlike :func:`apply_pending`, this does not create the table.
+    """
+    if connection.execute(text("SELECT to_regclass('schema_version')")).scalar_one() is None:
+        return 0
+    return current_version(connection)
+
+
+def pending_versions(
+    engine,
+    steps: Sequence[Step] = STEPS,
+    *,
+    lock_timeout_seconds: int = LOCK_TIMEOUT_SECONDS,
+) -> list[int]:
+    """Return the numbers of the steps that the database does not have yet.
+
+    Reads only: the transaction is read-only and is rolled back. A database
+    without ``schema_version`` (before the first migration) has every step
+    pending. ``migrate.py --pending`` reports it to an operator.
+    """
+    if engine.dialect.name != "postgresql":
+        raise SchemaVersionError("Schema migrations need PostgreSQL (DATABASE_URL).")
+    validate_steps(steps)
+    with engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            connection.execute(text("SET TRANSACTION READ ONLY"))
+            connection.execute(text(f"SET LOCAL lock_timeout = '{int(lock_timeout_seconds)}s'"))
+            database_version = recorded_version(connection)
+        finally:
+            transaction.rollback()
+    return [step.version for step in pending_steps(steps, database_version)]
+
+
 def apply_pending(
     connection,
     steps: Sequence[Step] = STEPS,
