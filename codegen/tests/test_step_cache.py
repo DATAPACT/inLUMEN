@@ -111,7 +111,7 @@ class FakeClient:
 
     def remove_objects(self, bucket, delete_objects):
         for item in delete_objects:
-            self.objects.pop((bucket, item._name), None)
+            self.objects.pop((bucket, item.name), None)
         return iter(())
 
 
