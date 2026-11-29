@@ -21,6 +21,7 @@ a fixed message with a request id.
 import base64
 import hashlib
 import json
+import logging
 import os
 import uuid
 from copy import deepcopy
@@ -136,6 +137,8 @@ from workspaces.workspace_storage import node_bucket_name, bucket_belongs_to_wor
 
 
 INLUMEN_API_PORT = get_service_port("INLUMEN_API_PORT", 5000)
+LOGGER = logging.getLogger(__name__)
+
 CODEGEN_SERVICE_URL = os.getenv(
     "INLUMEN_CODEGEN_SERVICE_URL",
     "http://127.0.0.1:8010",
@@ -2014,6 +2017,10 @@ def _finalize_pipeline_codegen_response(
         expected_flow_ids,
     )
     if _validation_status(integration_validation) != "valid" or invalid_nodes:
+        LOGGER.warning(
+            "Pipeline code from the codegen service at %s failed validation; nothing was attached.",
+            CODEGEN_SERVICE_URL,
+        )
         return (
             False,
             {
@@ -2022,7 +2029,6 @@ def _finalize_pipeline_codegen_response(
                 "invalid_nodes": invalid_nodes,
                 "integration_validation": integration_validation,
                 "generation_run": generation_run,
-                "codegen_service_url": CODEGEN_SERVICE_URL,
             },
         )
 
@@ -2069,7 +2075,6 @@ def _finalize_pipeline_codegen_response(
             "edges": codegen_response.get("edges", []),
             "integration_validation": integration_validation,
             "generation_run": generation_run,
-            "codegen_service_url": CODEGEN_SERVICE_URL,
         },
     )
 
@@ -3151,6 +3156,10 @@ def node_generate_script(node_id: str):
             else {}
         )
         if _validation_status(validation_report) != "valid":
+            LOGGER.warning(
+                "Script of node %s from the codegen service at %s failed validation; nothing was persisted.",
+                node_id, CODEGEN_SERVICE_URL,
+            )
             return _json_error(
                 422,
                 "script generation failed validation; no artifact was persisted",
@@ -3158,7 +3167,6 @@ def node_generate_script(node_id: str):
                     "flow_id": node_id,
                     "generated_artifact": artifact,
                     "validation_report": validation_report,
-                    "codegen_service_url": CODEGEN_SERVICE_URL,
                 },
             )
         # Condition the graph write on the revision the code was generated from.
@@ -3170,7 +3178,6 @@ def node_generate_script(node_id: str):
                 "generated_artifact": generated_artifact,
                 "files": generated_artifact.get("files", []),
                 "validation_report": generated_artifact.get("validation_report", {}),
-                "codegen_service_url": CODEGEN_SERVICE_URL,
             }
         ), 200
     except Exception as exc:
