@@ -48,6 +48,22 @@ def request_payload():
     }
 
 
+def wait_for_status(manager, run_id, status, timeout_seconds=5.0):
+    """Wait until the stored run has ``status``; fail with the last status seen."""
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        record = manager.store.get(run_id)
+        current = record.get("status") if record else None
+        if current == status:
+            return
+        if time.monotonic() > deadline:
+            raise AssertionError(
+                f"run {run_id} did not reach status {status!r} within "
+                f"{timeout_seconds}s; last status {current!r}"
+            )
+        time.sleep(0.01)
+
+
 def test_api_submits_lists_reads_events_downloads_and_cancels(monkeypatch):
     monkeypatch.setenv("RUNNER_SERVICE_API_KEY", "test-token")
     manager = PipelineRunManager(
@@ -221,6 +237,11 @@ def test_api_events_include_canvas_flow_ids(monkeypatch):
     ]
     with TestClient(main.app) as client:
         run_id = client.post("/v1/pipeline-runs", headers=headers, json=payload).json()["run_id"]
+        # The run task saves the record from the client's event loop thread
+        # ("preparing", then "running") while this thread edits it. Edit only
+        # after the last of those saves, or the task's save of an older copy
+        # can drop the event added here.
+        wait_for_status(manager, run_id, "running")
         record = manager.store.get(run_id)
         manager._append_event(record, "node.started", "running", "Orders started.", node_id="node_orders_csv")
         manager.store.save(record)
