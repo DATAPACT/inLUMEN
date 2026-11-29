@@ -33,8 +33,7 @@ class WorkspaceAccessDenied(WorkspaceStoreError):
     """The user may not use the requested workspace, or owns no tenant.
 
     require_auth answers 404 when resolve_principal raises it. create_workspace
-    raises it when the user owns no tenant; POST /api/workspaces does not catch
-    that case, so it ends in a 500.
+    raises it when the user owns no tenant; POST /api/workspaces answers 403.
     """
 
     pass

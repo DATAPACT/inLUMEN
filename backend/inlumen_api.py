@@ -128,6 +128,7 @@ from workspaces.workspace_store import (
     LOCAL_TENANT_ID,
     LOCAL_WORKSPACE_ID,
     WORKSPACE_HEADER,
+    WorkspaceAccessDenied,
     create_workspace,
     list_workspaces,
 )
@@ -330,8 +331,9 @@ def application_session():
 def application_workspaces():
     """GET lists the caller's workspaces; POST creates one from ``name``.
 
-    POST answers 201 with the new workspace, 400 when the name is rejected, and
-    409 in local mode, which has only its default workspace.
+    POST answers 201 with the new workspace, 400 when the name is rejected,
+    403 when the user owns no tenant, and 409 in local mode, which has only its
+    default workspace.
     """
     if request.method == "OPTIONS":
         return _preflight_response()
@@ -353,6 +355,12 @@ def application_workspaces():
             )
         except ValueError as exc:
             return _json_error(400, str(exc))
+        except WorkspaceAccessDenied:
+            return _json_error(
+                403,
+                "You do not own a tenant, so you cannot create a workspace. "
+                "Ask a tenant owner to create it or to add you.",
+            )
         return jsonify({"workspace": workspace}), 201
     return jsonify({"workspaces": list_workspaces(principal.user_id)}), 200
 
