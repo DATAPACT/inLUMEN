@@ -42,7 +42,10 @@ jobs:
     environment:
       name: production
       url: ${{ vars.INLUMEN_PUBLIC_URL }}
-    timeout-minutes: 60
+    # scripts/deploy_vm.sh limits each of its steps so that its worst case
+    # (about 78 minutes, the sum is in its header) ends before this limit.
+    # Change both together.
+    timeout-minutes: 90
     env:
       COMMIT: ${{ github.event.inputs.commit || github.event.workflow_run.head_sha }}
       INLUMEN_DEPLOY_DIR: ${{ vars.INLUMEN_VM_CHECKOUT }}

@@ -97,6 +97,16 @@ def checks_for(component: str) -> list[Check]:
                 coverage=True,
             )
         ]
+    if component == "scripts":
+        # Linux runs every scenario; without flock and timeout (macOS) some
+        # are skipped. The test prints which.
+        return [
+            Check(
+                "deploy and backup script tests",
+                (executable("bash"), "scripts/tests/test_deploy_vm.sh"),
+                ROOT,
+            )
+        ]
     if component == "compose":
         docker = executable("docker")
         return [
@@ -140,7 +150,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--component",
         action="append",
-        choices=("agents", "backend", "codegen", "runner", "frontend", "compose"),
+        choices=("agents", "backend", "codegen", "runner", "frontend", "compose", "scripts"),
         help="Run only this component. Repeat the option to select more than one.",
     )
     parser.add_argument(
@@ -257,6 +267,7 @@ def main() -> int:
         "runner",
         "frontend",
         "compose",
+        "scripts",
     ]
     checks = [check for component in components for check in checks_for(component)]
     failures: list[str] = []
