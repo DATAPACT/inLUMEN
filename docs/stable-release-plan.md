@@ -37,9 +37,28 @@ no backup copy outside the VM; no screen-reader test; no user acceptance; no
 ServiceCraftBench run and no measurement of the deployment success rate; the
 candidate was public for less than a day. `inlumen-agents` 1.0.0 was published
 on PyPI after the release, on 2026-11-29, built from the tag `v1.0.0`.
-Dependabot pull requests #271, #273, #274 and #280 are open and left for
-after the release. The sections below describe the state before these merges
+Dependabot pull requests #271, #273, #274 and #280 were open at that time
+(handled after the release, see above). The sections below describe the state before these merges
 where they say "held" or "open".
+
+## State after the release (2026-11-29, late evening)
+
+- `v1.0.0` is tagged and published as the first stable release; its release
+  images carry the tag. `inlumen-agents` 1.0.0 is on PyPI, built from the tag
+  and checked by an installation in a clean environment.
+- After the release: base images updated (#271); patch and minor dependency
+  updates of the frontend (#284) and of the services (#286), no major
+  version; two tests that failed by chance made independent of timing and of
+  a missing Docker image (#283, #285); Dependabot groups limited to patch and
+  minor updates, major updates one by one (#288). The test suite still takes
+  about 2 minutes.
+- Follow-ups are recorded as issues: #294 (misleading error when the base
+  image cannot be pulled), #295 (run record saved without a version check,
+  relevant with more than one runner replica), #296 (two small CI points),
+  #297 (major dependency updates for 1.1).
+- Still not verified: the list in the next section, without the PyPI point.
+  The largest gap is unchanged: no pipeline generated with a real model has
+  been run in the non-root sandbox.
 
 ## How to read the state
 
