@@ -342,7 +342,20 @@ jobs:
       - name: Lint the workflows
         run: actionlint -color
       - name: Lint the shell scripts
-        run: shellcheck --severity=style scripts/*.sh
+        run: shellcheck --severity=style scripts/*.sh scripts/tests/*.sh
+
+  # scripts/deploy_vm.sh and scripts/backup_vm.sh run on the production VM at
+  # every deploy. This runs them against stand-ins for docker, git, restic and
+  # curl, with the real flock and timeout of the runner.
+  deploy-scripts:
+    name: Deploy script tests
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run the deploy and backup script tests
+        run: python3 scripts/run_tests.py --component scripts
 
   # ruff with a small rule set that finds real defects: pyflakes (F: unused
   # or undefined names, f-strings without placeholders) and syntax errors
