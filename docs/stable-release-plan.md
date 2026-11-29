@@ -1,6 +1,6 @@
 # Plan for the first stable release (1.0.0)
 
-Written 2026-11-28 against `main` at `104c00f`; states last updated 2026-11-29 after four rounds of work. This page defines what
+Written 2026-11-28 against `main` at `104c00f`; states last updated 2026-11-29 after five rounds of work and the first merges. This page defines what
 "stable" means for inLUMEN as criteria that can be checked, records the gap
 for each criterion with its evidence, and lists the work that closes the gaps.
 On 2026-11-28 Roberto delegated the open decisions to the orchestrating agent
@@ -279,6 +279,13 @@ were fixed by the author and checked again.
 
 ### Order of merges
 
+**State on 2026-11-29.** Roberto allowed the merges. Merged and deployed, each
+with a passing Test suite, image build and deployment on `main`: #237, #243,
+#246, #236, #248, #244, #240, #239, #245 and #238 (steps 1 to 5, 7, 9 and 10
+below). Held until Roberto confirms the checks on the VM: #241 (step 6),
+#242 and #247 (step 8), and with them every pull request of the later rounds,
+because their branches contain the commits of #241 and #242.
+
 Every merge is deployed. The order below keeps each deployment small and puts
 the changes with the least effect first.
 
@@ -319,8 +326,13 @@ one first.
 | 16 | #260, #264 | The audit of the three locks blocks; a new advisory then also stops deployments until the lock is upgraded or the advisory is accepted for at most 90 days. A pushed tag `v*` adds the version to the images of that commit | #260 after #242 and #247 |
 | 17 | #267, #268 documentation and versions | Version fields become `1.0.0rc1`; the code generation and runner images are rebuilt | After steps 13 and 16, which the pages describe |
 
-Drafts #249 and #266 hold these branches merged together for the Test suite.
-They are never merged.
+| 18 | #275 fixes for the defects found on the candidate (before #268) | A run of a step whose declared secret has no stored value is refused at the start. An autosave to a version that is not active is refused (409). An import names referenced files that do not exist and leaves them out. "Not sensitive" is respected | — |
+| 19 | #277 code scanning fixes | A workspace id that is not a plain name is refused with 400. Three messages no longer carry exception text | — |
+| 20 | #269 lint blocking, sandbox user setting in Compose; #270 verification record | Nothing at run time | #269 after steps 11, 12 and 14 |
+
+Draft #276 holds every open branch merged together on `main` for the Test
+suite and the image builds; all its checks pass except CodeQL, whose findings
+#277 answers. Drafts #249, #266 and #276 are never merged.
 
 All thirteen branches were merged together in a scratch worktree without a
 conflict. On ten of them (all except #247, #248 and this plan) the full suite
@@ -374,8 +386,9 @@ anything: those steps stay with Roberto.
 
 ### 1. Merges
 
-The 31 pull requests in the two tables above, in that order. All are open,
-reviewed by a separate agent and green on 2026-11-29. None is merged.
+Ten pull requests are merged (see the state under [Order of merges](#order-of-merges)).
+The other 25 are open, reviewed by a separate agent and green on 2026-11-29;
+they wait for the three checks on the VM.
 
 ### 2. Decisions
 
@@ -385,8 +398,10 @@ None is open. They were delegated and are recorded under [Decisions](#decisions)
 
 | Work | Waits for |
 |---|---|
-| **Checks on the candidate** (Decisions 3 to 5): upgrade of a Beta 6 installation with realistic data, fresh installation from the guide, release gates, one real-model run for the sandbox change, deployment success rate, ServiceCraftBench on three pipelines. `docs/releases/v1.0.0-rc.1/compatibility.md` has its upgrade result open | A worker started and was stopped before a result; to be started again |
-| The Python lint made blocking (the findings are fixed in #251 and #257); `CODEGEN_SANDBOX_USER` passed through the Compose files | A small pull request; the worker was stopped before opening it |
+| **One real-model run on the candidate**, to confirm that generated pipelines run under the non-root sandbox (#261). Not done: the local backend container has no Docker socket, so the stored credential cannot be used for code generation without changing the container. The steps to do it by hand are in `docs/releases/v1.0.0-rc.1/verification.md` (#270) | Roberto |
+| Deployment success rate on `evals/pipeline-intents` and ServiceCraftBench on three pipelines (Decisions 4 and 5) | The same limit; Roberto, or a stack with its own model credential |
+| Checks on the candidate that were not run: the Argo bundle on a cluster, the Argo and code-ZIP imports against a full stack, a plugin run on the private network, several workspaces with Keycloak, the production Compose file | A machine with room for a second cluster and a local Keycloak |
+| Code scanning: 20 alerts are false positives and 1 is left (a slow pattern in the example mock tool server). The reasons are in the table of #277 | Roberto dismisses them in the repository; an agent may not |
 | Coverage for the frontend; the three tests that need a Dagster image in CI | A package change in `frontend/`; a built image in CI |
 | Image scan and list of image contents (SBOM); actions pinned by commit | Proposals in #237; not started |
 | A format version for stored graphs | Proposal in #241; not started |
