@@ -12,6 +12,14 @@ GitHub.
   version "Main", also before that version is stored, so writing the
   proposal's history no longer looks like an edit by another session
   (#299).
+- Frontend dependency updates: next-themes 0.4, vite 8.4,
+  eslint-plugin-react-refresh 0.5, lucide-react 1.x, sonner 2,
+  @hookform/resolvers 7, globals 17, jsdom 31 and vitest 5. The browser tests
+  start their two Vite dev servers with `--bypass-lock`, which Vite 8.4 needs
+  to run them side by side. ESLint 10 and eslint-plugin-react-hooks 7 are not
+  updated yet (#297).
+- The backend uses the MinIO client `minio` 7.2.20 (was 7.1.17), the same
+  version as the code generation service (#296).
 
 ## 1.0.0 — 2026-11-29
 
