@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import JSZip from 'jszip';
 import { installConversationFixture } from './helpers/conversation';
-import { installStandinApi, step, testModel, type StandinGraph } from './helpers/standin';
+import { installStandinApi, step, testModel, type StandinGraph, type StandinNode } from './helpers/standin';
 
 // The canvas before each import: two connected steps.
 const before = (): StandinGraph => ({
@@ -173,4 +173,37 @@ test('a bundle with a secret parameter names the step to complete and shows the 
   expect(task?.data.param).toEqual({ threshold: 2, api_token: '' });
   await canvasLabels(page).filter({ hasText: 'Bundle step' }).click();
   await expect(page.getByText('Required, not entered', { exact: true })).toBeVisible();
+});
+
+test('an import while a saved version is active never writes into that version', async ({ page }) => {
+  const versionSaves: { uid: string; files: number }[] = [];
+  // The canvas shows a restored saved version: it is the active version.
+  const restored = { ...before(), pipeline: { active_version_uid: 'saved-1', active_version_name: 'Order summary example' } };
+  const state = await installStandinApi(page, {
+    graph: restored as StandinGraph,
+    extra: async (route, path, method) => {
+      if (path === '/api/pipeline/versions/active' && method === 'POST') {
+        const body = route.request().postDataJSON();
+        const files = (body.graph?.nodes ?? []).reduce((count: number, node: StandinNode) =>
+          count + (Array.isArray(node.data.files) ? node.data.files.length : 0), 0);
+        versionSaves.push({ uid: body.uid, files });
+        await route.fulfill({ json: { version: { uid: body.uid, name: body.name } } });
+        return true;
+      }
+      if (path !== '/api/pipeline/design-from-artifact') return false;
+      await route.fulfill({ json: { kind: 'inlumen-bundle', project: design('Bundle'), notes: [], step_count: 3, connection_count: 2 } });
+      return true;
+    },
+  });
+  await installConversationFixture(page);
+  await page.goto('/');
+  await expect(canvasLabels(page)).toHaveCount(2);
+  await importFile(page, await bundleZip());
+  await expect(page.getByText('Design imported from inLUMEN bundle', { exact: true })).toBeVisible();
+  // The import is saved as the working state (Main), as the backend does for a whole-graph save.
+  await expect.poll(() => versionSaves.length, { timeout: 5000 }).toBeGreaterThan(0);
+  await page.waitForTimeout(1500);
+  expect(versionSaves.map((save) => save.uid)).not.toContain('saved-1');
+  expect(versionSaves.at(-1)?.uid).toBe('main');
+  expect(state.writes.some((write) => write.path === '/api/pipeline/graph')).toBe(true);
 });

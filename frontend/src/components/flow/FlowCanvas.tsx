@@ -59,6 +59,7 @@ import {
   type PipelineGenerationPreflight,
   type PipelineScriptGenerationMode,
   type PipelineScriptGenerationScope,
+  MAIN_PIPELINE_VERSION_UID,
   rebuildBackendFromFlow,
   savePipelineVersion,
   updateNodePositionInBackend,
@@ -144,6 +145,8 @@ interface FlowCanvasProps {
   pipelinePrompt?: string;
   onVersionSaved?: (version: PipelineVersionSummary) => void;
   onCanvasEdited?: () => void;
+  /** Saves pending edits into the active version before an import replaces the canvas. */
+  onBeforeImport?: () => Promise<unknown>;
   onActiveVersionChange?: (versionUid: string) => void;
   onActiveVersionNameChange?: (versionName: string) => void;
   onPipelineDescriptionChange?: (description: string) => void;
@@ -230,6 +233,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
   pipelinePrompt,
   onVersionSaved,
   onCanvasEdited,
+  onBeforeImport,
   onActiveVersionChange,
   onActiveVersionNameChange,
   onPipelineDescriptionChange,
@@ -1763,10 +1767,16 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     const replaced = replacedSteps > 0
       ? ` It replaced ${replacedSteps} step${replacedSteps === 1 ? '' : 's'}.`
       : '';
+    // Pending edits still belong to the active version: save them first.
+    await onBeforeImport?.();
     pushHistorySnapshot();
-    onCanvasEdited?.();
     markLocalWrite(1200); // avoid immediate poll-refresh
     await rebuildBackendFromFlow(importedNodes, importedEdges);
+    // The backend saves a whole graph as the working state and makes Main the
+    // active version. The canvas follows before the next autosave, so the
+    // import is never written into a saved version that was active.
+    onActiveVersionChange?.(MAIN_PIPELINE_VERSION_UID);
+    onCanvasEdited?.();
     setNodes(importedNodes);
     setEdges(importedEdges);
     nodeId = getNextNumericNodeId(importedNodes, 1);
@@ -1782,8 +1792,10 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
           ...artifact,
           notes: artifact.kind === 'code-zip' ? [...artifact.notes, ...notes] : [...notes, ...artifact.notes],
         };
-        // The attachments changed the saved graph; show them on the canvas.
+        // The attachments changed the saved graph; show them on the canvas
+        // and save the working state again, now with the attached files.
         await syncFromBackend();
+        onCanvasEdited?.();
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'unknown error';
         const failed = `The files were not attached (${reason}).`;
@@ -2804,6 +2816,7 @@ export const WrappedFlowCanvas = ({
   pipelinePrompt,
   onVersionSaved,
   onCanvasEdited,
+  onBeforeImport,
   onActiveVersionChange,
   onActiveVersionNameChange,
   onPipelineDescriptionChange,
@@ -2825,6 +2838,7 @@ export const WrappedFlowCanvas = ({
       pipelinePrompt={pipelinePrompt}
       onVersionSaved={onVersionSaved}
       onCanvasEdited={onCanvasEdited}
+      onBeforeImport={onBeforeImport}
       onActiveVersionChange={onActiveVersionChange}
       onActiveVersionNameChange={onActiveVersionNameChange}
       onPipelineDescriptionChange={onPipelineDescriptionChange}

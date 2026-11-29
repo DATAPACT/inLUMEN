@@ -395,6 +395,15 @@ const Index = () => {
     }, 600);
   }, [flushActiveVersionSnapshot]);
 
+  // An import replaces the canvas and makes Main active. Edits made before it
+  // are saved into the version that was active then; a failure does not stop
+  // the import.
+  const saveActiveVersionBeforeImport = useCallback(async () => {
+    await flushActiveVersionSnapshot().catch((error) => {
+      console.warn("Failed to save the active version before an import:", error);
+    });
+  }, [flushActiveVersionSnapshot]);
+
   useEffect(() => {
     return () => {
       activeChatTurnRef.current?.controller.abort();
@@ -1334,6 +1343,7 @@ const Index = () => {
                   pipelinePrompt={pipelineHighLevelPrompt || activePipelineDescription}
                   onVersionSaved={handleVersionSaved}
                   onCanvasEdited={scheduleActiveVersionSnapshot}
+                  onBeforeImport={saveActiveVersionBeforeImport}
                   onActiveVersionChange={updateActiveVersion}
                   onActiveVersionNameChange={handleActiveVersionNameChange}
                   onPipelineDescriptionChange={setActivePipelineDescription}
