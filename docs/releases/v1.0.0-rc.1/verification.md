@@ -9,6 +9,15 @@ the stable work merged together). The upgrade guide followed is
 what was observed on 29 November 2026; it does not state that the candidate is
 released.
 
+## Summary
+
+| Check | Result |
+|---|---|
+| 1. In-place upgrade from Beta 6 with `docs/upgrade.md` (local mode, development file) | Passed: all data equal after the upgrade, secret decrypts, run, restore and bundle import work; rollback to Beta 6 works. Four places in the guide to correct; defects D1 and D2 found in bundle import |
+| 2. Fresh installation from the quickstart | Passed, with the deviations listed; `verify_quickstart.py --materialize` passed (3 orders, 49.75) |
+| 3. Release gates without model, VM or owner | 8 gates passed; the Argo bundle on k3d and several import gates not run; D4 found |
+| 4. One real-model run | Not done: the owner's backend container has no Docker socket and no `httpx`, so the candidate's code generation and sandbox cannot run there unchanged |
+
 ## Environment
 
 | Item | Value |
@@ -232,6 +241,15 @@ the deployed instance nor the owner were run.
 | Chat design, ZIP of code, design edits, delete/clear/connect with preview, new design after #232 | Not run | Need a model (see check 4) |
 | Same checks on the deployed instance, tour on the deployed instance | Not run | Need the VM |
 | PyPI publication, user acceptance, tag and assets | Not run | Owner only |
+
+## Clean-up
+
+The check stacks were removed with `docker compose down -v` (and
+`--rmi local`), together with the images built for the checks, the run images
+they created, the disposable PostgreSQL container and the scratch worktree.
+Afterwards `docker ps -a`, `docker volume ls` and `docker network ls` filtered
+by `rc1check` were empty. The owner's `inlumen_*` containers kept running
+throughout (up 10 hours at the end) and were not touched.
 
 ## Not verified
 
