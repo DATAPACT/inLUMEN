@@ -8,6 +8,10 @@ name: Container images
 #   check that they still build. Nothing is published.
 # - A manual run on main publishes like a passing push; on any other branch it
 #   only builds.
+# - When a tag v<version> is pushed (for example v1.0.0), the job
+#   "Release tags" adds the tag <version> (1.0.0) to the images already
+#   published for the tagged commit. It copies the manifests by digest and
+#   builds nothing. It fails if an image of that commit was never published.
 #
 # Nothing here deploys. The VM keeps running what it runs until someone (or a
 # later deploy job) points its INLUMEN_*_IMAGE settings at a published tag.
@@ -30,6 +34,9 @@ on:
       - packages/agents/pyproject.toml
       - .github/workflows/container-images.yml
   workflow_dispatch:
+  push:
+    tags:
+      - "v*"
 
 permissions:
   contents: read
@@ -44,8 +51,10 @@ jobs:
     # A workflow_run fires for every finished Test suite run, including failed
     # ones and pull requests. Publish only for a passing push to main.
     if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
+      github.event_name == 'pull_request' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     permissions:
@@ -149,3 +158,55 @@ jobs:
       - name: Summary
         if: env.PUBLISH == 'true'
         run: echo "Published \`${IMAGE}:${COMMIT_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # Runs only for a pushed tag v*, never for a pull request. Deploys nothing:
+  # the VM keeps deploying commits of main by their full SHA.
+  release-tags:
+    name: Release tags
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ github.ref_name }}
+      # For a tag push this is the tagged commit (also for annotated tags).
+      COMMIT_SHA: ${{ github.sha }}
+      IMAGES: inlumen-backend inlumen-codegen-service inlumen-runner-service inlumen-frontend
+    steps:
+      - uses: docker/setup-buildx-action@v4
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Add the version tag to the published images
+        # REGISTRY_PREFIX is never set here; it lets a local dry run point the
+        # same commands at a test registry.
+        run: |
+          prefix="${REGISTRY_PREFIX:-ghcr.io/${GITHUB_REPOSITORY_OWNER,,}}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag $TAG is not v<major>.<minor>.<patch>[-suffix]; no image was tagged."
+            exit 1
+          fi
+          version="${TAG#v}"
+          read -ra images <<< "$IMAGES"
+          # Check all four first, so that a missing image tags none of them.
+          missing=()
+          for image in "${images[@]}"; do
+            if ! docker buildx imagetools inspect "$prefix/$image:$COMMIT_SHA" >/dev/null 2>&1; then
+              missing+=("$prefix/$image:$COMMIT_SHA")
+            fi
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::No published image for commit $COMMIT_SHA: ${missing[*]}. Container images publishes only commits of main whose Test suite passed. Tag such a commit, or publish it first (manual run of Container images on main)."
+            exit 1
+          fi
+          for image in "${images[@]}"; do
+            # --prefer-index=false copies the manifest as it is, so the version
+            # tag has the same digest as the commit tag.
+            docker buildx imagetools create --prefer-index=false \
+              --tag "$prefix/$image:$version" "$prefix/$image:$COMMIT_SHA"
+            echo "Tagged \`$prefix/$image:$version\` = \`$prefix/$image:$COMMIT_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          done
