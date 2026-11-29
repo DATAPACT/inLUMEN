@@ -166,7 +166,11 @@ the run fails with "is unreachable".
 To make such a tool reachable from runs, attach it to the Docker network
 `inlumen_tools` as well. Runs join this network when it exists. The name is set
 by `INLUMEN_RUN_TOOL_NETWORK` on the code generation service; when the network
-does not exist, runs use Docker's default network as before.
+does not exist, runs use Docker's default network as before. The development
+Compose file creates the network when its `plugins-demo` profile starts the
+example tool. On the reference VM the automated deploy
+(`scripts/deploy_vm.sh`) creates it when it is missing; on another production
+host, create it once with `docker network create inlumen_tools`.
 
 ```yaml
 services:

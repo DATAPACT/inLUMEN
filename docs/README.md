@@ -228,7 +228,7 @@ Step 2: Navigate to the cloned project directory.
 
 Step 3: For local development, copy `.env.example` to `.env` and replace the service token placeholders. Also set `INLUMEN_API_PUBLIC_URL=http://localhost:5000`: the value in `.env.example` (`https://api.inlumen.example.com`) is a placeholder, and the browser cannot reach the backend with it. `AUTH_ENABLED=false` gives the browser one shared local workspace. For production, use `.env.production.example` and the separate [multi-user deployment guide](production-multi-user.md); production requires Keycloak and PostgreSQL.
 
-The Docker setup derives frontend API URLs, Neo4J URI, and MinIO endpoint from the Compose service names, ports, and credential values, so you do not need separate `NEO4J_URI`, `MINIO_ENDPOINT`, or `VITE_*_API_URL` entries for normal local use. The backend sends permissive CORS headers by default.
+The Docker setup derives frontend API URLs, Neo4J URI, and MinIO endpoint from the Compose service names, ports, and credential values, so you do not need separate `NEO4J_URI`, `MINIO_ENDPOINT`, or `VITE_*_API_URL` entries for normal local use. The development Compose file allows every browser origin (`CORS_ALLOWED_ORIGINS` defaults to `*`). With `AUTH_ENABLED=true` the backend refuses to start when `CORS_ALLOWED_ORIGINS` is empty; the production Compose file sets it to `INLUMEN_PUBLIC_URL`.
 
 The sample contains the public backend URL and API tokens, with Keycloak configuration ready as a commented optional block. Shared frontend/backend ports and development-only inspection ports are also included as commented overrides. Compose provides their defaults together with memory, Neo4J and MinIO credentials, internal service URLs, storage paths, timeouts, and development watchers.
 
@@ -270,7 +270,7 @@ curl -i -X OPTIONS "$INLUMEN_API_PUBLIC_URL/health" \
   -H "Access-Control-Request-Method: GET"
 ```
 
-The response should include `Access-Control-Allow-Origin: *`.
+With the development defaults the response includes `Access-Control-Allow-Origin: *`; with a list of origins it repeats the request origin when that origin is in the list.
 
 Step 5: Wait for the stack to finish starting. The root compose file now:
 - starts Neo4J, MinIO, codegen, the background runner, the backend gateway, and the frontend together
@@ -490,7 +490,7 @@ When `AUTH_ENABLED=true`, authentication uses Keycloak access tokens:
 Authorization: Bearer <KEYCLOAK_JWT>
 ```
 
-The API validates Keycloak JWTs with `KEYCLOAK_JWKS_URL`, checks `KEYCLOAK_ISSUER` when configured, and accepts `KEYCLOAK_AUDIENCE` matches from the token `aud`, `azp`, or `client_id` claims. `/health` and `/ready` are public. The OpenAPI JSON and all `/api/v1/*` endpoints require the bearer token in static-token mode; UI-equivalent gateway endpoints require a valid Keycloak bearer token when `AUTH_ENABLED=true` and are unauthenticated in local mode. Invalid or missing tokens return `401` or `403`; validation errors return `400` or `422`; missing resources return `404`.
+The API validates Keycloak JWTs with `KEYCLOAK_JWKS_URL`, checks `KEYCLOAK_ISSUER` when configured, and accepts `KEYCLOAK_AUDIENCE` matches from the token `aud`, `azp`, or `client_id` claims. `/health` and `/ready` are public. The OpenAPI JSON and all `/api/v1/*` endpoints require the bearer token in static-token mode; UI-equivalent gateway endpoints require a valid Keycloak bearer token when `AUTH_ENABLED=true` and are unauthenticated in local mode. Invalid or missing tokens return `401` or `403`; validation errors return `400` or `422`; missing resources return `404`. Every error is answered in JSON: under `/api/v1` as `{"error": {"code", "message"}}` with the request id in the `X-Request-ID` header, elsewhere as `{"error", "code", "request_id"}`. An answer with status 500 or higher carries a fixed message; the cause is only in the server log (see [Troubleshooting](./troubleshooting.md#find-a-failed-request-in-the-log)).
 
 Example requests:
 
