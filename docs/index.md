@@ -45,6 +45,7 @@ is the long text on the editor, its architecture and its API.
 ## Releases
 
 - [Release plan and roadmap](./release-plan.md): what the next release contains and what comes after
+- [Plan for the first stable release (1.0.0)](./stable-release-plan.md): criteria, gaps, workstreams and open decisions
 - [Release records](./releases/README.md): plans, release notes, verification records and evidence of each beta, one folder per release
 - [Changelog](../CHANGELOG.md): the main changes of each release
 - [Support and versioning policy](./support-policy.md): **draft, not agreed**
