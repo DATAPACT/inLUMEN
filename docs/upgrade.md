@@ -163,8 +163,8 @@ snapshots and downloaded bundles are not rewritten.
 Open each saved pipeline and version, run one pipeline, and check attached
 files, secrets and the LLM settings before you remove the backup. On the
 release candidate these checks found all data equal; a later bundle import
-showed two defects, listed under "Known limits" in the release notes of the
-candidate (`docs/releases/v1.0.0-rc.1/release-notes.md`).
+showed two defects, which are fixed in pull request #275 (see the release
+notes of the candidate, `docs/releases/v1.0.0-rc.1/release-notes.md`).
 
 ### 6. What you see differently
 
