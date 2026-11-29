@@ -31,10 +31,14 @@ import {
   MAIN_PIPELINE_VERSION_UID,
   applyPipelineGraphPreview,
   clearPipelineWorkspace,
+  fetchPipelineOverviewMetadata,
+  fetchPipelineVersionGraph,
   fetchProvenanceProvO,
+  InactiveVersionError,
   fetchProvenanceReport,
   restorePipelineVersion,
   savePipelineActiveVersion,
+  savePipelineMain,
   setPipelineVersionAsMain,
   type PipelineVersionSummary,
   type PipelineVersionGraph,
@@ -371,16 +375,29 @@ const Index = () => {
     }
     if (!activeVersionDirtyRef.current) return null;
     if (!flowCanvasRef.current) return null;
-    const version = await savePipelineActiveVersion(
-      flowCanvasRef.current.getCurrentVersionGraph(),
-      activeVersionUidRef.current,
-      activeVersionNameRef.current,
-    );
+    let version: PipelineVersionSummary;
+    try {
+      version = await savePipelineActiveVersion(
+        flowCanvasRef.current.getCurrentVersionGraph(),
+        activeVersionUidRef.current,
+        activeVersionNameRef.current,
+      );
+    } catch (error) {
+      if (!(error instanceof InactiveVersionError)) throw error;
+      // Another write made a different version active (the server refused
+      // to change this one). Read the overview again; do not retry the write.
+      activeVersionDirtyRef.current = false;
+      const overview = await fetchPipelineOverviewMetadata();
+      const activeUid = overview.active_version_uid || error.activeVersionUid || MAIN_PIPELINE_VERSION_UID;
+      updateActiveVersion(activeUid, overview.version);
+      setVersionsRefreshKey((key) => key + 1);
+      return null;
+    }
     activeVersionDirtyRef.current = false;
     setVersionsRefreshKey((key) => key + 1);
     applyActiveVersionTimestamps(version);
     return version;
-  }, [applyActiveVersionTimestamps]);
+  }, [applyActiveVersionTimestamps, updateActiveVersion]);
 
   const scheduleActiveVersionSnapshot = useCallback(() => {
     activeVersionDirtyRef.current = true;
@@ -396,13 +413,46 @@ const Index = () => {
   }, [flushActiveVersionSnapshot]);
 
   // An import replaces the canvas and makes Main active. Edits made before it
-  // are saved into the version that was active then; a failure does not stop
-  // the import.
-  const saveActiveVersionBeforeImport = useCallback(async () => {
-    await flushActiveVersionSnapshot().catch((error) => {
-      console.warn("Failed to save the active version before an import:", error);
-    });
-  }, [flushActiveVersionSnapshot]);
+  // are saved into the version that was active then; when that fails the
+  // import stops. When a saved version is open, Main's stored graph is read
+  // first, so that Undo can give Main back its content and open that version.
+  const prepareImport = useCallback(async (): Promise<(() => Promise<void>) | null> => {
+    const previousUid = activeVersionUidRef.current;
+    const previousName = activeVersionNameRef.current;
+    try {
+      await flushActiveVersionSnapshot();
+    } catch (error) {
+      throw new Error(
+        `Your latest edits could not be saved into ${previousName || 'the open version'}, so the import was stopped. `
+        + `Nothing was changed. (${error instanceof Error ? error.message : String(error)})`,
+      );
+    }
+    if (previousUid === MAIN_PIPELINE_VERSION_UID) return null;
+    let mainGraph: PipelineVersionGraph;
+    try {
+      mainGraph = (await fetchPipelineVersionGraph(MAIN_PIPELINE_VERSION_UID)) ?? { nodes: [], edges: [] };
+    } catch (error) {
+      throw new Error(
+        `Main could not be read, so the import was stopped. Nothing was changed. (${error instanceof Error ? error.message : String(error)})`,
+      );
+    }
+    return async () => {
+      if (activeVersionSaveTimeoutRef.current) {
+        window.clearTimeout(activeVersionSaveTimeoutRef.current);
+        activeVersionSaveTimeoutRef.current = null;
+      }
+      activeVersionDirtyRef.current = false;
+      // Main gets back its content from before the import ...
+      await savePipelineMain(mainGraph);
+      // ... and the version that was open is opened again, with its files.
+      const restored = await restorePipelineVersion(previousUid);
+      await flowCanvasRef.current?.syncFromBackend(restored.graph, { fitView: true });
+      updateActiveVersion(restored.version.uid, restored.version.name ?? previousName);
+      setActivePipelineDescription(restored.version.description ?? '');
+      applyActiveVersionTimestamps(restored.version);
+      setVersionsRefreshKey((key) => key + 1);
+    };
+  }, [applyActiveVersionTimestamps, flushActiveVersionSnapshot, updateActiveVersion]);
 
   useEffect(() => {
     return () => {
@@ -1343,7 +1393,7 @@ const Index = () => {
                   pipelinePrompt={pipelineHighLevelPrompt || activePipelineDescription}
                   onVersionSaved={handleVersionSaved}
                   onCanvasEdited={scheduleActiveVersionSnapshot}
-                  onBeforeImport={saveActiveVersionBeforeImport}
+                  onBeforeImport={prepareImport}
                   onActiveVersionChange={updateActiveVersion}
                   onActiveVersionNameChange={handleActiveVersionNameChange}
                   onPipelineDescriptionChange={setActivePipelineDescription}

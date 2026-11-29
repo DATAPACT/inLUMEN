@@ -2822,6 +2822,13 @@ def pipeline_version_active():
     return _proxy_response(dispatch_graph_request, "neo4j_save_pipeline_active_version")
 
 
+@app.route("/api/pipeline/versions/graph", methods=["GET", "OPTIONS"])
+@require_auth
+def pipeline_version_graph():
+    """GET: the stored graph of one pipeline version (Neo4j; reads only)."""
+    return _proxy_response(dispatch_graph_request, "neo4j_get_pipeline_version")
+
+
 @app.route("/api/pipeline/versions/restore", methods=["POST", "OPTIONS"])
 @require_auth
 def pipeline_version_restore():

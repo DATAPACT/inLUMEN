@@ -3027,14 +3027,57 @@ def neo4j_save_pipeline_main():
         return internal_error_response(e)
 
 
+@app.route('/neo4j_get_pipeline_version', methods=['GET'])
+@require_auth
+def neo4j_get_pipeline_version():
+    """GET: the stored graph of version ``uid`` of the design pipeline; reads only.
+
+    The canvas keeps Main's graph before an import that replaces Main while
+    another version is open, so that Undo can put it back. 400 without uid,
+    404 when not found.
+    """
+    version_uid = str(request.args.get("uid") or "").strip()
+    if not version_uid:
+        return jsonify({"error": "Missing version uid"}), 400
+    try:
+        with driver.session() as session:
+            record = session.run("""
+            MATCH (:PIPELINE {status:'design'})-[:HAS_VERSION]->(v:PIPELINE_VERSION {uid: $version_uid})
+            RETURN v.uid AS uid, v.name AS name, v.graph_json AS graph_json
+            """, version_uid=version_uid).single()
+        if not record:
+            return jsonify({"error": f"Pipeline version not found: {version_uid}"}), 404
+        try:
+            graph = json.loads(record["graph_json"] or "{}")
+        except ValueError:
+            graph = {}
+        graph = graph if isinstance(graph, dict) else {}
+        graph.setdefault("nodes", [])
+        graph.setdefault("edges", [])
+        return jsonify({"version": {"uid": record["uid"], "name": record["name"]}, "graph": graph}), 200
+    except Exception as e:
+        LOGGER.error("[neo4j_api.py] Error reading pipeline version: %s", mask_credentials(str(e)))
+        return internal_error_response(e)
+
+
+def _active_version_uid(session, pipeline_uid: str) -> str:
+    """The pipeline's active version uid; Main when none is stored."""
+    record = session.run("""
+    MATCH (p:PIPELINE {uid: $pipeline_uid})
+    RETURN p.active_version_uid AS active_version_uid
+    """, pipeline_uid=pipeline_uid).single()
+    return str((record["active_version_uid"] if record else None) or MAIN_VERSION_UID)
+
+
 @app.route('/neo4j_save_pipeline_active_version', methods=['POST', 'OPTIONS'])
 @require_auth
 def neo4j_save_pipeline_active_version():
-    """POST: store ``graph`` in version ``uid`` (default Main) and make it active.
+    """POST: store ``graph`` in version ``uid`` (default Main), which must be the active version.
 
     The live steps are not changed. Copies the files to new MinIO snapshots.
-    404 when a non-Main version does not exist. No provenance event. OPTIONS
-    answers 200 {}.
+    404 when a non-Main version does not exist; 409 (code inactive_version,
+    with ``active_version_uid``) when ``uid`` is not the pipeline's active
+    version. No provenance event. OPTIONS answers 200 {}.
     """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
@@ -3054,6 +3097,17 @@ def neo4j_save_pipeline_active_version():
                 if not record:
                     return jsonify({"error": f"Pipeline version not found: {version_uid}"}), 404
                 version_name = version_name or record["name"] or ""
+
+            # Only the active version follows the canvas. A client that still
+            # names another version (for example after an import made Main
+            # active) must read the overview again, not overwrite that version.
+            active_uid = _active_version_uid(session, pipeline_uid)
+            if version_uid != active_uid:
+                return jsonify({
+                    "error": "This version is no longer the active version, so it was not changed. Reload to see the active version.",
+                    "code": "inactive_version",
+                    "active_version_uid": active_uid,
+                }), 409
 
             if version_uid == MAIN_VERSION_UID:
                 version = _upsert_main_pipeline_version(session, pipeline_uid, graph, graph.get("updated_at"))

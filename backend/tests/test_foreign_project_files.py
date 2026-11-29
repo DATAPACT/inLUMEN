@@ -53,6 +53,7 @@ def test_saving_the_active_version_with_files_of_another_installation_is_not_a_s
 
     with patch.object(neo4j_api.driver, "session", side_effect=_session), \
             patch.object(neo4j_api, "_ensure_design_pipeline", return_value="pipeline-1"), \
+            patch.object(neo4j_api, "_active_version_uid", return_value="main"), \
             patch.object(neo4j_api, "read_object_bytes", side_effect=_no_such_bucket), \
             patch.object(neo4j_api, "_upload_bytes_to_minio") as upload:
         response = neo4j_api.app.test_client().post(

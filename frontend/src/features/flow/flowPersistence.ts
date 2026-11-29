@@ -430,7 +430,35 @@ export const savePipelineMain = async (
   return data.version;
 };
 
-/** Saves the given graph into the version with this uid and name. Throws if the response has no version uid. */
+/** The server refused an autosave because the named version is no longer the active one (409). */
+export class InactiveVersionError extends Error {
+  constructor(message: string, readonly activeVersionUid: string | null) { super(message); }
+}
+
+/** Reads the stored graph of one version without changing anything; null when the version does not exist. */
+export const fetchPipelineVersionGraph = async (versionUid: string): Promise<PipelineVersionGraph | null> => {
+  const res = await apiFetch(
+    `${INLUMEN_API_URL}/api/pipeline/versions/graph?uid=${encodeURIComponent(versionUid)}`,
+    { method: "GET" },
+  );
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Failed to read pipeline version (${res.status})`);
+  const data = await res.json().catch(() => ({}));
+  return data?.graph && Array.isArray(data.graph.nodes) ? data.graph : { nodes: [], edges: [] };
+};
+
+/** Reads the pipeline overview: version name, description and active version uid. */
+export const fetchPipelineOverviewMetadata = async (): Promise<PipelineOverviewMetadata> => {
+  const res = await apiFetch(`${INLUMEN_API_URL}/api/pipeline/overview`, { method: "GET" });
+  if (!res.ok) throw new Error(`Failed to fetch overview (${res.status})`);
+  return res.json().catch(() => ({}));
+};
+
+/**
+ * Saves the given graph into the version with this uid and name. Throws
+ * InactiveVersionError when the server says that version is not active (409),
+ * and an Error when the response has no version uid.
+ */
 export const savePipelineActiveVersion = async (
   graph: PipelineVersionGraph,
   versionUid: string,
@@ -441,6 +469,15 @@ export const savePipelineActiveVersion = async (
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ graph, uid: versionUid, name: versionName }),
   });
+  if (res.status === 409) {
+    const problem = await res.json().catch(() => ({}));
+    if (problem?.code === "inactive_version") {
+      throw new InactiveVersionError(
+        typeof problem.error === "string" ? problem.error : "The version is no longer active.",
+        typeof problem.active_version_uid === "string" ? problem.active_version_uid : null,
+      );
+    }
+  }
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
     throw new Error(`Failed to save active pipeline version (${res.status}): ${txt}`);

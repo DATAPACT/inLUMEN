@@ -146,8 +146,13 @@ interface FlowCanvasProps {
   pipelinePrompt?: string;
   onVersionSaved?: (version: PipelineVersionSummary) => void;
   onCanvasEdited?: () => void;
-  /** Saves pending edits into the active version before an import replaces the canvas. */
-  onBeforeImport?: () => Promise<unknown>;
+  /**
+   * Runs before an import replaces the canvas: saves pending edits into the
+   * active version and throws when that fails (the import then stops). When a
+   * saved version is open, returns a function that undoes the import: Main
+   * gets back its earlier content and that version is opened again.
+   */
+  onBeforeImport?: () => Promise<(() => Promise<void>) | null>;
   onActiveVersionChange?: (versionUid: string) => void;
   onActiveVersionNameChange?: (versionName: string) => void;
   onPipelineDescriptionChange?: (description: string) => void;
@@ -1765,17 +1770,37 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     const importedNodes = withoutMissingFiles(declaredNodes, missingFiles);
     const leftOut = missingFilesMessage(missingFiles);
     const importedEdges = normalizedImport.edges;
-    // The import replaces the canvas at once; the toast offers the way back.
     const replacedSteps = nodes.length;
-    const undoImport = replacedSteps > 0
-      ? { label: 'Undo', onClick: () => { void undoGraphChange(); } }
-      : undefined;
     const replaced = replacedSteps > 0
       ? ` It replaced ${replacedSteps} step${replacedSteps === 1 ? '' : 's'}.`
       : '';
-    // Pending edits still belong to the active version: save them first.
-    await onBeforeImport?.();
+    // Pending edits still belong to the active version: they are saved first,
+    // and the import stops (nothing changed) when that fails. When a saved
+    // version was open, this also returns how to undo the import truthfully.
+    const restoreBeforeImport = (await onBeforeImport?.()) || null;
     pushHistorySnapshot();
+    const importUndoDepth = undoStackRef.current.length;
+    // The import replaces the canvas at once; the toast offers the way back.
+    const undoImport = replacedSteps > 0 || restoreBeforeImport
+      ? {
+        label: 'Undo',
+        onClick: () => {
+          if (!restoreBeforeImport) {
+            // Main was active: the history snapshot is Main's earlier content.
+            void undoGraphChange();
+            return;
+          }
+          // A saved version was open: Main gets back its earlier content and
+          // that version is opened again. The import's history step is used up.
+          if (undoStackRef.current.length === importUndoDepth) undoStackRef.current.pop();
+          syncHistoryAvailability();
+          void restoreBeforeImport().then(
+            () => toast.success('Undo applied', { description: 'The version that was open before the import is open again, and Main has its earlier content.' }),
+            (error: unknown) => toast.error('Undo failed', { description: error instanceof Error ? error.message : 'The state before the import could not be restored.' }),
+          );
+        },
+      }
+      : undefined;
     markLocalWrite(1200); // avoid immediate poll-refresh
     await rebuildBackendFromFlow(importedNodes, importedEdges);
     // The backend saves a whole graph as the working state and makes Main the
