@@ -7,7 +7,8 @@ GitHub.
 
 ## Unreleased
 
-Nothing yet after 1.0.0.
+- The backend uses the MinIO client `minio` 7.2.20 (was 7.1.17), the same
+  version as the code generation service (#296).
 
 ## 1.0.0 — 2026-11-29
 
