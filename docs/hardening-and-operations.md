@@ -191,9 +191,17 @@ checks:
 | CodeQL | Code scanning of Python and JavaScript (`.github/workflows/codeql.yml`) | Shown on each pull request |
 
 Dependabot (`.github/dependabot.yml`) proposes dependency updates as pull
-requests. Every merge to `main` is deployed, and a red audit on `main` also
-stops the deployment, because the images are published only after the
-`Test suite` passes.
+requests.
+
+**When a new advisory blocks deployments.** A red audit on `main` also stops
+the deployment, because the images are published only after a passing
+`Test suite`. To unblock, open a pull request that upgrades the affected lock
+or, if no fixed release exists yet, adds the advisory to
+`.github/pip-audit-accepted.txt`: one line `<advisory id> <last day,
+YYYY-MM-DD>`, with a comment above it that says why. The date must exist and
+be at most 90 days ahead; after it the entry no longer applies. Merging that
+pull request makes `main` green and deploys again. Remove the entry when a
+fixed release is in the lock.
 
 ## Validation, evaluation and diagnostics
 

@@ -46,7 +46,9 @@ later steps: [Migrations](migrations/README.md).
   itself before a deploy that has pending schema steps, with the snapshot tag
   `pre-migration`; the upgrade from Beta 6 is such a deploy. If the backup
   fails, the deploy stops before the migration. The user of the GitHub runner
-  needs the restic password file for this
+  must be able to read the password file and the repository of the weekly
+  backup, and the repository must exist (created once with
+  `scripts/backup_vm.sh --init`)
   ([automated deploys](production-multi-user.md#automated-deploys)). For a
   manual upgrade, run `scripts/backup_vm.sh` by hand first
   ([weekly backups](production-multi-user.md#weekly-backups)).
@@ -70,7 +72,8 @@ Compared with the `v1.0.0-beta.6` tag:
 | `INLUMEN_RUN_TOOL_NETWORK` | New, default `inlumen_tools`. A pipeline run joins this Docker network when it exists, so that plugin tools on a private address can be reached | Nothing, unless you use such tools. The automated deploy creates the network; on another installation create it with `docker network create inlumen_tools` ([Plugins](plugins.md#tools-on-a-private-address)) |
 | `CODEGEN_SANDBOX_USER` | New, optional, not set in the Compose files. Sets the user (`uid:gid`, neither 0) that runs generated code during code generation | Nothing; see [step 6](#6-what-you-see-differently) |
 | `INLUMEN_DESIGN_FAST_EDITS` | New, read by the design agent, not set in Compose. Default on; `0` turns off the short path for plain edits | Nothing |
-| `INLUMEN_BACKUP_TIMEOUT`, `INLUMEN_BACKUP_TAG` | New settings of the deploy and backup scripts (defaults 1800 seconds and `weekly`) | Nothing |
+| `INLUMEN_BACKUP_TIMEOUT`, `INLUMEN_PENDING_TIMEOUT`, `INLUMEN_BACKUP_TAG` | New settings of the deploy and backup scripts (defaults 1800 seconds, 120 seconds and `weekly`) | Nothing |
+| `INLUMEN_DEPLOY_WITHOUT_BACKUP` | New. `1` skips the backup before a migration for one urgent deploy, with a warning | Never set it in the environment of the runner ([automated deploys](production-multi-user.md#automated-deploys)) |
 | Settings shared by the two Compose files | Moved to `docker-compose.base.yml`; names, defaults and commands are unchanged | Nothing; an existing `.env` keeps working |
 
 `.env.example` and `.env.production.example` changed only in their comments.

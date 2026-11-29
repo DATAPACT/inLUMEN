@@ -256,7 +256,8 @@ release tag `v<version>` is pushed (for example `v1.0.0`), the job
 **Release tags** adds the tag `<version>` (`1.0.0`) to the four images that
 were already published for the tagged commit, with the same digest. It
 builds nothing; if one of the four images of that commit is missing, it tags
-none of them.
+none of them. A version tag is never moved: if it already names other images,
+the job fails, and a new version must be released instead.
 
 | Compose setting | Image |
 |---|---|
@@ -315,16 +316,19 @@ The script:
 
 1. Creates the Docker network for plugin tools on a private address if it
    does not exist (`INLUMEN_RUN_TOOL_NETWORK` in `.env.production`, default
-   `inlumen_tools`; see [Plugins](plugins.md#tools-on-a-private-address)). A
-   failure is only logged.
+   `inlumen_tools`, a plain bridge network; see
+   [Plugins](plugins.md#tools-on-a-private-address)). A failed
+   `docker network create` is only logged; a value that is not a plain network
+   name stops the deploy before anything changes.
 2. Pulls the commit's images while the current version keeps running.
 3. Asks the new backend image whether the database lacks schema steps of this
-   commit (`python migrate.py --pending`, which changes nothing). If steps are
-   pending, or the answer is unclear, it runs `scripts/backup_vm.sh` of that
-   commit first, with the snapshot tag `pre-migration` and a limit of
-   30 minutes (`INLUMEN_BACKUP_TIMEOUT`, in seconds, default 1800). If the
-   backup fails, the deploy stops here and the running version is unchanged.
-   With no pending step, no backup is taken.
+   commit. This check only reads. If steps are pending, or the answer is
+   unclear (database not reachable, no answer within 2 minutes, an image
+   without the check), it first runs `scripts/backup_vm.sh` of that commit,
+   with the snapshot tag `pre-migration`. If the backup fails or takes longer
+   than 30 minutes (`INLUMEN_BACKUP_TIMEOUT`, in seconds, default 1800), the
+   deploy stops here: nothing has changed, and the running version keeps
+   running. With no pending step, no backup is taken.
 4. Checks out the commit and starts it. Compose runs `migrate` first. Only the
    application containers restart; Postgres, Neo4j and MinIO keep running.
 5. Waits until backend, codegen, runner and frontend are healthy, run the
@@ -339,12 +343,35 @@ go back to the data before the migration, restore the `pre-migration`
 snapshot (see [Weekly backups](#weekly-backups)). The backup stops Neo4j for
 the seconds of its copy.
 
-The backup before a migration runs as the user of the GitHub runner on the VM.
-That user needs the restic password file
-(`~/.config/inlumen-backup/restic-password` in its home folder, or the path in
-`INLUMEN_RESTIC_PASSWORD_FILE`) and write access to the restic repository
-(`~/backups/inlumen-restic`, or `INLUMEN_RESTIC_REPO`). Without them, every
-deploy with a schema step stops before the migration.
+The backup before a migration runs as the user of the GitHub runner on the
+VM. That user must be the user of the weekly backup, or share its `$HOME`: it
+needs the password file (`~/.config/inlumen-backup/restic-password`) and the
+repository (`~/backups/inlumen-restic`). Otherwise set
+`INLUMEN_RESTIC_PASSWORD_FILE` and `INLUMEN_RESTIC_REPO` for the runner.
+Without them, every deploy with a schema step stops before the migration.
+
+**Urgent deploy without a backup.** If the backup cannot be taken and a deploy
+cannot wait, an operator can skip the backup for one deploy. Run the deploy
+script of that commit by hand on the VM with `INLUMEN_DEPLOY_WITHOUT_BACKUP=1`:
+
+```sh
+cd /path/to/inLUMEN && git fetch origin
+git show <sha>:scripts/deploy_vm.sh > /tmp/deploy_vm.sh
+INLUMEN_DEPLOY_DIR=$PWD INLUMEN_DEPLOY_WITHOUT_BACKUP=1 bash /tmp/deploy_vm.sh <sha>
+```
+
+The log then shows `WARNING: DEPLOYING WITHOUT A BACKUP BEFORE THE MIGRATION`.
+Do not put this setting in the environment of the runner, or every later
+migration also runs without a backup.
+
+Each step of the deploy has a time limit, so that the deploy ends within the
+90 minutes of the Deploy job: waiting for the lock 15 minutes, pulling
+10 minutes, the check 2 minutes, the backup 30 minutes, health checks
+10 minutes. If the deploy waited 15 minutes for a running backup or deploy,
+it stops without changes; run the Deploy workflow again. If the job is
+cancelled after the new version was started, the previous version is put back
+without waiting for its health checks; check it with
+`docker compose -p inlumen ps`.
 
 The chosen images are written to `.env.deploy` beside `.env.production`;
 Compose must read both, in that order, for manual commands to use the same
@@ -384,7 +411,20 @@ chmod 600 ~/.config/inlumen-backup/restic-password
 ```
 
 Replace `/path/to/inLUMEN` with the folder of the checkout on the VM. Cron
-expands `$HOME` when the job runs.
+expands `$HOME` when the job runs. Run the script once by hand with `--init`
+after this setup: only a run with `--init` creates the repository.
+
+```sh
+/path/to/inLUMEN/scripts/backup_vm.sh --init   # first run creates the repository
+```
+
+If the password file exists but the repository folder does not, the script
+stops with "Repository ... does not exist, but the password file does". It
+does not create a second, empty repository: this usually means another user,
+another `$HOME` or a wrong `INLUMEN_RESTIC_REPO`. Every deploy with a schema
+step stops until this is fixed. The deploy runs the same script before a
+migration, so the user of the GitHub runner must be able to read the same
+password file and repository (see [Automated deploys](#automated-deploys)).
 
 Store a copy of the password outside the VM. Without it the backups cannot be
 read. The repository (`~/backups/inlumen-restic`) is on the same disk as the
