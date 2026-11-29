@@ -245,7 +245,8 @@ def public_manifest(contract, *, models=None):
     metadata (``version: 1``, ``output`` or ``outputs``, ``inputs``, and
     ``models`` when given) from an internal contract, then checks the result.
     Several outputs must each name a port. Raises ``ArtifactContractError``
-    when there is no output or two inputs on one port disagree.
+    when there is no output, when two inputs on one port disagree, or when
+    :func:`task_data_contract` rejects the result.
     """
     outputs = contract.get('outputs', [])
     if not outputs:
@@ -372,8 +373,10 @@ def validate_package(files):
     code is not run. Returns ``metadata``, ``data_contract``,
     ``requirements``, ``constraints`` and ``warnings``. The warnings always
     say that models and execution were not tested, and add a note when an
-    output has no content schema. Raises ``ArtifactContractError`` on the
-    first problem found.
+    output has no content schema. The checks run in that order and the first
+    failing check raises ``ArtifactContractError``. For metadata that breaks
+    ``TASK_SCHEMA``, that error is ``PackageValidationErrors`` and holds every
+    schema problem at once.
     """
     for name in files:
         safe_path(name)

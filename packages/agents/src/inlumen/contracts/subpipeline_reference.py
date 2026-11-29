@@ -288,8 +288,8 @@ def _infer_normalized_port_contracts(graph: dict[str, Any]) -> dict[str, Any]:
     Types come from each node's generated data contract, the sample files of a
     source, or words in the node's label and description. A port that keeps
     the generic ``Artifact`` type then takes the type of the port it is
-    connected to; this is repeated until nothing changes (at most once per
-    node). The declared ``format`` and ``schema`` of a matched descriptor are
+    connected to; this pass over the edges is repeated until nothing changes,
+    at most as many times as there are nodes. The declared ``format`` and ``schema`` of a matched descriptor are
     copied onto the port when the port has none.
     """
     nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
@@ -486,10 +486,14 @@ SUBPIPELINE_DEPTH_ERROR = (
 def hydrate_reusable_file_references(graph: dict) -> dict:
     """Recover snapshot pointers lost by the old filename-only agent export.
 
-    For each node whose generated artifact is current and not edited by the
-    user, entries of ``files`` and ``file_buckets`` that have no
-    ``snapshot_object`` are completed from the artifact's file record with the
-    same filename. The graph is changed in place and returned.
+    For each node whose generated artifact is current (a missing status counts
+    as current) and not edited by the user, an entry of ``files`` or
+    ``file_buckets`` is replaced when it is a file name string, or a dict
+    without ``snapshot_object``, and the artifact has a file record with the
+    same filename. The new entry is a dict: the old entry's keys, overwritten
+    by the keys of the file record. A string entry thus becomes a copy of the
+    record. Other entries are kept. The node data gets new lists, so the graph
+    is changed in place, and it is returned.
     """
     for node in graph.get("nodes", []):
         data = _node_data(node)
@@ -612,10 +616,14 @@ def plan_subpipeline_port_migration(
     reusable pipeline. ``connected_inputs`` and ``connected_outputs`` are the
     old port ids that the outer graph connects. ``requested_inputs`` and
     ``requested_outputs`` optionally map an old id to the new id the user
-    chose. For each connected port, in order: the requested id, the same id,
-    the one port with the same name, or the one compatible port when only one
-    port is connected; types are compatible when equal or when either is a
-    wildcard. Ports that cannot be mapped become conflicts. Returns
+    chose. A connected port with a requested id maps to it when that new port
+    exists and has a compatible type; otherwise it is a conflict, and no
+    other rule is tried. A connected port without a requested id maps, in
+    order, to the new port with the same id, the one new port with the same
+    name, or the one compatible new port when only one port is connected.
+    Each rule requires a compatible type: equal, or either one a wildcard
+    (empty, ``any``, ``unknown``, ``*``). Ports that cannot be mapped become
+    conflicts. Returns
     ``compatible`` (no conflicts), ``input_mapping``, ``output_mapping`` and
     ``conflicts``.
     """
