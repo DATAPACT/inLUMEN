@@ -43,6 +43,11 @@ and Parallel Map) and **Subpipeline** (a reusable pipeline used as one step).
    tokens and passwords are hidden by default and stored encrypted.
 4. **Overview** shows whether the pipeline is valid.
 
+To delete a step or a connection, right-click it and choose **Delete**, or
+select it and press Delete or Backspace. With several steps selected, Delete
+removes all of them. On a focused step the context-menu key or Shift+F10
+opens the same menu. **Undo** brings a deleted step back.
+
 The rules for Flow steps (Condition, Parallel Map and Collect) are in the
 [project description](README.md#using-flow-components) and in
 [ADR 0004](adr/0004-parallel-map-and-collect.md).
