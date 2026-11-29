@@ -57,6 +57,7 @@ import {
   type PresentedRunOutput,
 } from '@/features/runs/runPresentation';
 import { RunOutputViewer } from '@/components/runs/RunOutputViewer';
+import { randomId } from '@/lib/randomId';
 import { cn } from '@/lib/utils';
 
 type StageState = 'pending' | 'active' | 'complete' | 'error';
@@ -73,8 +74,7 @@ const mergeRun = (runs: PipelineRunRecord[], next: PipelineRunRecord) => [
   ...runs.filter((run) => run.run_id !== next.run_id),
 ];
 
-const newIdempotencyKey = () =>
-  globalThis.crypto?.randomUUID?.() || `run-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+const newIdempotencyKey = () => randomId("run-");
 
 const formatDate = (value?: string | null) => {
   if (!value) return '';

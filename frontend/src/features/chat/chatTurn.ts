@@ -3,14 +3,10 @@
  * Pure functions only: does not call the API and does not touch React state.
  */
 import type { ChatMessage } from '@/features/chat/chatTypes';
+import { randomId } from '@/lib/randomId';
 
-/** New id for a chat turn: crypto.randomUUID() when available, otherwise a time and random based string. */
-export const createChatTurnId = () => {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
-  return `turn-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-};
+/** New id for a chat turn: crypto.randomUUID() when available, otherwise `turn-<time>-<random>` (see randomId). */
+export const createChatTurnId = () => randomId("turn-");
 
 /** Short status text shown under an AI graph proposal; empty string when the message has no proposal status. */
 export const graphProposalStatusLabel = (status: ChatMessage['graphProposalStatus']) => {

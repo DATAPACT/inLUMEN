@@ -8,6 +8,7 @@
  */
 import { INLUMEN_API_URL } from "@/config/api";
 import { apiFetch } from "@/lib/apiFetch";
+import { randomId } from "@/lib/randomId";
 import { toast } from "sonner";
 import { getWorkspaceStorage, captureWorkspaceGeneration, isWorkspaceGenerationCurrent, type WorkspaceStorage } from '@/lib/workspaceStorage';
 
@@ -255,15 +256,7 @@ const writeCachedRemoteConfigs = (configs: ChatbotConfig[]) => {
   }
 };
 
-const makeLocalConfigId = () => {
-  if (typeof crypto.randomUUID === "function") {
-    return `local:${crypto.randomUUID()}`;
-  }
-  // randomUUID exists only in secure contexts (HTTPS, localhost);
-  // getRandomValues exists in every context, unlike Math.random it is not predictable.
-  const random = crypto.getRandomValues(new Uint32Array(2));
-  return `local:${Date.now()}-${random[0].toString(36)}${random[1].toString(36)}`;
-};
+const makeLocalConfigId = () => `local:${randomId()}`;
 
 const isLocalConfigId = (id?: string) => Boolean(id?.startsWith("local:"));
 
