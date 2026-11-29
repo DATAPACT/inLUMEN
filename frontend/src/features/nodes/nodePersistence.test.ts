@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { apiFetch } from "@/lib/apiFetch";
-import { readNodeFile, updateNodeTextFile, uploadNodeFile } from "./nodePersistence";
+import { deleteNodeSecret, readNodeFile, updateNodePropertiesInBackend, updateNodeTextFile, uploadNodeFile } from "./nodePersistence";
 
 vi.mock("@/lib/apiFetch", () => ({ apiFetch: vi.fn() }));
 
@@ -23,5 +23,30 @@ describe("file persistence in authenticated workspaces", () => {
   it("preserves the upload response without deriving a bucket from a node ID", async () => {
     vi.mocked(apiFetch).mockResolvedValueOnce(new Response(JSON.stringify({ file_reference: ref })));
     expect(await uploadNodeFile("1", new File(["bytes"], ref.filename), "data")).toEqual({ file_reference: ref });
+  });
+});
+
+describe("save failures reach the caller", () => {
+  it("rejects with the server message when step properties are not saved", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response(JSON.stringify({ error: "Label is too long" }), { status: 422 }));
+    await expect(updateNodePropertiesInBackend("1", { label: "x" })).rejects.toThrow("Label is too long");
+  });
+  it("rejects with the status when the answer has no message", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response("gateway", { status: 502 }));
+    await expect(updateNodePropertiesInBackend("1", { label: "x" })).rejects.toThrow("(502)");
+  });
+  it("rejects when the request itself fails", async () => {
+    vi.mocked(apiFetch).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await expect(updateNodePropertiesInBackend("1", { label: "x" })).rejects.toThrow("Failed to fetch");
+  });
+  it("resolves when the save succeeds", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response("{}"));
+    await expect(updateNodePropertiesInBackend("1", { label: "x" })).resolves.toBeUndefined();
+  });
+  it("treats a secret that was never stored as removed, and rejects other failures", async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response("{}", { status: 404 }));
+    await expect(deleteNodeSecret("1", "API_KEY")).resolves.toBeUndefined();
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response("{}", { status: 500 }));
+    await expect(deleteNodeSecret("1", "API_KEY")).rejects.toThrow("Could not remove secret API_KEY (500)");
   });
 });

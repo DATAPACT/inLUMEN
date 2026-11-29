@@ -5,6 +5,7 @@ import { clearPersistenceError, reportPersistenceError, getPersistenceState, gra
 import { readStoredArray, releaseDraftProtection } from '@/lib/workspaceStorage';
 import { getWorkspaceStorage } from '@/lib/workspaceStorage';
 import { startPolling } from '@/lib/polling';
+import { findFreeNodePosition } from '@/features/flow/freePosition';
 import React, { useState, useCallback, useRef, useEffect, forwardRef, useImperativeHandle, useMemo } from 'react';
 import { ChatbotConfig, buildLLMRequestConfig } from '@/features/chat/chatbotService';
 import ReactFlow, {
@@ -166,7 +167,11 @@ export interface FlowCanvasRef {
   getCurrentVersionGraph: () => PipelineVersionGraph;
   openCodeGeneration: (selectedFlowIds?: string[]) => void;
   openTaskPackageImport: () => void;
+  /** Add a component library item at a free place in the visible canvas; returns the new step id. */
+  addLibraryNode: (nodeData: LibraryNodeInput) => string;
 }
+
+export type LibraryNodeInput = { type: string; data: Record<string, unknown> & { type?: string } };
 
 let nodeId = 1;
 
@@ -1429,7 +1434,40 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     scriptGenerationSelectedFlowIds,
   ]);
 
+  // Shared by drag and drop and by the keyboard path of the component library.
+  const insertLibraryNode = useCallback((nodeData: LibraryNodeInput, position: { x: number; y: number }) => {
+    const newNode = {
+      id: `${nodeId++}`,
+      type: nodeData.type,
+      position,
+      data: {
+        ...nodeData.data,
+        ...(nodeData.data.type === 'source' ? { content: '{input}' } : {}),
+      },
+    };
+
+    pushHistorySnapshot();
+    onCanvasEdited?.();
+    setNodes((nds) => {
+      const updated = nds.concat(newNode);
+      markLocalWrite(800);
+      return updated;
+    });
+    void addNodeToBackend(newNode).catch(reportPersistenceError);
+    return newNode.id;
+  }, [markLocalWrite, onCanvasEdited, pushHistorySnapshot]);
+
+  const addLibraryNode = useCallback((nodeData: LibraryNodeInput) => {
+    const bounds = reactFlowWrapper.current?.getBoundingClientRect();
+    const start = reactFlowInstance && bounds
+      ? reactFlowInstance.project({ x: Math.max(24, bounds.width / 2 - 110), y: Math.max(24, bounds.height / 3 - 45) })
+      : { x: 150, y: 150 };
+    const position = findFreeNodePosition(start, nodes.map((node) => node.position));
+    return insertLibraryNode(nodeData, position);
+  }, [insertLibraryNode, nodes, reactFlowInstance]);
+
   useImperativeHandle(ref, () => ({
+    addLibraryNode,
     updateNode,
     syncFromBackend,
     restoreGraphLocally,
@@ -1440,6 +1478,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     openCodeGeneration,
     openTaskPackageImport,
   }), [
+    addLibraryNode,
     createSerializableFlow,
     getCurrentGraph,
     openCodeGeneration,
@@ -1713,26 +1752,9 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
         y: event.clientY - reactFlowBounds.top,
       });
 
-      const newNode = {
-        id: `${nodeId++}`,
-        type: nodeData.type,
-        position,
-        data: {
-          ...nodeData.data,
-          ...(nodeData.data.type === 'source' ? { content: '{input}' } : {}),
-        },
-      };
-
-      pushHistorySnapshot();
-      onCanvasEdited?.();
-      setNodes((nds) => {
-        const updated = nds.concat(newNode);
-        markLocalWrite(800);
-        return updated;
-      });
-      void addNodeToBackend(newNode).catch(reportPersistenceError);
+      insertLibraryNode(nodeData, position);
     },
-    [reactFlowInstance, markLocalWrite, onCanvasEdited, pushHistorySnapshot]
+    [reactFlowInstance, insertLibraryNode]
   );
 
   const openSaveVersionDialog = async () => {
@@ -3001,7 +3023,6 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
                   void saveFlow();
                 }
               }}
-              autoFocus
             />
           </div>
           <DialogFooter>

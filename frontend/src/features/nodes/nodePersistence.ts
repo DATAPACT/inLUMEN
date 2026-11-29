@@ -10,26 +10,27 @@ import {
   NodeFileRole,
 } from '@/features/nodes/nodeSchema';
 
+/**
+ * Save step properties. Rejects when the save fails, so that the caller can
+ * tell the user; the caller keeps the edited values on screen.
+ */
 export const updateNodePropertiesInBackend = async (
   nodeId: string,
   properties: Record<string, unknown>,
 ) => {
-  try {
-    const response = await apiFetch(`${INLUMEN_API_URL}/api/graph/nodes/properties`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        flow_id: nodeId,
-        properties,
-      }),
-    });
-
-    if (!response.ok) throw new Error('Failed to update node');
-    const result = await response.json();
-    console.log("[nodePersistence.ts] Backend update_node:", result);
-  } catch (err) {
-    console.error("[nodePersistence.ts] Backend update node error:", err);
+  const response = await apiFetch(`${INLUMEN_API_URL}/api/graph/nodes/properties`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      flow_id: nodeId,
+      properties,
+    }),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(String(payload?.error || `Could not save the step properties (${response.status})`));
   }
+  await response.json().catch(() => null);
 };
 
 export const fetchConfiguredNodeSecrets = async (nodeId: string) => {
@@ -64,7 +65,8 @@ export const deleteNodeSecret = async (nodeId: string, name: string) => {
     `${INLUMEN_API_URL}/api/nodes/${encodeURIComponent(nodeId)}/secrets/${encodeURIComponent(name)}`,
     { method: "DELETE" },
   );
-  if (!response.ok) throw new Error(`Could not remove secret ${name} (${response.status})`);
+  // 404: nothing was stored under this name, so there is nothing to remove.
+  if (!response.ok && response.status !== 404) throw new Error(`Could not remove secret ${name} (${response.status})`);
 };
 
 export const uploadNodeFile = async (nodeId: string, file: File, role?: NodeFileRole) => {
