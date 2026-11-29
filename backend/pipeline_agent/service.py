@@ -11,10 +11,12 @@ through graph.graph_client; the agent makes LLM calls.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass
 
+from flask_setup import mask_credentials
 from chat.chat_state import clear_state_from_disk, load_state_from_disk, save_state_to_disk
 from graph.graph_client import (
     clear_preview_workspace,
@@ -27,6 +29,8 @@ from inlumen.design.context import _graph_counts, _safe_assistant_message
 from inlumen.design.turn import run_design_turn
 from pipeline_agent.neo4j_store import Neo4jGraphStore
 from pipeline_agent.team import build_pipeline_editing_team
+
+LOGGER = logging.getLogger(__name__)
 
 
 class _TurnGraph:
@@ -79,7 +83,7 @@ async def _fetch_graph_safely(
     try:
         return await fetch_pipeline_graph(authorization=authorization), None
     except Exception as exc:
-        print("[pipeline_agent.service] Failed to fetch pipeline graph:", exc)
+        LOGGER.warning("[pipeline_agent.service] Failed to fetch pipeline graph: %s", mask_credentials(str(exc)))
         return None, str(exc)
 
 
@@ -210,7 +214,7 @@ async def _run_pipeline_editor_turn(
                     )
             except Exception as exc:
                 rollback_error = str(exc)
-                print("[pipeline_agent.service] Failed to roll back agent graph:", exc)
+                LOGGER.error("[pipeline_agent.service] Failed to roll back agent graph: %s", mask_credentials(str(exc)))
 
         rollback_nodes, rollback_edges = _graph_counts(after_graph)
         reason = "; ".join(failure_messages) or sync.get("message") or (
@@ -261,7 +265,7 @@ async def _run_pipeline_editor_turn(
                 authorization=authorization,
             )
         except Exception as exc:
-            print("[pipeline_agent.service] Failed to save active version:", exc)
+            LOGGER.warning("[pipeline_agent.service] Failed to save active version: %s", mask_credentials(str(exc)))
             sync["message"] = (
                 (sync.get("message") or "Agent graph sync completed.")
                 + f" Active version save failed: {exc}"
@@ -359,7 +363,7 @@ async def run_pipeline_editor_turn(
                 rollback_applied = True
             except Exception as exc:
                 rollback_error = str(exc)
-                print("[pipeline_agent.service] Cancellation rollback failed:", exc)
+                LOGGER.error("[pipeline_agent.service] Cancellation rollback failed: %s", mask_credentials(str(exc)))
         if preview_workspace_id is None:
             clear_state_from_disk(session_id)
         raise PipelineEditorTurnCancelled(
@@ -374,4 +378,4 @@ async def run_pipeline_editor_turn(
                     authorization=authorization,
                 ))
             except Exception as exc:
-                print("[pipeline_agent.service] Failed to clean up preview workspace:", exc)
+                LOGGER.warning("[pipeline_agent.service] Failed to clean up preview workspace: %s", mask_credentials(str(exc)))

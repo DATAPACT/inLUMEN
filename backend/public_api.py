@@ -6,8 +6,8 @@ reuses ``_error_response`` for errors under /api/v1 that no blueprint handler
 sees. The OpenAPI document is a hand-written dictionary (build_openapi_schema);
 no docstring is read at run time. Pipelines and versions are read from and
 written to the graph app in-process through graph.graph_client; signed file
-URLs come from MinIO through storage.minio_gateway. Importing the module calls
-``logging.basicConfig``.
+URLs come from MinIO through storage.minio_gateway. Logging is set up by the
+app that loads it (flask_setup.configure_logging), not by this module.
 """
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from flask import Blueprint, g, jsonify, make_response, request
 
 from auth.auth_middleware import is_auth_enabled, validate_keycloak_bearer_token
 from async_runtime import run_async
+from flask_setup import log_exception
 from export.deployment_artifacts import (
     DeploymentArtifactValidationError,
     build_argo_workflow_yaml,
@@ -49,7 +50,6 @@ from workspaces.workspace_store import (
 )
 
 
-logging.basicConfig(level=logging.INFO, format="%(message)s")
 LOGGER = logging.getLogger("inlumen.public_api")
 
 API_VERSION = "1.0.0"
@@ -420,7 +420,8 @@ def api_auth_required(route_handler):
     """Route decorator for the public API; OPTIONS requests pass without checks.
 
     With AUTH_ENABLED it validates the Keycloak token, resolves the workspace
-    from the workspace header (404 if not a member, 503 if the store fails) and
+    from the workspace header (404 if not a member, 503 with fixed text and the
+    request id if the store fails; the cause is logged) and
     checks the role with auth.permissions (403). Without it the Bearer token
     must equal API_AUTH_TOKEN (401 missing, 403 wrong, 500 if unset) and the
     local principal is used. Sets ``g.inlumen_principal``.
@@ -446,7 +447,14 @@ def api_auth_required(route_handler):
             except WorkspaceAccessDenied:
                 return _error_response(404, "not_found", "Workspace was not found")
             except WorkspaceStoreError as exc:
-                return _error_response(503, "workspace_unavailable", str(exc))
+                # As in flask_setup: the exception text goes to the log only.
+                request_id = log_exception(exc, 503)
+                return _error_response(
+                    503,
+                    "workspace_unavailable",
+                    "The workspace database is unavailable",
+                    {"request_id": request_id},
+                )
             except Exception:
                 return _error_response(
                     503,

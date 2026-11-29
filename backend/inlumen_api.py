@@ -21,6 +21,7 @@ a fixed message with a request id.
 import base64
 import hashlib
 import json
+import logging
 import os
 import uuid
 from copy import deepcopy
@@ -128,6 +129,7 @@ from workspaces.workspace_store import (
     LOCAL_TENANT_ID,
     LOCAL_WORKSPACE_ID,
     WORKSPACE_HEADER,
+    WorkspaceAccessDenied,
     create_workspace,
     list_workspaces,
 )
@@ -135,6 +137,8 @@ from workspaces.workspace_storage import node_bucket_name, bucket_belongs_to_wor
 
 
 INLUMEN_API_PORT = get_service_port("INLUMEN_API_PORT", 5000)
+LOGGER = logging.getLogger(__name__)
+
 CODEGEN_SERVICE_URL = os.getenv(
     "INLUMEN_CODEGEN_SERVICE_URL",
     "http://127.0.0.1:8010",
@@ -171,7 +175,7 @@ CHATBOT_CONFIGS_PATH = Path(
 )
 
 app = Flask(__name__)
-from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response, log_exception, UpstreamRejected, upstream_detail
+from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, log_exception, UpstreamRejected, upstream_detail
 install_request_observability(app)
 validate_production_auth_configuration()
 validate_auth_mode_configuration()
@@ -267,6 +271,7 @@ def graph_revision_headers(response):
     return response
 
 
+configure_logging()
 install_cors(app)
 install_error_handlers(app)
 
@@ -330,8 +335,9 @@ def application_session():
 def application_workspaces():
     """GET lists the caller's workspaces; POST creates one from ``name``.
 
-    POST answers 201 with the new workspace, 400 when the name is rejected, and
-    409 in local mode, which has only its default workspace.
+    POST answers 201 with the new workspace, 400 when the name is rejected,
+    403 when the user owns no tenant, and 409 in local mode, which has only its
+    default workspace.
     """
     if request.method == "OPTIONS":
         return _preflight_response()
@@ -353,6 +359,12 @@ def application_workspaces():
             )
         except ValueError as exc:
             return _json_error(400, str(exc))
+        except WorkspaceAccessDenied:
+            return _json_error(
+                403,
+                "You do not own a tenant, so you cannot create a workspace. "
+                "Ask a tenant owner to create it or to add you.",
+            )
         return jsonify({"workspace": workspace}), 201
     return jsonify({"workspaces": list_workspaces(principal.user_id)}), 200
 
@@ -2006,6 +2018,10 @@ def _finalize_pipeline_codegen_response(
         expected_flow_ids,
     )
     if _validation_status(integration_validation) != "valid" or invalid_nodes:
+        LOGGER.warning(
+            "Pipeline code from the codegen service at %s failed validation; nothing was attached.",
+            CODEGEN_SERVICE_URL,
+        )
         return (
             False,
             {
@@ -2014,7 +2030,6 @@ def _finalize_pipeline_codegen_response(
                 "invalid_nodes": invalid_nodes,
                 "integration_validation": integration_validation,
                 "generation_run": generation_run,
-                "codegen_service_url": CODEGEN_SERVICE_URL,
             },
         )
 
@@ -2061,7 +2076,6 @@ def _finalize_pipeline_codegen_response(
             "edges": codegen_response.get("edges", []),
             "integration_validation": integration_validation,
             "generation_run": generation_run,
-            "codegen_service_url": CODEGEN_SERVICE_URL,
         },
     )
 
@@ -2832,26 +2846,54 @@ def workspace_clear_all():
     A ConversationError (409 by default, for example while a chat request is
     still pending) or an unavailable conversation store (503) raised while
     ``clear_guard`` is entered stops the reset before anything is cleared. A
-    SQLAlchemyError from ``clear_locked`` or from the commit when the guard
-    exits comes after the graph, the MinIO buckets and the runner runs were
-    cleared; the answer is still the same 503. See ``_clear_workspace_stores``.
+    SQLAlchemyError from a later database step (agent state, conversations,
+    generation history, node secrets, or the commit of the conversation delete
+    when the guard exits) comes after other parts were cleared; the 503 answer
+    then names the step that failed in ``details.failed_step`` and the parts
+    already cleared in ``details.cleared`` (graph, files, runs, agent_state,
+    generation_history, node_secrets). The order of the steps is not changed.
+    See ``_clear_workspace_stores``.
     """
     if request.method == "OPTIONS":
         return _preflight_response()
 
     payload = _request_json()
+    cleared: list[str] = []
+    progress = {"step": "conversations"}
     try:
         chat_store = conversation_store()
         with chat_store.clear_guard(current_principal().workspace_id) as connection:
-            return _clear_workspace_stores(payload, chat_store, connection)
+            response = _clear_workspace_stores(payload, chat_store, connection, cleared, progress)
+            # Leaving the guard commits the conversation delete.
+            progress["step"] = "conversations"
+        return response
     except ConversationError as exc:
-        return _json_error(exc.status, str(exc))
-    except SQLAlchemyError:
-        return _json_error(503, "Conversation history is unavailable; workspace reset was not completed.")
+        return _json_error(exc.status, str(exc), {"cleared": cleared} if cleared else None)
+    except SQLAlchemyError as exc:
+        request_id = log_exception(exc, 503)
+        if not cleared:
+            return _json_error(
+                503,
+                "Conversation history is unavailable; the workspace reset was not started and nothing was cleared.",
+                {"cleared": [], "request_id": request_id},
+            )
+        return _json_error(
+            503,
+            "The workspace reset stopped because the "
+            + progress["step"].replace("_", " ")
+            + " could not be cleared. These parts of the workspace were already cleared: "
+            + ", ".join(cleared)
+            + ". Run the reset again when the database is available.",
+            {"cleared": cleared, "failed_step": progress["step"], "request_id": request_id},
+        )
 
 
-def _clear_workspace_stores(payload, chat_store, connection):
+def _clear_workspace_stores(payload, chat_store, connection, cleared, progress):
     """Clear graph, files, runs, chat state, codegen history and node secrets.
+
+    Appends the name of each part to ``cleared`` once it is cleared and sets
+    ``progress["step"]`` before each database step, so that
+    ``workspace_clear_all`` can say which step failed and what was cleared.
 
     Called by ``workspace_clear_all`` inside the conversation clear guard. A
     failed graph clear is returned as is and stops the reset. When file or run
@@ -2867,6 +2909,7 @@ def _clear_workspace_stores(payload, chat_store, connection):
     )
     if not graph_response.ok:
         return _response_from_upstream(graph_response)
+    cleared.append("graph")
 
     graph_payload = _upstream_json(graph_response)
     storage_response = _proxy(
@@ -2875,6 +2918,8 @@ def _clear_workspace_stores(payload, chat_store, connection):
         method="DELETE",
         data=b"",
     )
+    if storage_response.ok:
+        cleared.append("files")
     storage_cleanup = [{
         "status": storage_response.status_code,
         "ok": storage_response.ok,
@@ -2883,6 +2928,7 @@ def _clear_workspace_stores(payload, chat_store, connection):
     try:
         run_cleanup = runner_request("DELETE", "/v1/pipeline-runs")
         run_cleanup_ok = True
+        cleared.append("runs")
     except PipelineRunnerError as exc:
         run_cleanup = {
             "ok": False,
@@ -2895,13 +2941,22 @@ def _clear_workspace_stores(payload, chat_store, connection):
             run_cleanup["request_id"] = log_exception(exc, exc.status_code)
         run_cleanup_ok = False
 
+    progress["step"] = "agent_state"
     chat_reset = clear_workspace_chat_states() > 0
+    cleared.append("agent_state")
+    progress["step"] = "conversations"
+    # The conversation rows are deleted here but only committed when the
+    # guard exits, so they are not added to ``cleared``.
     chat_reset = chat_store.clear_locked(connection, current_principal().workspace_id) > 0 or chat_reset
     if session_id:
         clear_state_from_disk(session_id)
         chat_reset = True
+    progress["step"] = "generation_history"
     generation_cleanup = _clear_codegen_run_history()
+    cleared.append("generation_history")
+    progress["step"] = "node_secrets"
     secrets_cleared = clear_node_secrets()
+    cleared.append("node_secrets")
 
     if isinstance(graph_payload, dict):
         graph_payload["storage_cleanup"] = storage_cleanup
@@ -3143,6 +3198,10 @@ def node_generate_script(node_id: str):
             else {}
         )
         if _validation_status(validation_report) != "valid":
+            LOGGER.warning(
+                "Script of node %s from the codegen service at %s failed validation; nothing was persisted.",
+                node_id, CODEGEN_SERVICE_URL,
+            )
             return _json_error(
                 422,
                 "script generation failed validation; no artifact was persisted",
@@ -3150,7 +3209,6 @@ def node_generate_script(node_id: str):
                     "flow_id": node_id,
                     "generated_artifact": artifact,
                     "validation_report": validation_report,
-                    "codegen_service_url": CODEGEN_SERVICE_URL,
                 },
             )
         # Condition the graph write on the revision the code was generated from.
@@ -3162,7 +3220,6 @@ def node_generate_script(node_id: str):
                 "generated_artifact": generated_artifact,
                 "files": generated_artifact.get("files", []),
                 "validation_report": generated_artifact.get("validation_report", {}),
-                "codegen_service_url": CODEGEN_SERVICE_URL,
             }
         ), 200
     except Exception as exc:

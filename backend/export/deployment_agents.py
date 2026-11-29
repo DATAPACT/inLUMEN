@@ -10,6 +10,7 @@ storage.minio_gateway. Validation and the Argo workflow come from
 export.deployment_artifacts; Parallel Map lifting comes from
 export.map_runtime. public_api and analytics_api are the callers.
 """
+import logging
 import ast
 import hashlib
 import json
@@ -59,6 +60,8 @@ from inlumen.contracts.model_plans import (
 )
 from inlumen.contracts.node_parameters import normalize_secret_param_keys
 from workspaces.workspace_storage import node_bucket_name
+
+LOGGER = logging.getLogger(__name__)
 
 CODEGEN_GENERATOR = "inlumen-codegen-service"
 ATTACHED_RUNTIME_GENERATOR = "inlumen-attached-runtime"
@@ -333,7 +336,7 @@ async def generate_dockerfiles_with_agent(
         },
     }
 
-    print("[deployment_agents.py] Deployment artifacts generated and validated.")
+    LOGGER.info("[deployment_agents.py] Deployment artifacts generated and validated.")
     if hasattr(ListDockerfilesResponse, "model_validate"):
         return ListDockerfilesResponse.model_validate(artifact_payload)
     return ListDockerfilesResponse.parse_obj(artifact_payload)
@@ -2910,7 +2913,7 @@ def _minio_codefetch_tool(params: Optional[dict] = None) -> dict:
     payload = params or {}
     file_refs = payload.get("files", []) or []
     retrieved = []
-    print("[deployment_agents.py] _minio_codefetch_tool called with entries:", file_refs)
+    LOGGER.debug("[deployment_agents.py] _minio_codefetch_tool called with %d entries.", len(file_refs))
     for entry in file_refs:
         bucket = str(entry.get("bucket") or "").lower()
         filename = str(entry.get("filename") or "")
@@ -2947,9 +2950,9 @@ def _minio_codefetch_tool(params: Optional[dict] = None) -> dict:
                 "content": content,
             }
         )
-        print(
-            f"[deployment_agents.py] _minio_codefetch_tool read {read_object} from {read_bucket} "
-            f"(step {step_id}): {'error' if content.startswith('[ERROR') else 'success'}"
+        LOGGER.debug(
+            "[deployment_agents.py] _minio_codefetch_tool read %s from %s (step %s): %s",
+            read_object, read_bucket, step_id, "error" if content.startswith("[ERROR") else "success",
         )
     return {"files": retrieved}
 
@@ -2991,5 +2994,5 @@ def _generate_argo_yaml_tool(params: Optional[dict] = None) -> str:
         else dockerfiles_raw
     )
     workflow_text = build_argo_workflow_yaml(pipeline, {"dockerfiles": dockerfiles}, file_contents)
-    print("[deployment_agents.py] _generate_argo_yaml_tool produced deterministic Argo workflow.")
+    LOGGER.debug("[deployment_agents.py] _generate_argo_yaml_tool produced deterministic Argo workflow.")
     return workflow_text

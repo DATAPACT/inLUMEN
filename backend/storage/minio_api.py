@@ -18,7 +18,7 @@ import os
 import datetime
 import mimetypes
 import tempfile
-from flask_setup import install_cors, install_error_handlers, current_request_id, internal_error_response, log_exception
+from flask_setup import configure_logging, install_cors, install_error_handlers, current_request_id, internal_error_response, log_exception
 from workspaces.workspace_storage import (
     bucket_belongs_to_workspace,
     node_bucket_name,
@@ -30,6 +30,7 @@ LOGGER = logging.getLogger(__name__)
 
 app = Flask(__name__)
 
+configure_logging()
 install_cors(app)
 install_error_handlers(app)
 
@@ -139,7 +140,8 @@ def minio_update_text_file():
 def minio_remove_file():
     """DELETE: remove form field ``filename`` from the bucket of node ``bucket_id``.
 
-    The bucket itself is removed when no top-level object is left in it.
+    The bucket itself is removed when a non-recursive listing finds nothing
+    in it (no object and no prefix left).
     """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
@@ -152,8 +154,9 @@ def minio_remove_file():
         objects_in_bucket = list_objects(bucket_name=bucket_id)
         bucket_size = len(list(objects_in_bucket))
         if bucket_size == 0:
-            remove_bucket(bucket_id)
-            LOGGER.info("[minio_api.py] Removed bucket %s due to empty state.", bucket_id)
+            # The file itself is removed; a bucket that stays is only logged.
+            if remove_bucket(bucket_id):
+                LOGGER.info("[minio_api.py] Removed bucket %s due to empty state.", bucket_id)
         now = datetime.datetime.now()
     except Exception as e:
         return internal_error_response(e, 'Failed to remove file from MinIO', status=500)
@@ -162,21 +165,28 @@ def minio_remove_file():
 @app.route('/minio_clear_bucket', methods=['DELETE', 'OPTIONS'])
 @require_auth
 def minio_clear_bucket():
-    """DELETE: remove the bucket of node ``bucket_id`` with all its objects.
+    """DELETE: remove the bucket of node ``bucket_id`` with all its objects, nested ones included.
 
-    remove_bucket lists only top-level objects; with nested objects the bucket
-    removal fails. remove_bucket logs its errors instead of raising, so the
-    answer is 200 even when the bucket could not be removed.
+    200 when the bucket is gone (also when there was none). 500 with a fixed
+    error and the request id when it could not be removed; the cause is in
+    the log.
     """
     if request.method == 'OPTIONS':
         return jsonify({}), 200
     bucket_id = node_bucket_name(request.args.get('bucket_id'))
     try:
         LOGGER.debug("[minio_api.py] Received request to remove bucket content from bucket %s", bucket_id)
-        remove_bucket(bucket_id)
+        removed = remove_bucket(bucket_id)
         now = datetime.datetime.now()
     except Exception as e:
         return internal_error_response(e, 'Failed to remove bucket from MinIO', status=500)
+    if not removed:
+        return jsonify({
+            'status': 500,
+            'error': 'Bucket could not be removed',
+            'code': 'bucket_not_removed',
+            'request_id': current_request_id(),
+        }), 500
     return jsonify({'status': 200, 'clear_date':now.strftime("%Y-%m-%d %H:%M:%S")})
 
 

@@ -68,11 +68,12 @@ NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD = get_neo4j_settings()
 graph_data = []
 
 app = Flask(__name__)
-from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response, mask_credentials
+from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, mask_credentials
 install_request_observability(app)
 # Registered before graph_revision_headers, so that it runs after that hook
 # (Flask runs after_request hooks in reverse order). The 409 response that
 # graph_revision_headers builds on a graph conflict thus gets the CORS headers.
+configure_logging()
 install_cors(app)
 install_error_handlers(app)
 
@@ -3406,8 +3407,11 @@ def neo4j_run_query():
     workspace labels gets 400. The query types tool_call_rolled_back,
     preview_tool_calls_applied and tool_call_finished only update provenance. A
     write query type (AGENT_WRITE_QUERY_TYPES) is recorded as part of the
-    agent's tool call event. Returns the result rows as a JSON list; other
-    errors reach the app's 500 handler.
+    agent's tool call event. ``parameters`` (an object) are passed to the
+    driver as query parameters; names starting with ``inlumen_literal_`` are
+    reserved for the literals that parameterize_literals lifts, and any other
+    form gets 400. Returns the result rows as a JSON list; other errors reach
+    the app's 500 handler.
     """
     if request.environ.get("inlumen.query_capability") is not INTERNAL_QUERY_CAPABILITY:
         return jsonify({"error": "Raw query submission is not available."}), 403
@@ -3416,6 +3420,7 @@ def neo4j_run_query():
     query_type = data.get("query_type")
     try:
         _validate_workspace_cypher(str(query))
+        given_parameters = _query_parameters(data.get("parameters"))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     with driver.session() as session:
@@ -3432,7 +3437,7 @@ def neo4j_run_query():
             _finish_agent_tool_call(session, _provenance_context_from_payload(data))
             return jsonify([])
         query, parameters = parameterize_literals(query)
-        session_result = session.run(query, **parameters)
+        session_result = session.run(query, parameters={**given_parameters, **parameters})
         # We are assuming that the query returns something to jsonify
         results = [record.data() for record in session_result]
         if _mutation_query_type(query_type):
@@ -3443,6 +3448,20 @@ def neo4j_run_query():
                 results,
             )
         return jsonify(results)
+
+def _query_parameters(value: Any) -> dict[str, Any]:
+    """Check the ``parameters`` object of an agent query; raise ValueError when it is not usable."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("Query parameters must be an object.")
+    for name in value:
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError("Query parameter names must be identifiers.")
+        if name.startswith("inlumen_literal_"):
+            raise ValueError("Query parameter names starting with inlumen_literal_ are reserved.")
+    return value
+
 
 @app.route("/neo4j_update_node_position", methods=["POST"])
 @require_auth
