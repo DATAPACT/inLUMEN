@@ -116,7 +116,52 @@ the two Project JSON exports
 
 ## Check 4: one real-model run
 
-To be completed.
+**Not done.** The owner's rule allows a real-model check only with
+`openai/gpt-oss-120b` through the stored configuration
+`34fde174-22e2-45b1-9776-1bb553df6106`, read in place inside the local
+`inlumen_backend` container, so that the key never leaves that process, and
+only if the run (a) uses the candidate's code, (b) reads the credential there,
+(c) writes nothing to the owner's canvas, graph, storage or conversation tables
+and (d) restarts nothing. The investigation was read-only (code reading, and
+`docker exec` commands that only list or import):
+
+| Question | Finding |
+|---|---|
+| How is the credential resolved? | `backend/llm/llm_credential_store.py`: `get_llm_credential(config_id)` reads `llm_credentials` for the current workspace (local mode: the fixed local workspace; the owner's backend has `AUTH_ENABLED=false`) and decrypts it with `auth.node_secrets._fernet()`. `INLUMEN_SECRET_ENCRYPTION_KEY` is not set there; the key is the file `/usr/inlumen/state/node-secrets.key` (present). A one-off `docker exec` process could read it in place; condition (b) can be met. |
+| Can the candidate's library run there? | Design (`inlumen.design`): its dependencies (`autogen-agentchat`/`autogen-ext` 0.7.5, `pydantic` 2.13.5) are installed. Code generation (`inlumen.codegen.run`): **no**. `inlumen/codegen/llm.py` and `sandbox.py` import `httpx`, which is not installed in the owner's backend image (`ModuleNotFoundError: No module named 'httpx'`). Installing it, or copying a third-party package into the container, changes the container. |
+| Can that process reach a Docker daemon for the sandbox? | **No.** The backend service of `docker-compose.yml` mounts no Docker socket; `/var/run/docker.sock` does not exist in `inlumen_backend` and `DOCKER_HOST` is not set; `docker.from_env().ping()` fails. The process runs as root (uid 0). In the shipped topology only the codegen service has the socket. |
+| Could the stored key be used through the owner's codegen service instead? | Not within the rule: the key would leave the backend process, and the generation job would be written to the owner's `pipeline_generation_jobs` table. |
+
+Because code generation and the sandbox cannot run in that process without
+changing the container, conditions (a) and the sandbox part of the run cannot be
+met. No model was called, and nothing was copied into the owner's containers.
+
+**Steps for the owner to do it by hand** (one repetition, low token cost):
+
+1. Bring a stack to the candidate code (for example the local stack after the
+   pull requests are merged, or a separate stack where you enter the key
+   yourself), then `docker compose exec backend python migrate.py`.
+2. In the editor, select the model configuration with `openai/gpt-oss-120b`
+   (provider openrouter, `https://openrouter.ai/api/v1`) for chat and code
+   generation.
+3. On an empty canvas, ask the chat for a small pipeline, for example: "Read a
+   CSV file of orders with the columns order_id and amount, compute the number
+   of orders and the total amount, and write them to summary.json." Attach
+   `examples/order-summary/orders.csv` to the Source.
+4. Generate the code of all steps. While the check runs, list the sandbox
+   containers and their user:
+   `docker ps --format '{{.ID}} {{.Image}} {{.Command}}'` and
+   `docker inspect -f '{{.Config.User}} {{.HostConfig.ReadonlyRootfs}} {{.HostConfig.PidsLimit}}' <id>`.
+   With the shipped Compose files the user should be `65532:65532`, with a
+   read-only root file system and a limit of 256 processes
+   (`docs/hardening-and-operations.md`).
+5. Run the pipeline and download `summary.json` (expected: 3 orders, 49.75).
+6. Record the tokens and the time of the generation (the generation record in
+   the codegen service and the request records in the backend log), the model,
+   the run id and status, and the sandbox user, in this file.
+
+A sandbox run of hand-written code without a model, which shows the sandbox
+user, is part of check 2.
 
 ## Check 2: fresh installation from the quickstart
 
