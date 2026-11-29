@@ -1,16 +1,14 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getGraphRevision, subscribePersistence, persistenceEpoch, getPersistenceState } from '@/features/flow/persistenceState';
-import { normalizeGraph } from '@/features/flow/flowGraph';
-import { readNodeFile } from '@/features/nodes/nodePersistence';
 
 import { apiFetch } from '@/lib/apiFetch';
+import { useRevokeObjectUrlsOnUnmount } from '@/lib/useRevokeObjectUrlsOnUnmount';
 import { libraryItemKeyboardProps } from '@/components/libraryItemKeyboard';
 import {
   buildDeploymentZip,
   safeZipPath,
 } from '@/features/deployment/deploymentBundleZip';
 import { INLUMEN_API_URL } from '@/config/api';
-import type { ChatbotConfig } from '@/features/chat/chatbotService';
 import { cn } from "@/lib/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Button } from "@/components/ui/button";
@@ -19,7 +17,6 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
   MAIN_PIPELINE_VERSION_UID,
-  fetchPipelineGraph,
   updatePipelineOverviewMetadata,
 } from '@/features/flow/flowPersistence';
 import {
@@ -78,12 +75,9 @@ interface SidebarProps {
   onAddNode?: (nodeType: DragNodeType) => void;
   activeTab: string;
   onTabChange: (value: string) => void;
-  onBlankPipeline?: () => void;
-  onSavePipeline?: () => void;
   pipelineOverview?: PipelineOverview;
   activeVersionUid?: string;
   onOverviewUpdated?: (overview: PipelineOverviewUpdate) => void;
-  activeChatbotConfig?: ChatbotConfig;
   workspaceResetKey?: number;
   getCurrentPipelineGraph?: () => unknown;
   currentPipelineName?: string;
@@ -114,12 +108,9 @@ export function Sidebar({
   onAddNode,
   activeTab,
   onTabChange,
-  onBlankPipeline,
-  onSavePipeline,
   pipelineOverview,
   activeVersionUid,
   onOverviewUpdated,
-  activeChatbotConfig,
   workspaceResetKey = 0,
   getCurrentPipelineGraph,
   currentPipelineName,
@@ -251,15 +242,12 @@ export function Sidebar({
     };
   }, [workspaceResetKey]);
 
-  // Cleanup blob URLs on unmount
-  useEffect(() => {
-    return () => {
-      runtimeArtifactDownloads.forEach((d) => URL.revokeObjectURL(d.url));
-      if (yamlDownload?.url) URL.revokeObjectURL(yamlDownload.url);
-      if (deploymentBundleDownload?.url) URL.revokeObjectURL(deploymentBundleDownload.url);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Revoke the download URLs that exist when the Sidebar unmounts.
+  useRevokeObjectUrlsOnUnmount([
+    ...runtimeArtifactDownloads.map((download) => download.url),
+    ...(yamlDownload?.url ? [yamlDownload.url] : []),
+    ...(deploymentBundleDownload?.url ? [deploymentBundleDownload.url] : []),
+  ]);
 
   const clearRuntimeArtifactDownloads = () => {
     setRuntimeArtifactDownloads((prev) => {

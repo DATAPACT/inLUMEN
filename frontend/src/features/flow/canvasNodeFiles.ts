@@ -34,7 +34,7 @@ export const hasUploadedSampleData = (nodes: Node[]) =>
     }),
   );
 
-export const getSnapshotFileRef = (file: unknown, nodeIdValue: string) => {
+export const getSnapshotFileRef = (file: unknown) => {
   if (typeof file === "string") return file;
   if (typeof File !== "undefined" && file instanceof File) return file.name;
   if (file && typeof file === "object") {

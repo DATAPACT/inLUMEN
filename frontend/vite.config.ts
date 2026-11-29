@@ -5,7 +5,7 @@ import path from "path";
 const frontendPort = Number(process.env.FRONTEND_PORT || 8080);
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => ({
+export default defineConfig({
   server: {
     host: "0.0.0.0",
     allowedHosts: true,
@@ -24,4 +24,4 @@ export default defineConfig(({ mode }) => ({
       "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
-}));
+});

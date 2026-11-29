@@ -28,7 +28,6 @@ type ChatPanelProps = {
   isProcessing: boolean;
   userInput: string;
   promptSuggestions: string[];
-  formatConfigDescription: (config: ChatbotConfig) => string;
   onUserInputChange: (value: string) => void;
   onSendMessage: () => void;
   onStopProcessing: () => void;
@@ -51,7 +50,6 @@ export const ChatPanel = ({
   isProcessing,
   userInput,
   promptSuggestions,
-  formatConfigDescription,
   onUserInputChange,
   onSendMessage,
   onStopProcessing,

@@ -113,7 +113,6 @@ import { separateSourcePorts } from '@/features/nodes/sourcePorts';
 
 const FLOW_PARAMETER_KEYS = new Set(["expression", "max_concurrency", "failure_policy"]);
 const USER_PARAMETER_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
-const USER_CODE_FILE_PATTERN = /^[^/\\]+$/;
 
 export type PropertyNodeData = {
   label?: string;
@@ -187,7 +186,6 @@ interface PropertiesPanelProps {
     data: PropertyNodeData,
     options?: { remapSubpipeline?: boolean },
   ) => void;
-  onRemoveNode?: (nodeId: string) => void;
   onGenerateCode?: (nodeId: string) => void;
   activeChatbotConfig?: ChatbotConfig | null;
   className?: string;
@@ -197,7 +195,6 @@ interface PropertiesPanelProps {
 export function PropertiesPanel({
   selectedNode,
   onNodeUpdate,
-  onRemoveNode,
   onGenerateCode,
   activeChatbotConfig,
   className,
