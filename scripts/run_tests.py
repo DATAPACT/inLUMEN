@@ -8,13 +8,17 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Files left out of coverage numbers: the tests themselves and local
+# virtualenvs inside a component folder.
+COVERAGE_OMIT = "tests/*,*/tests/*,.venv/*,*/.venv/*"
 
 
 @dataclass(frozen=True)
@@ -23,6 +27,8 @@ class Check:
     command: tuple[str, ...]
     cwd: Path
     environment: dict[str, str] | None = None
+    # True for pytest checks, which can measure line coverage with pytest-cov.
+    coverage: bool = False
 
 
 def executable(name: str) -> str:
@@ -50,6 +56,7 @@ def checks_for(component: str) -> list[Check]:
                     "-q",
                 ),
                 ROOT / "backend",
+                coverage=True,
             )
         ]
     if component == "frontend":
@@ -67,6 +74,7 @@ def checks_for(component: str) -> list[Check]:
                 "agents library tests",
                 (project_python(agents_root), "-m", "pytest", "tests", "-q"),
                 agents_root,
+                coverage=True,
             )
         ]
     if component == "codegen":
@@ -76,6 +84,7 @@ def checks_for(component: str) -> list[Check]:
                 "code generation service tests",
                 (project_python(codegen_root), "-m", "pytest", "tests"),
                 codegen_root,
+                coverage=True,
             )
         ]
     if component == "runner":
@@ -85,6 +94,7 @@ def checks_for(component: str) -> list[Check]:
                 "pipeline runner service tests",
                 (project_python(runner_root), "-m", "pytest", "tests"),
                 runner_root,
+                coverage=True,
             )
         ]
     if component == "compose":
@@ -138,7 +148,83 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Run one check at a time and show its output as it is produced.",
     )
+    parser.add_argument(
+        "--coverage",
+        action="store_true",
+        help=(
+            "Measure line coverage of the pytest checks and print a summary table. "
+            "Needs pytest-cov in the component's environment. No threshold is applied."
+        ),
+    )
     return parser.parse_args()
+
+
+def with_coverage(check: Check, data_dir: Path) -> Check:
+    """Return the check with pytest-cov enabled and its data in its own file."""
+    if not check.coverage:
+        return check
+    data_file = data_dir / (".coverage-" + check.name.replace(" ", "-"))
+    return replace(
+        check,
+        command=(*check.command, "--cov=.", "--cov-report="),
+        environment={**(check.environment or {}), "COVERAGE_FILE": str(data_file)},
+    )
+
+
+def coverage_report(check: Check) -> str:
+    """Return the coverage summary of a finished check as a Markdown table."""
+    environment = check.environment or {}
+    data_file = environment.get("COVERAGE_FILE", "")
+    if not data_file or not Path(data_file).is_file():
+        return f"No coverage data was written for {check.name}.\n"
+    result = subprocess.run(
+        (
+            check.command[0],
+            "-m",
+            "coverage",
+            "report",
+            f"--data-file={data_file}",
+            f"--omit={COVERAGE_OMIT}",
+            "--format=markdown",
+            # Some tests run files they generate and delete again; their
+            # source is gone when the report is made.
+            "--ignore-errors",
+            "--skip-covered",
+            "--sort=cover",
+        ),
+        cwd=check.cwd,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
+    return result.stdout
+
+
+def publish_coverage(checks: list[Check]) -> None:
+    """Print each coverage table and add it to the GitHub job summary if there is one."""
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    for check in checks:
+        if not check.coverage:
+            continue
+        table = coverage_report(check)
+        total = next(
+            (
+                line.rsplit("|", 2)[-2].strip(" *")
+                for line in table.splitlines()
+                if line.startswith("| **TOTAL**")
+            ),
+            "unknown",
+        )
+        block = (
+            f"\n### Coverage of {check.name}: {total}\n\n"
+            f"<details><summary>Files below full coverage</summary>\n\n{table}\n</details>\n"
+        )
+        print(block, flush=True)
+        if summary_path:
+            with open(summary_path, "a", encoding="utf-8") as summary:
+                summary.write(block)
 
 
 def run_check(check: Check, *, capture: bool) -> tuple[bool, str, float]:
@@ -174,6 +260,10 @@ def main() -> int:
     ]
     checks = [check for component in components for check in checks_for(component)]
     failures: list[str] = []
+    coverage_dir: tempfile.TemporaryDirectory[str] | None = None
+    if args.coverage:
+        coverage_dir = tempfile.TemporaryDirectory(prefix="inlumen-coverage-")
+        checks = [with_coverage(check, Path(coverage_dir.name)) for check in checks]
 
     if args.sequential or len(checks) == 1:
         for check in checks:
@@ -194,6 +284,10 @@ def main() -> int:
                 print(f"\n=== {check.name}: {status} in {seconds:.0f}s ===\n{output}", end="", flush=True)
                 if not passed:
                     failures.append(check.name)
+
+    if coverage_dir is not None:
+        publish_coverage(checks)
+        coverage_dir.cleanup()
 
     if failures:
         print("\nFailed checks:", file=sys.stderr)
