@@ -172,14 +172,21 @@ example tool. On the reference VM the automated deploy
 (`scripts/deploy_vm.sh`) creates it when it is missing; on another production
 host, create it once with `docker network create inlumen_tools`.
 
+A tool's own Compose project must not create or remove this network, so it
+declares it as external:
+
 ```yaml
 services:
   my-tool:
     networks: [datapact_network, inlumen_tools]
 networks:
   datapact_network: {external: true}
-  inlumen_tools: {name: inlumen_tools}
+  inlumen_tools: {external: true}
 ```
+
+Without `external: true`, Compose warns or refuses to start, because the
+network was not created by that project, and `docker compose down` of a
+project that did create it removes it.
 
 The example `mock-tool` service is set up this way. Do not attach the
 database, the object storage or the code generation service to `inlumen_tools`:
