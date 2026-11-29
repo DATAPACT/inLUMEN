@@ -2,7 +2,9 @@
 
 What inLUMEN 1.x keeps stable, what it does not promise, and which releases
 get security fixes. This policy was decided for the first stable release
-(Decision 2 of the [plan for the first stable release](stable-release-plan.md#decisions-for-roberto)).
+(Decision 2 of the [plan for the first stable release](stable-release-plan.md#decisions)).
+The current release is 1.0.0, released on 2026-11-29
+([release notes](releases/v1.0.0/release-notes.md)).
 
 ## Version numbers
 
@@ -16,8 +18,8 @@ same version as the release it is built from.
 - A **major** release (2.0.0) may change what is listed as stable below. Its
   release notes say what changes and how to move.
 
-A release candidate (for example `v1.0.0-rc.1`) is a test release of the
-version it names. It is not a stable release and gets no fixes of its own;
+A release candidate (for example `v1.0.0-rc.1`, the candidate of 1.0.0) is a
+test release of the version it names. It is not a stable release and gets no fixes of its own;
 defects found in it are fixed in the next candidate or in the release.
 
 ## Stable in 1.x

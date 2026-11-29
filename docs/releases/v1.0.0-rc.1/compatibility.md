@@ -1,8 +1,9 @@
 # Compatibility statement of `v1.0.0-rc.1`
 
-> **Not released.** Prepared for the release candidate `v1.0.0-rc.1`, which
-> is not tagged yet. The [result of the upgrade check](#result-of-the-upgrade-check)
-> comes from the verification record of this release.
+> Prepared for the release candidate `v1.0.0-rc.1`, tagged on 2026-11-29.
+> The [result of the upgrade check](#result-of-the-upgrade-check)
+> comes from the verification record of this release. The statement for
+> 1.0.0 is [here](../v1.0.0/compatibility.md).
 
 What the release candidate reads and writes, what it does to a Beta 6
 installation, and what a rollback keeps. Read from the code of the
@@ -43,7 +44,7 @@ the versions that Beta 6 reads, so Beta 6 can open them; this was not tested.
 ## Upgrade from Beta 6
 
 An in-place upgrade from Beta 6 is the supported path for this candidate
-(Decision 3 of the [stable plan](../../stable-release-plan.md#decisions-for-roberto));
+(Decision 3 of the [stable plan](../../stable-release-plan.md#decisions));
 the check below was made once, with the limits it states. Follow the
 [upgrade guide](../../upgrade.md): back up, review the settings
 (`CORS_ALLOWED_ORIGINS` with authentication, `INLUMEN_RUN_TOOL_NETWORK`),

@@ -1,6 +1,6 @@
 [project]
 name = "inlumen-runner-service"
-version = "1.0.0rc1"
+version = "1.0.0"
 description = "Durable background pipeline-run control service for inLUMEN."
 requires-python = ">=3.11"
 dependencies = [

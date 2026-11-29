@@ -1,14 +1,16 @@
 # Upgrade from Beta 6
 
-How to move an installation of 1.0.0 Beta 6 to the release candidate
-`v1.0.0-rc.1`, and later to 1.0.0, in place, keeping its data. Each step is marked **checked** (it was carried out and
-recorded) or **not checked**. Between 1.x releases the same steps apply; the
+How to move an installation of 1.0.0 Beta 6 to 1.0.0 (released on
+2026-11-29), in place, keeping its data. An installation of the release
+candidate `v1.0.0-rc.1` has the same schema version as 1.0.0: update it to
+`v1.0.0` with step 3; no schema step is applied. Each step is marked
+**checked** (it was carried out and recorded) or **not checked**. Between 1.x releases the same steps apply; the
 [support policy](support-policy.md#stable-in-1x) says what 1.x keeps.
 
 > **What was checked.** On 29 November 2026 one Beta 6 installation was
-> upgraded in place to the release candidate with this guide and checked
-> (`docs/releases/v1.0.0-rc.1/verification.md`): local mode
-> (`AUTH_ENABLED=false`), one workspace, no Keycloak, the development Compose
+> upgraded in place to the release candidate `v1.0.0-rc.1` with this guide
+> and checked ([verification record](releases/v1.0.0-rc.1/verification.md));
+> the check was not repeated on 1.0.0. Limits: local mode (`AUTH_ENABLED=false`), one workspace, no Keycloak, the development Compose
 > file, one machine (macOS, arm64). An upgrade with the production file (the
 > `migrate` service and `backup_vm.sh`), several workspaces and Keycloak was
 > not checked. Follow the steps only with a backup, and keep the backup until
@@ -93,7 +95,7 @@ Compared with the `v1.0.0-beta.6` tag:
 |---|---|---|
 | `CORS_ALLOWED_ORIGINS` | With `AUTH_ENABLED=true` the backend now refuses to start when it is not set. Without it and with authentication off, every origin is allowed, as before | Nothing with the shipped Compose files: `docker-compose-prod.yml` sets it from `INLUMEN_PUBLIC_URL`, and `docker-compose.yml` uses `*` when it is not set. Set it yourself (browser origins of the frontend, separated by commas) when you start the backend another way |
 | `INLUMEN_RUN_TOOL_NETWORK` | New, default `inlumen_tools`. A pipeline run joins this Docker network when it exists, so that plugin tools on a private address can be reached | Nothing, unless you use such tools. The automated deploy creates the network, and the development Compose file creates it with its `plugins-demo` profile; on another production host create it with `docker network create inlumen_tools` ([Plugins](plugins.md#tools-on-a-private-address)) |
-| `CODEGEN_SANDBOX_USER` | New, optional, not set in the Compose files. Sets the user (`uid:gid`, neither 0) that runs generated code during code generation | Nothing; see [step 6](#6-what-you-see-differently) |
+| `CODEGEN_SANDBOX_USER` | New, optional, empty by default; the Compose files pass it from `.env` to the `codegen` service. Sets the user (`uid:gid`, neither 0) that runs generated code during code generation | Nothing; see [step 6](#6-what-you-see-differently) |
 | `INLUMEN_DESIGN_FAST_EDITS` | New, read by the design agent, not set in Compose. Default on; `0` turns off the short path for plain edits | Nothing |
 | `INLUMEN_HEALTH_TIMEOUT` | Setting of the deploy script, now limited to 1 to 600 seconds (default 600) | Nothing. Another value stops the deploy at once with exit code 2 |
 | Settings shared by the two Compose files | Moved to `docker-compose.base.yml`; names, defaults and commands are unchanged | Keep `docker-compose.base.yml` next to `docker-compose-prod.yml`: a copy of the production file alone no longer works. An existing `.env` keeps working |
@@ -163,7 +165,7 @@ Open each saved pipeline and version, run one pipeline, and check attached
 files, secrets and the LLM settings before you remove the backup. On the
 release candidate these checks found all data equal; a later bundle import
 showed two defects, which are fixed in pull request #275 (see the release
-notes of the candidate, `docs/releases/v1.0.0-rc.1/release-notes.md`).
+[notes of the candidate](releases/v1.0.0-rc.1/release-notes.md#defects-found-on-the-candidate-and-fixed)).
 
 ### 6. What you see differently
 

@@ -88,7 +88,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="inLUMEN Pipeline Runner",
-    version="1.0.0rc1",
+    version="1.0.0",
     description="Durable background pipeline-run lifecycle and execution adapters.",
     lifespan=lifespan,
 )

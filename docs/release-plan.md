@@ -1,15 +1,18 @@
 # Release plan and roadmap
 
-Reviewed 2026-11-28; status updated 2026-11-29.
+Reviewed 2026-11-28; status updated 2026-11-29, when 1.0.0 was released.
 
-> **The next release is the release candidate `v1.0.0-rc.1`**, not
-> `v1.0.0-beta.7`. Its plan, criteria and decisions are in the
-> [plan for the first stable release](stable-release-plan.md); its release
-> notes are in [`docs/releases/v1.0.0-rc.1/`](releases/v1.0.0-rc.1/release-notes.md).
-> The candidate is not tagged or published yet. This page is kept as the
-> record of the plan for the release after Beta 6: the features below are
-> part of the candidate, and the [decisions](#decisions-to-take) say which
-> questions the decisions of the stable plan answer and which are still open.
+> **The current release is 1.0.0**, released on 2026-11-29
+> ([release notes](releases/v1.0.0/release-notes.md)). It followed the
+> release candidate `v1.0.0-rc.1`, tagged the same day, which replaced the
+> planned `v1.0.0-beta.7`. The plan, criteria and decisions are in the
+> [plan for the first stable release](stable-release-plan.md); the
+> candidate's release notes are in [`docs/releases/v1.0.0-rc.1/`](releases/v1.0.0-rc.1/release-notes.md).
+> This page is kept as the record of the plan for the release after Beta 6:
+> the features below are part of the candidate and of 1.0.0, and the
+> [decisions](#decisions-to-take) say which questions the decisions of the
+> stable plan answer. The rest of this page is kept as it was written before
+> the candidate.
 
 Earlier plans are kept for history: [Beta 6](releases/beta6/plan.md),
 [Beta 5](releases/beta5/plan.md), [Beta 3](releases/beta3/plan.md).
@@ -22,7 +25,7 @@ Earlier plans are kept for history: [Beta 6](releases/beta6/plan.md),
 | `main` today | `705dc35` (merge of #235). Test suite, container images and deployment succeeded for each of the five merges of 2026-11-28: #233 (`36c336b`), #231 (`4ac75a6`), #232 (`605fa20`), #234 (`0d75bec`) and #235 (`705dc35`) |
 | Deployed instance | follows `main`: every merge is deployed after its tests pass |
 | Agents library | `inlumen-agents` 1.0.0b6 is built from the release commit but not on PyPI; the latest version there is 1.0.0b6.dev6 (checked 2026-11-28) |
-| Next release | `v1.0.0-rc.1` (Decision 1 of the [stable plan](stable-release-plan.md#decisions-for-roberto)); `v1.0.0-beta.7` will not be made. No milestone, tag or release exists for it yet |
+| Next release | `v1.0.0-rc.1` (Decision 1 of the [stable plan](stable-release-plan.md#decisions)); `v1.0.0-beta.7` will not be made. No milestone, tag or release exists for it yet |
 
 ## Proposed milestone
 
@@ -150,7 +153,7 @@ deployed instance; **Roberto** needs his account, his data or his decision.
 ## Decisions to take
 
 The owner delegated the open decisions of the
-[stable plan](stable-release-plan.md#decisions-for-roberto). The column
+[stable plan](stable-release-plan.md#decisions). The column
 "State" says which of its decisions answers each question. The questions that
 it does not answer are still open; they are not answered here.
 
@@ -246,7 +249,7 @@ No issue is open for the items below; they are listed so that they are not lost.
 
 The compatibility and support scope of 1.x is now defined in the
 [support and versioning policy](support-policy.md). Which KPIs are measured
-before 1.0.0 is Decision 4 of the [stable plan](stable-release-plan.md#decisions-for-roberto)
+before 1.0.0 is Decision 4 of the [stable plan](stable-release-plan.md#decisions)
 (the deployment success rate only, on `evals/pipeline-intents`, one
 repetition). The README lists four expected KPIs. No measurement
 of them is recorded against a release so far:

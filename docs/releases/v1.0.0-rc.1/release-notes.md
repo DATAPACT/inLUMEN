@@ -1,14 +1,15 @@
 # inLUMEN 1.0.0 release candidate 1 (`v1.0.0-rc.1`)
 
-> **Not released.** This is the text prepared for the release candidate
-> `v1.0.0-rc.1`. No tag, release or package exists for it yet. Written on
-> 2026-11-29 from the code of the integration branch of the stable work.
+> **Tagged on 2026-11-29.** This is the text prepared for the release
+> candidate `v1.0.0-rc.1`, written on 2026-11-29 from the code of the
+> integration branch of the stable work. The candidate is followed by
+> [1.0.0](../v1.0.0/release-notes.md), released the same day.
 
 `v1.0.0-rc.1` is the first release candidate of the first stable version of
 inLUMEN, 1.0.0. It is a pre-release: it is published so that the upgrade from
 Beta 6, the full stack and the deployed instance can be checked on one fixed
 version before 1.0.0. It replaces the planned `v1.0.0-beta.7` (Decision 1 of
-the [plan for the first stable release](../../stable-release-plan.md#decisions-for-roberto)).
+the [plan for the first stable release](../../stable-release-plan.md#decisions)).
 
 What 1.x keeps stable, and which releases get security fixes, is in the
 [support and versioning policy](../../support-policy.md). How to upgrade from
@@ -207,8 +208,9 @@ and the [release plan](../../release-plan.md#risks-and-unverified-points).
   the private network; TLS ends at the proxy in front of the frontend.
 - The container that installs the requirements of a generated step has
   network access and a writable root file system.
-- `CODEGEN_SANDBOX_USER` is not passed by the Compose files; to use it, add it
-  to the environment of the `codegen` service.
+- `CODEGEN_SANDBOX_USER` was not passed by the Compose files when this text
+  was written. Since pull request #269 (merged on 2026-11-29) the Compose
+  files pass it from `.env` to the `codegen` service.
 - The schema version covers the backend tables only. The runner and the code
   generation service create six tables of their own in the same database;
   stored graphs in Neo4j carry no format version.

@@ -45,8 +45,8 @@ is the long text on the editor, its architecture and its API.
 
 ## Releases
 
-- [Release plan and roadmap](./release-plan.md): the history of the beta plans, and what comes after 1.0.0
+- [Release plan and roadmap](./release-plan.md): the history of the beta plans and the release candidate, and what comes after 1.0.0
 - [Plan for the first stable release (1.0.0)](./stable-release-plan.md): criteria, gaps, workstreams and decisions
-- [Release records](./releases/README.md): plans, release notes, verification records and evidence of each release, one folder per release; the next one is [`v1.0.0-rc.1`](./releases/v1.0.0-rc.1/release-notes.md)
+- [Release records](./releases/README.md): plans, release notes, verification records and evidence of each release, one folder per release; the current release is [1.0.0](./releases/v1.0.0/release-notes.md) (2026-11-29)
 - [Changelog](../CHANGELOG.md): the main changes of each release
 - [Support and versioning policy](./support-policy.md): what 1.x keeps stable and which releases get security fixes

@@ -5,8 +5,8 @@ Written 2026-11-28 against `main` at `104c00f`; states last updated 2026-11-29 a
 for each criterion with its evidence, and lists the work that closes the gaps.
 On 2026-11-28 Roberto delegated the open decisions to the orchestrating agent
 (Claude Fable 5.2); they are recorded under [Decisions](#decisions) and can be
-changed by him at any time. The plan for the next beta is in the
-[release plan](release-plan.md).
+changed by him at any time. The [release plan](release-plan.md), written as the plan for the next beta,
+is kept as history.
 
 Nothing on this page was merged, tagged or published by writing it. Every
 merge to `main` is deployed, so each pull request below waits for Roberto.
@@ -467,8 +467,8 @@ the pull request named:
 - Repository settings: secret scanning, push protection, branch protection,
   and Dependabot security updates (off today).
 - The `inlumen_tools` network on the VM (Decision 11).
-- `inlumen-agents`: 1.0.0b6 is still not on PyPI; 1.0.0 is published with the
-  release.
+- `inlumen-agents`: 1.0.0b6 is still not on PyPI. `inlumen-agents` 1.0.0 is
+  not on PyPI; it is installed from the tag `v1.0.0`.
 - User acceptance, the tag, the release and the milestone.
 
 ## How this page is kept

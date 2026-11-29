@@ -14,19 +14,15 @@ Do not run these commands over an existing installation's storage. The default
 Compose file has fixed container/network names and ports, so a second simultaneous
 installation needs explicitly isolated names, ports and storage.
 
-Use the tag of the release you install, for example `v1.0.0-rc.1`. That tag
-does not exist yet: the project owner creates it. Until then `git checkout`
-below fails with the default value, with the message
+Use the tag of the release you install. The current release is 1.0.0, tag
+`v1.0.0` ([release notes](releases/v1.0.0/release-notes.md)). If the tag does
+not exist, `git checkout` below fails with the message
 `--detach does not take a path argument`, which does not say that the tag is
-missing; use the commit SHA instead. Its source SHA and
-checksums will be listed on its release page. The
-latest published release is
-[`v1.0.0-beta.6`](https://github.com/DATAPACT/inLUMEN/releases/tag/v1.0.0-beta.6).
-To check a candidate before its tag exists, use the exact commit SHA. Run:
+missing. To check a commit that has no tag, use its exact commit SHA. Run:
 
 ```sh
-# The tag of the release, or the exact commit SHA of a candidate.
-INLUMEN_REF=v1.0.0-rc.1
+# The tag of the release, or the exact commit SHA of a commit without a tag.
+INLUMEN_REF=v1.0.0
 git clone https://github.com/DATAPACT/inLUMEN.git inlumen
 cd inlumen
 git checkout --detach "$INLUMEN_REF"
@@ -204,8 +200,8 @@ a full installation has passed.
 On November 26, 2026, the same check passed again for Beta 6 on an ARM64 host
 with Docker Engine 29.8.0; see the
 [Beta 6 verification](releases/beta6/verification.md). The check on the
-release candidate `v1.0.0-rc.1` is recorded in its verification record
-(`docs/releases/v1.0.0-rc.1/verification.md`).
+release candidate `v1.0.0-rc.1` is recorded in its
+[verification record](releases/v1.0.0-rc.1/verification.md).
 
 Record the candidate SHA, host/Docker versions, readiness result, saved version,
 run ID/status, downloaded output, and tested-snapshot checksum when performing

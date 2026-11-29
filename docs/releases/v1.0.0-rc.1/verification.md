@@ -5,9 +5,9 @@ Checked code: branch `claude/stable-integration-2` at
 [#266](https://github.com/DATAPACT/inLUMEN/pull/266): all open pull requests of
 the stable work merged together). The upgrade guide followed is
 `docs/upgrade.md` of PR [#268](https://github.com/DATAPACT/inLUMEN/pull/268)
-(commit `b4d7e06`). The tag `v1.0.0-rc.1` does not exist yet. This page records
-what was observed on 29 November 2026; it does not state that the candidate is
-released.
+(commit `b4d7e06`). The tag `v1.0.0-rc.1` did not exist during these checks;
+it was created later on 29 November 2026. This page records what was observed
+on 29 November 2026.
 
 ## Summary
 
