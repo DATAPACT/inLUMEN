@@ -40,7 +40,10 @@ def _canvas_graph():
 
 
 def _no_such_bucket(bucket, *_args, **_kwargs):
-    raise S3Error("NoSuchBucket", "The specified bucket does not exist", f"/{bucket}", "request", "host", None, bucket_name=bucket)
+    raise S3Error(
+        response=None, code="NoSuchBucket", message="The specified bucket does not exist",
+        resource=f"/{bucket}", request_id="request", host_id="host", bucket_name=bucket,
+    )
 
 
 @contextmanager
