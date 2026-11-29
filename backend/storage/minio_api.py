@@ -18,7 +18,7 @@ import os
 import datetime
 import mimetypes
 import tempfile
-from flask_setup import install_cors, install_error_handlers, current_request_id, internal_error_response, log_exception
+from flask_setup import configure_logging, install_cors, install_error_handlers, current_request_id, internal_error_response, log_exception
 from workspaces.workspace_storage import (
     bucket_belongs_to_workspace,
     node_bucket_name,
@@ -30,6 +30,7 @@ LOGGER = logging.getLogger(__name__)
 
 app = Flask(__name__)
 
+configure_logging()
 install_cors(app)
 install_error_handlers(app)
 

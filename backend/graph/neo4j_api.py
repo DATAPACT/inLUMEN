@@ -68,11 +68,12 @@ NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD = get_neo4j_settings()
 graph_data = []
 
 app = Flask(__name__)
-from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response, mask_credentials
+from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, mask_credentials
 install_request_observability(app)
 # Registered before graph_revision_headers, so that it runs after that hook
 # (Flask runs after_request hooks in reverse order). The 409 response that
 # graph_revision_headers builds on a graph conflict thus gets the CORS headers.
+configure_logging()
 install_cors(app)
 install_error_handlers(app)
 

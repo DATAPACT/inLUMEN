@@ -62,7 +62,7 @@ app = Flask(__name__)
 LOGGER = logging.getLogger(__name__)
 
 app.register_blueprint(create_chat_blueprint())
-from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response, UpstreamRejected, upstream_detail
+from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, UpstreamRejected, upstream_detail
 install_request_observability(app)
 
 CODEGEN_SERVICE_URL = os.getenv(
@@ -74,6 +74,7 @@ DEPLOYMENT_VALIDATION_TIMEOUT_SECONDS = int(
 )
 
 
+configure_logging()
 install_cors(app)
 install_error_handlers(app)
 

@@ -175,7 +175,7 @@ CHATBOT_CONFIGS_PATH = Path(
 )
 
 app = Flask(__name__)
-from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response, log_exception, UpstreamRejected, upstream_detail
+from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, log_exception, UpstreamRejected, upstream_detail
 install_request_observability(app)
 validate_production_auth_configuration()
 validate_auth_mode_configuration()
@@ -271,6 +271,7 @@ def graph_revision_headers(response):
     return response
 
 
+configure_logging()
 install_cors(app)
 install_error_handlers(app)
 

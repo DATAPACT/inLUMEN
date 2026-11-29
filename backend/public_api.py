@@ -6,8 +6,8 @@ reuses ``_error_response`` for errors under /api/v1 that no blueprint handler
 sees. The OpenAPI document is a hand-written dictionary (build_openapi_schema);
 no docstring is read at run time. Pipelines and versions are read from and
 written to the graph app in-process through graph.graph_client; signed file
-URLs come from MinIO through storage.minio_gateway. Importing the module calls
-``logging.basicConfig``.
+URLs come from MinIO through storage.minio_gateway. Logging is set up by the
+app that loads it (flask_setup.configure_logging), not by this module.
 """
 from __future__ import annotations
 
@@ -50,7 +50,6 @@ from workspaces.workspace_store import (
 )
 
 
-logging.basicConfig(level=logging.INFO, format="%(message)s")
 LOGGER = logging.getLogger("inlumen.public_api")
 
 API_VERSION = "1.0.0"

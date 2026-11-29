@@ -19,6 +19,17 @@ from werkzeug.exceptions import HTTPException
 
 from runtime_config import add_cors_headers
 
+def configure_logging() -> None:
+    """Send records of level INFO and above to stderr as the message text alone.
+
+    The one place that sets up logging for the backend. Each app module
+    (inlumen_api, analytics_api, graph.neo4j_api, storage.minio_api) calls it
+    when it is loaded. Calling it again changes nothing: logging.basicConfig
+    adds a handler only while the root logger has none.
+    """
+    logging.basicConfig(level=logging.INFO, format='%(message)s')
+
+
 LOGGER = logging.getLogger('inlumen.requests')
 LOGGER.setLevel(logging.INFO)
 if not LOGGER.handlers:
