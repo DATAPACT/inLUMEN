@@ -189,12 +189,15 @@ The checks of the candidate are recorded in its
 verification record of its own: its code is the code of the candidate. The
 following was **not** verified, for the candidate or for 1.0.0.
 
-- **No pipeline generated with a real model has been run in the non-root
-  sandbox** (#261). The sandbox was tested with hand-written code and real
-  Docker, not with code that a model generated, and no run with a real model
-  was made on the candidate at all (design, code generation and sandbox). If
-  code generation fails in your deployment, set `CODEGEN_SANDBOX_USER` in
-  `.env` (the Compose files pass it to the `codegen` service, #269) as the
+- **Real-model run: done after the release, once.** At the time of the
+  release no pipeline generated with a real model had been run in the non-root
+  sandbox (#261). On 29 November 2026 one small pipeline was designed and
+  generated with `openai/gpt-oss-120b` on the code of `v1.0.0`; it passed the
+  validation in the sandbox as user `65532:65532` and ran to the end
+  ([record](real-model-run.md)). This is one pipeline on one machine, not a
+  success rate. If code generation fails in your deployment, set
+  `CODEGEN_SANDBOX_USER` in `.env` (the Compose files pass it to the `codegen`
+  service, #269) as the
   [hardening guide](../../hardening-and-operations.md#sandbox-user-and-container-limits)
   describes, or report it as an issue.
 - **The candidate checks were made in local mode with one workspace only.**
