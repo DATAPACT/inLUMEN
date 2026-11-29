@@ -14,6 +14,7 @@ status 'reusable') and PROVENANCE_EVENT nodes. File contents live in MinIO
 (storage.minio_access); saved versions keep copies in the version snapshot
 bucket. Most routes that change the graph also record a provenance event.
 """
+import copy
 import logging
 
 from flask import Flask, request, jsonify, g
@@ -835,19 +836,77 @@ def _is_missing_object_error(exc: BaseException) -> bool:
     return getattr(exc, "code", None) in MISSING_OBJECT_CODES
 
 
+MAX_CHECKED_FILES = 500
+
+
+class TooManyFilesToCheck(ValueError):
+    """The graph names more files than one check reads."""
+
+
+def _file_source(file_ref: dict) -> tuple[str, str]:
+    """(bucket, object) that a version save copies a file from.
+
+    The snapshot is used only when both its bucket and its object name are
+    known; a half-filled snapshot pointer is not mixed with the step bucket.
+    """
+    if file_ref.get("snapshot_bucket") and file_ref.get("snapshot_object"):
+        return file_ref["snapshot_bucket"], file_ref["snapshot_object"]
+    return file_ref["bucket"], file_ref["filename"]
+
+
+def _files_to_check(graph: dict):
+    """Yield (flow_id, label, sub-pipeline label or "", file_ref) as a version save sees them.
+
+    Works on a copy: snapshot pointers are filled in from each step's
+    generated artifact (hydrate_reusable_file_references), as before a save.
+    The files of the steps inside a resolved sub-pipeline reference are
+    included, with the label of the sub-pipeline step.
+    """
+    graph = hydrate_reusable_file_references(copy.deepcopy(graph) if isinstance(graph, dict) else {})
+    for flow_id, label, file_ref in _graph_file_references(graph):
+        yield flow_id, label, "", file_ref
+    for raw_node in graph.get("nodes") if isinstance(graph.get("nodes"), list) else []:
+        data = raw_node.get("data") if isinstance(raw_node, dict) and isinstance(raw_node.get("data"), dict) else {}
+        subpipeline = data.get("subpipeline") if isinstance(data.get("subpipeline"), dict) else {}
+        resolved = subpipeline.get("resolved_graph")
+        if not isinstance(resolved, dict):
+            continue
+        outer = str(data.get("label") or raw_node.get("id") or "")
+        for flow_id, label, file_ref in _graph_file_references(hydrate_reusable_file_references(resolved)):
+            yield flow_id, label, outer, file_ref
+
+
 def _missing_graph_files(graph: dict) -> list[dict]:
     """The files of ``graph`` that are not in this workspace's file storage.
 
-    A file is read from its snapshot when it has one, as a version save does.
-    Returns ``[{"node_id", "label", "filename"}]`` in graph order. Other
-    storage errors are raised.
+    Each file is looked up where a version save reads it (_file_source,
+    after the same filling-in of snapshot pointers). Returns
+    ``[{"node_id", "label", "filename", "bucket", "default_bucket"}]`` in graph
+    order, plus ``"subpipeline"`` for a file inside a sub-pipeline reference;
+    ``default_bucket`` is true when the bucket is the step's own bucket, which
+    is what a reference without a bucket resolves to. Raises
+    TooManyFilesToCheck above MAX_CHECKED_FILES files; other storage errors
+    are raised.
     """
+    entries = list(_files_to_check(graph))
+    if len(entries) > MAX_CHECKED_FILES:
+        raise TooManyFilesToCheck(
+            f"The design names {len(entries)} files; at most {MAX_CHECKED_FILES} can be checked at once."
+        )
     missing = []
-    for flow_id, label, file_ref in _graph_file_references(graph):
-        bucket = file_ref.get("snapshot_bucket") or file_ref["bucket"]
-        name = file_ref.get("snapshot_object") or file_ref["filename"]
+    for flow_id, label, outer, file_ref in entries:
+        bucket, name = _file_source(file_ref)
         if not bucket_belongs_to_workspace(bucket) or not object_exists(bucket, name):
-            missing.append({"node_id": flow_id, "label": label, "filename": file_ref["filename"]})
+            item = {
+                "node_id": flow_id,
+                "label": label,
+                "filename": file_ref["filename"],
+                "bucket": file_ref["bucket"],
+                "default_bucket": file_ref["bucket"] == node_bucket_name(flow_id),
+            }
+            if outer:
+                item["subpipeline"] = outer
+            missing.append(item)
     return missing
 
 
@@ -899,8 +958,7 @@ def _snapshot_version_files(version_uid: str, graph: dict) -> list[dict]:
         }
         try:
             _copy_minio_object(
-                file_ref.get("snapshot_bucket") or file_ref["bucket"],
-                file_ref.get("snapshot_object") or file_ref["filename"],
+                *_file_source(file_ref),
                 version_snapshot_bucket(),
                 snapshot_object,
             )
@@ -3620,6 +3678,8 @@ def neo4j_check_graph_files():
     graph = payload.get("graph") if isinstance(payload.get("graph"), dict) else {}
     try:
         return jsonify({"missing": _missing_graph_files(graph)}), 200
+    except TooManyFilesToCheck as e:
+        return jsonify({"error": f"{e} Import a design with fewer attached files."}), 413
     except Exception as e:
         return internal_error_response(e, "The file storage could not be read to check the files.", status_code=503, code="storage_unavailable")
 

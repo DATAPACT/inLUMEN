@@ -41,4 +41,23 @@ describe("files of an imported design that are not in this installation", () => 
     expect(missingFilesMessage(missing)).toBe(" These files are not in this installation and were left out: Orders CSV (orders.csv). Upload them again.");
     expect(missingFilesMessage([])).toBe("");
   });
+
+  it("keeps a file of the same name in another bucket of the step", () => {
+    const step = { id: "orders", data: { label: "Orders", files: [
+      { filename: "data.csv", bucket: "files-step-id-orders" },
+      { filename: "data.csv", bucket: "pipeline-version-file-snapshots" },
+      "data.csv",
+    ] } };
+    const [kept] = withoutMissingFiles([step], [
+      { node_id: "orders", label: "Orders", filename: "data.csv", bucket: "files-step-id-orders", default_bucket: true },
+    ]);
+    expect(kept.data.files).toEqual([{ filename: "data.csv", bucket: "pipeline-version-file-snapshots" }]);
+  });
+
+  it("names files inside sub-pipelines without changing them", () => {
+    const nested = [{ node_id: "inner", label: "Rules", filename: "rules.json", subpipeline: "Cleaning" }];
+    const step = { id: "inner", data: { label: "Top", files: ["rules.json"] } };
+    expect(withoutMissingFiles([step], nested)[0]).toBe(step);
+    expect(missingFilesMessage(nested)).toBe(" These files of sub-pipelines are not in this installation: Rules in Cleaning (rules.json).");
+  });
 });

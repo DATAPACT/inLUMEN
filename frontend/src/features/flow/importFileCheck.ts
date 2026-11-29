@@ -12,7 +12,20 @@ import { getNodeFileName, type NodeFileReference } from '@/features/nodes/nodeSc
  * those references out; the import message names them.
  */
 
-export type MissingFile = { node_id: string; label: string; filename: string };
+/**
+ * `bucket` is the bucket the backend looked in; `default_bucket` is true when
+ * that is the step's own bucket, which a reference without a bucket resolves
+ * to. `subpipeline` names the sub-pipeline step for a file inside a reusable
+ * pipeline; such files are named in the message but not changed here.
+ */
+export type MissingFile = {
+  node_id: string;
+  label: string;
+  filename: string;
+  bucket?: string;
+  default_bucket?: boolean;
+  subpipeline?: string;
+};
 
 type ImportedNode = { id: string; data?: Record<string, unknown> };
 
@@ -43,9 +56,18 @@ export async function findMissingFiles(nodes: ImportedNode[]): Promise<MissingFi
 export function withoutMissingFiles<T extends ImportedNode>(nodes: T[], missing: MissingFile[]): T[] {
   if (missing.length === 0) return nodes;
   return nodes.map((node) => {
-    const names = new Set(missing.filter((item) => item.node_id === node.id).map((item) => item.filename));
-    if (names.size === 0) return node;
-    const keep = (files: NodeFileReference[]) => files.filter((file) => !names.has(getNodeFileName(file)));
+    const own = missing.filter((item) => item.node_id === node.id && !item.subpipeline);
+    if (own.length === 0) return node;
+    // A file is the missing one only when its name and its bucket match, so a
+    // file of the same name in another bucket of the step is kept.
+    const isMissing = (file: NodeFileReference) => {
+      const bucket = typeof file === 'object' && file && 'bucket' in file && typeof file.bucket === 'string' && file.bucket.trim()
+        ? file.bucket.trim().toLowerCase()
+        : null;
+      return own.some((item) => item.filename === getNodeFileName(file)
+        && (bucket === null ? item.default_bucket !== false : !item.bucket || item.bucket === bucket));
+    };
+    const keep = (files: NodeFileReference[]) => files.filter((file) => !isMissing(file));
     const data = { ...(node.data ?? {}) };
     if (Array.isArray(data.files)) data.files = keep(data.files as NodeFileReference[]);
     if (Array.isArray(data.file_buckets)) data.file_buckets = keep(data.file_buckets as NodeFileReference[]);
@@ -55,9 +77,16 @@ export function withoutMissingFiles<T extends ImportedNode>(nodes: T[], missing:
 
 /** One sentence for the import message, or '' when no file was left out. */
 export function missingFilesMessage(missing: MissingFile[]): string {
-  if (missing.length === 0) return '';
-  const byStep = new Map<string, string[]>();
-  for (const item of missing) byStep.set(item.label, [...(byStep.get(item.label) ?? []), item.filename]);
-  const steps = Array.from(byStep, ([label, files]) => `${label} (${files.join(', ')})`).join('; ');
-  return ` These files are not in this installation and were left out: ${steps}. Upload them again.`;
+  const list = (items: MissingFile[]) => {
+    const byStep = new Map<string, string[]>();
+    for (const item of items) {
+      const step = item.subpipeline ? `${item.label} in ${item.subpipeline}` : item.label;
+      byStep.set(step, [...(byStep.get(step) ?? []), item.filename]);
+    }
+    return Array.from(byStep, ([step, files]) => `${step} (${files.join(', ')})`).join('; ');
+  };
+  const own = missing.filter((item) => !item.subpipeline);
+  const nested = missing.filter((item) => item.subpipeline);
+  return (own.length > 0 ? ` These files are not in this installation and were left out: ${list(own)}. Upload them again.` : '')
+    + (nested.length > 0 ? ` These files of sub-pipelines are not in this installation: ${list(nested)}.` : '');
 }

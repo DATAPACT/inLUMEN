@@ -74,7 +74,8 @@ def test_the_check_names_the_files_that_are_not_in_this_installation():
 
     assert response.status_code == 200
     assert response.get_json() == {
-        "missing": [{"node_id": "orders", "label": "Orders CSV", "filename": "orders.csv"}],
+        "missing": [{"node_id": "orders", "label": "Orders CSV", "filename": "orders.csv",
+                     "bucket": "files-step-id-orders", "default_bucket": True}],
     }
 
 
@@ -85,7 +86,8 @@ def test_the_check_treats_a_bucket_of_another_workspace_as_missing():
     with patch.object(neo4j_api, "object_exists", return_value=True) as exists:
         response = neo4j_api.app.test_client().post("/neo4j_check_graph_files", json={"graph": graph})
 
-    assert response.get_json() == {"missing": [{"node_id": "a", "label": "A", "filename": "x.csv"}]}
+    assert response.get_json() == {"missing": [{"node_id": "a", "label": "A", "filename": "x.csv",
+                                                "bucket": "other-bucket", "default_bucket": False}]}
     exists.assert_not_called()
 
 
@@ -97,3 +99,71 @@ def test_the_api_route_forwards_the_check():
 
     assert response.status_code == 200
     assert [item["filename"] for item in response.get_json()["missing"]] == ["orders.csv", "main.py"]
+
+
+# ------------------------------------------- the check agrees with the save
+
+SNAPSHOTS = "pipeline-version-file-snapshots"
+
+
+def _check(graph, present):
+    import graph.neo4j_api as neo4j_api
+
+    looked_up = []
+
+    def exists(bucket, name):
+        looked_up.append((bucket, name))
+        return (bucket, name) in present
+
+    with patch.object(neo4j_api, "object_exists", side_effect=exists):
+        response = neo4j_api.app.test_client().post("/neo4j_check_graph_files", json={"graph": graph})
+    return response, looked_up
+
+
+def test_the_check_fills_in_snapshot_pointers_as_the_save_does():
+    """A file name whose generated artifact records its snapshot is read from that snapshot."""
+    graph = {"nodes": [{"id": "count", "data": {"label": "Count", "files": ["main.py"], "generated_artifact": {
+        "files": [{"filename": "main.py", "bucket": "files-step-id-count",
+                   "snapshot_bucket": SNAPSHOTS, "snapshot_object": "count/main.py.1"}],
+    }}}]}
+    response, looked_up = _check(graph, {(SNAPSHOTS, "count/main.py.1")})
+    assert response.get_json() == {"missing": []}
+    assert looked_up == [(SNAPSHOTS, "count/main.py.1")]
+    assert graph["nodes"][0]["data"]["files"] == ["main.py"]  # the request graph is not changed
+
+
+def test_a_half_filled_snapshot_pointer_is_not_mixed_with_the_step_bucket():
+    import graph.neo4j_api as neo4j_api
+
+    graph = {"nodes": [{"id": "orders", "data": {"label": "Orders", "files": [
+        {"filename": "a.csv", "bucket": "files-step-id-orders", "snapshot_bucket": SNAPSHOTS},
+        {"filename": "b.csv", "bucket": "files-step-id-orders", "snapshot_object": "orders/b.csv.1"},
+    ]}}]}
+    response, looked_up = _check(graph, set())
+    assert looked_up == [("files-step-id-orders", "a.csv"), ("files-step-id-orders", "b.csv")]
+    # The save reads the same objects.
+    with patch.object(neo4j_api, "read_object_bytes", return_value=b"x") as read, \
+            patch.object(neo4j_api, "_upload_bytes_to_minio"):
+        neo4j_api._snapshot_version_files("v1", graph)
+    assert [call.args for call in read.call_args_list] == looked_up
+
+
+def test_files_inside_a_sub_pipeline_reference_are_checked():
+    graph = {"nodes": [{"id": "sub", "data": {"label": "Cleaning", "type": "subpipeline", "subpipeline": {
+        "resolved_graph": {"nodes": [{"id": "inner", "data": {"label": "Rules", "files": ["rules.json"]}}], "edges": []},
+    }}}]}
+    response, _ = _check(graph, set())
+    assert response.get_json()["missing"] == [{
+        "node_id": "inner", "label": "Rules", "filename": "rules.json",
+        "bucket": "files-step-id-inner", "default_bucket": True, "subpipeline": "Cleaning",
+    }]
+
+
+def test_a_check_of_too_many_files_is_refused():
+    import graph.neo4j_api as neo4j_api
+
+    files = [f"f{index}.csv" for index in range(neo4j_api.MAX_CHECKED_FILES + 1)]
+    response, looked_up = _check({"nodes": [{"id": "a", "data": {"label": "A", "files": files}}]}, set())
+    assert response.status_code == 413
+    assert "at most 500" in response.get_json()["error"]
+    assert looked_up == []
