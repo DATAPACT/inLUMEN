@@ -1,9 +1,7 @@
 """The Docker options of the sandbox containers, checked with a fake Docker client.
 
-The last two tests use a real Docker daemon and download one small package from
-PyPI. They run in CI (CI=true, as on GitHub Actions, where the daemon runs on
-Linux) or when INLUMEN_SANDBOX_DOCKER_TESTS=1, and are skipped otherwise or when
-no daemon answers.
+The last four tests use a real Docker daemon and download one small package from
+PyPI; see the comment above them for when they run.
 """
 
 import json
@@ -111,6 +109,9 @@ def test_sandbox_user_is_the_service_user_when_it_is_not_root(monkeypatch):
     monkeypatch.delenv(sandbox.SANDBOX_USER_ENV, raising=False)
     _non_root(monkeypatch, 1008, 999)
     assert sandbox_user() == (1008, 999)
+    # Group 0 of a non-root service is not passed on.
+    _non_root(monkeypatch, 1008, 0)
+    assert sandbox_user() == (1008, 1008)
 
 
 def test_sandbox_user_is_a_fixed_non_root_user_when_the_service_is_root(monkeypatch):
@@ -127,7 +128,7 @@ def test_sandbox_user_setting(monkeypatch):
     assert sandbox_user() == (2000, 3000)
 
 
-@pytest.mark.parametrize("value", ["0:0", "root", "1000", "1000:", "-1:5", "1000:abc"])
+@pytest.mark.parametrize("value", ["0:0", "0:1000", "1000:0", "root", "1000", "1000:", "-1:5", "1000:abc"])
 def test_sandbox_user_setting_rejects_root_and_names(monkeypatch, value):
     _non_root(monkeypatch, 0, 0)
     monkeypatch.setenv(sandbox.SANDBOX_USER_ENV, value)
@@ -148,12 +149,20 @@ def _assert_execution_options(options, uid, gid):
     assert options["read_only"] is True
     assert options["cap_drop"] == ["ALL"]
     assert options["security_opt"] == ["no-new-privileges"]
-    assert options["pids_limit"] == 128
-    assert options["tmpfs"] == {"/tmp": "rw,noexec,nosuid,size=128m,mode=1777"}
+    # The same values as the deployment execution container
+    # (codegen/app/deployment_validation.py).
+    assert options["pids_limit"] == 256
+    assert options["tmpfs"] == {"/tmp": "rw,noexec,nosuid,size=256m,mode=1777"}
     environment = options["environment"]
-    assert environment["HOME"] == "/tmp"
-    assert environment["XDG_CACHE_HOME"] == "/tmp/.cache"
-    assert environment["XDG_CONFIG_HOME"] == "/tmp/.config"
+    assert environment["HOME"] == "/runtime/home"
+    assert environment["XDG_CACHE_HOME"] == "/runtime/cache"
+    assert environment["TMPDIR"] == "/runtime/tmp"
+    assert environment["HF_HOME"] == "/runtime/huggingface"
+    assert environment["HF_HUB_CACHE"] == "/runtime/huggingface/hub"
+    runtime = [(host, mount) for host, mount in options["volumes"].items() if mount["bind"] == "/runtime"]
+    assert len(runtime) == 1 and runtime[0][1]["mode"] == "rw"
+    for name in ("home", "cache", "tmp", "huggingface"):
+        assert (Path(runtime[0][0]) / name).is_dir() or not Path(runtime[0][0]).exists()
 
 
 def test_pipeline_container_runs_as_the_sandbox_user(tmp_path, monkeypatch, fake_docker):
@@ -224,6 +233,8 @@ def test_node_container_runs_as_the_sandbox_user(tmp_path, monkeypatch, fake_doc
     assert options["mem_limit"] == "512m"
     assert options["nano_cpus"] == 1_000_000_000
     assert options["environment"]["INLUMEN_PARAM_THRESHOLD"] == "3"
+    # Relative paths land in the writable work folder.
+    assert options["working_dir"] == "/inlumen/runtime"
 
 
 def test_install_container_keeps_network_but_has_no_capabilities(tmp_path, monkeypatch, fake_docker):
@@ -275,13 +286,34 @@ def test_invalid_user_setting_makes_the_node_run_invalid(tmp_path, monkeypatch, 
     report = _run_node(_node_workspace(tmp_path), expected_outputs=[])
     assert report.status == "invalid"
     assert sandbox.SANDBOX_USER_ENV in report.errors[0]
-    assert "run" not in fake_docker.calls
+    assert "run" not in fake_docker.calls and "create" not in fake_docker.calls
+
+
+def test_invalid_user_setting_makes_the_pipeline_run_invalid(tmp_path, monkeypatch, fake_docker):
+    _non_root(monkeypatch, 1008, 1008)
+    monkeypatch.setenv(sandbox.SANDBOX_USER_ENV, "1000:abc")
+    with use_sandbox(DockerSandbox(workdir=str(tmp_path))):
+        report = validate_pipeline_program_with_docker(
+            pipeline_source="print('ok')\n", plan={"nodes": []}, requirements=[],
+            input_files=[], base_image="python:3.11-slim", timeout_seconds=30,
+            network_allowed=False,
+        )
+    assert report.status == "invalid"
+    assert report.errors[0].startswith("Sandbox configuration error:")
+    assert sandbox.SANDBOX_USER_ENV in report.errors[0]
+    assert "run" not in fake_docker.calls and "create" not in fake_docker.calls
 
 
 # --- Real Docker daemon -------------------------------------------------------
+#
+# These tests run in CI (CI=true, as on GitHub Actions, where the daemon runs on
+# Linux and the tests run as a non-root user) and when
+# INLUMEN_SANDBOX_DOCKER_TESTS=1. In CI a missing daemon is a failure, not a
+# skip. Elsewhere they are skipped.
 
+IN_CI = os.getenv("CI") == "true"
 docker_only = pytest.mark.skipif(
-    os.getenv("INLUMEN_SANDBOX_DOCKER_TESTS") != "1" and os.getenv("CI") != "true",
+    os.getenv("INLUMEN_SANDBOX_DOCKER_TESTS") != "1" and not IN_CI,
     reason="needs a Docker daemon and PyPI access; set INLUMEN_SANDBOX_DOCKER_TESTS=1",
 )
 
@@ -291,40 +323,78 @@ import six
 
 numbers = pathlib.Path("/inlumen/inputs/numbers.txt").read_text().split()
 pathlib.Path(os.path.expanduser("~/probe.txt")).write_text("home is writable")
+pathlib.Path("relative.txt").write_text("written with a relative path")
 result = {
     "uid": os.getuid(),
     "gid": os.getgid(),
     "home": os.environ["HOME"],
+    "cwd": os.getcwd(),
     "total": sum(int(value) for value in numbers),
     "six": six.__version__,
 }
 pathlib.Path("/inlumen/outputs/result.json").write_text(json.dumps(result))
 """
 
+# A 150 MB temporary file and 150 threads at once must work in a step run,
+# because they work in a deployment run (256 processes, disk-backed TMPDIR).
+RESOURCE_PROGRAM = """\
+import json, pathlib, tempfile, threading
+
+with tempfile.TemporaryFile() as handle:
+    chunk = b"x" * (1024 * 1024)
+    for _ in range(150):
+        handle.write(chunk)
+    handle.flush()
+    size = handle.tell()
+    location = tempfile.gettempdir()
+
+barrier = threading.Barrier(151)
+threads = [threading.Thread(target=barrier.wait) for _ in range(150)]
+for thread in threads:
+    thread.start()
+barrier.wait()
+for thread in threads:
+    thread.join()
+pathlib.Path("/inlumen/outputs/result.json").write_text(
+    json.dumps({"size": size, "tmpdir": location, "threads": len(threads)}))
+"""
+
 
 @pytest.fixture
-def docker_workdir(monkeypatch):
+def docker_client():
     docker = pytest.importorskip("docker")
-    # A folder the Docker daemon can bind-mount (Docker Desktop shares /tmp on macOS).
-    import tempfile
-    root = Path(tempfile.mkdtemp(prefix="inlumen-sandbox-test-",
-                                 dir=os.getenv("INLUMEN_SANDBOX_DOCKER_WORKDIR") or "/tmp"))
-    monkeypatch.delenv(sandbox.SANDBOX_USER_ENV, raising=False)
     try:
         client = docker.from_env()
         client.ping()
     except docker.errors.DockerException as exc:
+        if IN_CI:
+            pytest.fail(f"CI must run the real-Docker sandbox tests, but no daemon answers: {exc}")
         pytest.skip(f"no Docker daemon: {exc}")
-    before = {tag for image in client.images.list("inlumen-codegen-validation") for tag in image.tags}
+    yield client
+    client.close()
+
+
+@pytest.fixture
+def docker_workdir(monkeypatch, docker_client):
+    import shutil
+    import tempfile
+
+    # A folder the Docker daemon can bind-mount (Docker Desktop shares /tmp on macOS).
+    root = Path(tempfile.mkdtemp(prefix="inlumen-sandbox-test-",
+                                 dir=os.getenv("INLUMEN_SANDBOX_DOCKER_WORKDIR") or "/tmp"))
+    monkeypatch.delenv(sandbox.SANDBOX_USER_ENV, raising=False)
+    before = {tag for image in docker_client.images.list("inlumen-codegen-validation") for tag in image.tags}
     yield root
     # Remove only the dependency image this test built.
-    for image in client.images.list("inlumen-codegen-validation"):
+    for image in docker_client.images.list("inlumen-codegen-validation"):
         for tag in image.tags:
             if tag not in before:
-                client.images.remove(tag, force=True)
-    client.close()
-    import shutil
+                docker_client.images.remove(tag, force=True)
     shutil.rmtree(root, ignore_errors=True)
+
+
+def _json_output(name="result"):
+    return [ExpectedArtifact(name=name, filename=f"{name}.json", kind="json", format="json")]
 
 
 @docker_only
@@ -333,28 +403,41 @@ def test_real_docker_node_run_as_non_root_reads_input_and_writes_output(docker_w
     (workspace / "main.py").write_text(PROGRAM, encoding="utf-8")
     (workspace / "requirements.txt").write_text("six==1.16.0\n", encoding="utf-8")
     (workspace / "inputs" / "numbers.txt").write_text("1 2 3 4\n", encoding="utf-8")
-    report = _run_node(
-        workspace,
-        expected_outputs=[ExpectedArtifact(name="result", filename="result.json", kind="json", format="json")],
-    )
+    report = _run_node(workspace, expected_outputs=_json_output())
     assert report.status == "valid", report.errors
     result = json.loads((workspace / "outputs" / "result.json").read_text(encoding="utf-8"))
     uid, gid = sandbox_user()
     assert result["uid"] == uid != 0
     assert result["gid"] == gid
-    assert result["home"] == "/tmp"
+    assert result["home"] == "/runtime/home"
+    assert result["cwd"] == "/inlumen/runtime"
     assert result["total"] == 10
     assert result["six"] == "1.16.0"
+    # The relative path landed in the step's work folder.
+    assert (workspace / "runtime" / "relative.txt").is_file()
     # The service can read and remove what the container wrote.
     (workspace / "outputs" / "result.json").unlink()
+    (workspace / "runtime" / "relative.txt").unlink()
+
+
+@docker_only
+def test_real_docker_node_run_allows_a_large_temporary_file_and_many_threads(docker_workdir):
+    workspace = _node_workspace(docker_workdir)
+    (workspace / "main.py").write_text(RESOURCE_PROGRAM, encoding="utf-8")
+    report = _run_node(workspace, expected_outputs=_json_output())
+    assert report.status == "valid", report.errors
+    result = json.loads((workspace / "outputs" / "result.json").read_text(encoding="utf-8"))
+    assert result == {"size": 150 * 1024 * 1024, "tmpdir": "/runtime/tmp", "threads": 150}
 
 
 @docker_only
 def test_real_docker_pipeline_run_as_non_root(docker_workdir):
     source = (
-        "import os, pathlib, sys\n"
+        "import os, pathlib, sys, tempfile\n"
         "if os.getuid() == 0:\n"
         "    sys.exit('ran as root')\n"
+        "if tempfile.gettempdir() != '/runtime/tmp':\n"
+        "    sys.exit('TMPDIR is ' + tempfile.gettempdir())\n"
         "pathlib.Path(os.path.expanduser('~/probe.txt')).write_text('x')\n"
         "out = pathlib.Path(os.environ['INLUMEN_OUTPUT_DIR']) / 'nodes' / 'step'\n"
         "out.mkdir(parents=True)\n"
@@ -369,3 +452,56 @@ def test_real_docker_pipeline_run_as_non_root(docker_workdir):
     assert report.status == "valid", report.errors
     # The temporary workspace, with the container's files in it, was removed.
     assert list(docker_workdir.iterdir()) == []
+
+
+@docker_only
+def test_real_docker_tests_pass_with_the_service_running_as_root(docker_client, docker_workdir):
+    """Run the tests above inside a root container that holds the Docker socket.
+
+    This is the production setup: the codegen image has no USER, so the service
+    is root, hands each workspace to 65532:65532 and runs the containers as that
+    user. The workspace folder is bind-mounted at the same path, as in
+    production, so that the daemon finds it.
+    """
+    if os.getenv("INLUMEN_SANDBOX_INNER_RUN") == "1":
+        pytest.skip("already inside the root container")
+    package = Path(__file__).resolve().parents[1]
+    volumes = {
+        "/var/run/docker.sock": {"bind": "/var/run/docker.sock", "mode": "rw"},
+        str(docker_workdir): {"bind": str(docker_workdir), "mode": "rw"},
+    }
+    for name in ("src", "tests", "pyproject.toml", "README.md", "LICENSE"):
+        volumes[str(package / name)] = {"bind": f"/src/agents/{name}", "mode": "ro"}
+    script = (
+        "set -e; mkdir /tmp/agents; "
+        "cp -r /src/agents/src /src/agents/tests /src/agents/pyproject.toml "
+        "/src/agents/README.md /src/agents/LICENSE /tmp/agents/; "
+        "pip install -q --disable-pip-version-check --root-user-action=ignore "
+        "'/tmp/agents[codegen]' pytest; cd /tmp/agents; id -u; "
+        "python -m pytest -q -p no:cacheprovider tests/test_sandbox_containers.py -k real_docker"
+    )
+    try:
+        docker_client.images.get("python:3.11-slim")
+    except ImageNotFound:
+        docker_client.images.pull("python:3.11-slim")
+    container = docker_client.containers.run(
+        "python:3.11-slim",
+        command=["sh", "-c", script],
+        user="0:0",
+        detach=True,
+        volumes=volumes,
+        environment={
+            "INLUMEN_SANDBOX_DOCKER_TESTS": "1",
+            "INLUMEN_SANDBOX_INNER_RUN": "1",
+            "INLUMEN_SANDBOX_DOCKER_WORKDIR": str(docker_workdir),
+        },
+    )
+    try:
+        result = container.wait(timeout=900)
+        logs = container.logs().decode("utf-8", errors="replace")
+    finally:
+        container.remove(force=True)
+    assert result["StatusCode"] == 0, logs[-4000:]
+    lines = logs.splitlines()
+    assert "0" in lines, logs[-4000:]
+    assert any(line.startswith("3 passed") and "failed" not in line for line in lines), logs[-4000:]
