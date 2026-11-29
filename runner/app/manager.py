@@ -14,8 +14,10 @@ import hashlib
 import io
 import json
 import logging
+import random
 import re
 import tempfile
+import time
 import uuid
 import zipfile
 from copy import deepcopy
@@ -26,7 +28,7 @@ from typing import Any, Protocol
 from .artifacts import PipelineArtifactStore
 from .models import CreatePipelineRunRequest
 from .run_summaries import RunSummaryStore
-from .store import PipelineRunStore
+from .store import PipelineRunStore, RunRecordConflict
 from .leases import WorkerLeases
 
 logger = logging.getLogger(__name__)
@@ -34,6 +36,9 @@ logger = logging.getLogger(__name__)
 TERMINAL_STATUSES = {"succeeded", "partial", "failed", "cancelled"}
 ACTIVE_STATUSES = {"queued", "preparing", "running", "cancelling"}
 DEFAULT_MAX_OUTSTANDING_RUNS = 4
+# How often a change is read again and applied when another writer saved the
+# run in between (store.RunRecordConflict).
+SAVE_ATTEMPTS = 5
 # Dagster step start, success and failure lines for the assets of canvas nodes.
 NODE_EVENT_PATTERN = re.compile(
     r"-\s+(?P<node>node_[A-Za-z0-9_]+)\s+-\s+"
@@ -433,34 +438,39 @@ class PipelineRunManager:
         cancellation. When no task of this process runs the run, it is marked
         cancelled at once; otherwise the task finishes it.
         """
-        record = self.store.get(run_id, workspace_id)
+        def request_cancellation(record: dict[str, Any]) -> bool:
+            if record["status"] in TERMINAL_STATUSES:
+                return False
+            now = utc_now_iso()
+            record["status"] = "cancelling"
+            record["cancel_requested_at"] = record.get("cancel_requested_at") or now
+            record["updated_at"] = now
+            self._append_event(
+                record,
+                "run.cancellation_requested",
+                "cancelling",
+                "Dagster cancellation requested.",
+            )
+            return True
+
+        record = self._change_latest(run_id, request_cancellation, workspace_id)
         if record is None:
             return None
         if record["status"] in TERMINAL_STATUSES:
             return public_run_record(record)
-        now = utc_now_iso()
-        record["status"] = "cancelling"
-        record["cancel_requested_at"] = record.get("cancel_requested_at") or now
-        record["updated_at"] = now
-        self._append_event(
-            record,
-            "run.cancellation_requested",
-            "cancelling",
-            "Dagster cancellation requested.",
-        )
-        self.store.save(record)
         if self.executor is not None:
             try:
                 await self._executor_for(record).cancel(run_id)
             except Exception as exc:  # noqa: BLE001 - keep lifecycle cancellable.
-                latest = self.store.get(run_id) or record
-                self._append_event(
-                    latest,
-                    "run.cancellation_warning",
-                    "cancelling",
-                    f"Cancellation signal failed: {exc}",
-                )
-                self.store.save(latest)
+                warning = f"Cancellation signal failed: {exc}"
+
+                def add_warning(latest: dict[str, Any]) -> bool:
+                    self._append_event(
+                        latest, "run.cancellation_warning", "cancelling", warning
+                    )
+                    return True
+
+                self._change_latest(run_id, add_warning)
         if run_id not in self.tasks:
             self._finish_cancelled(self.store.get(run_id) or record)
         return public_run_record(self.store.get(run_id) or record)
@@ -556,7 +566,17 @@ class PipelineRunManager:
                 "failed",
                 "Active Dagster execution was cancelled during runner recovery.",
             )
-            self._save_terminal_record(record)
+            try:
+                self._save_terminal_record(record)
+            except RunRecordConflict:
+                # Another writer changed the run while this one waited for
+                # the executor; the next pass reads it again.
+                self.leases.release(record["run_id"], workspace)
+                logger.info(
+                    "Run %s changed during recovery; it is checked again later.",
+                    record["run_id"],
+                )
+                continue
             count += 1
         for record in self.store.list(limit=None):
             if record.get("status") in TERMINAL_STATUSES and not record.get(
@@ -995,7 +1015,15 @@ class PipelineRunManager:
                 record.get("run_id"),
                 exc_info=True,
             )
-        self.store.save(record)
+        try:
+            self.store.save(record)
+        except RunRecordConflict:
+            # Another writer saved the run first. The summary state is not
+            # kept; recovery reads the run again and retries the summary.
+            logger.info(
+                "Run %s changed before its summary state was saved.",
+                record.get("run_id"),
+            )
 
     @staticmethod
     def _summary_payload(record: dict[str, Any]) -> dict[str, Any]:
@@ -1119,20 +1147,50 @@ class PipelineRunManager:
 
     def _update_status(self, run_id: str, status: str, message: str) -> None:
         """Move an active run to a new status; a finished or cancelling run is left unchanged."""
-        record = self.store.get(run_id)
-        if (
-            record is None
-            or record.get("status") in TERMINAL_STATUSES
-            or record.get("status") == "cancelling"
-        ):
-            return
-        now = utc_now_iso()
-        record["status"] = status
-        record["updated_at"] = now
-        if status == "running" and not record.get("started_at"):
-            record["started_at"] = now
-        self._append_event(record, f"run.{status}", status, message)
-        self.store.save(record)
+
+        def change(record: dict[str, Any]) -> bool:
+            if (
+                record.get("status") in TERMINAL_STATUSES
+                or record.get("status") == "cancelling"
+            ):
+                return False
+            now = utc_now_iso()
+            record["status"] = status
+            record["updated_at"] = now
+            if status == "running" and not record.get("started_at"):
+                record["started_at"] = now
+            self._append_event(record, f"run.{status}", status, message)
+            return True
+
+        self._change_latest(run_id, change)
+
+    def _change_latest(
+        self,
+        run_id: str,
+        change: Any,
+        workspace_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Read a run, apply ``change`` to it and save it; return the record, or None.
+
+        ``change`` edits the record in place and returns False when nothing is
+        to be saved. When another writer saved the run in between, the run is
+        read again and ``change`` applied to the new copy, up to
+        SAVE_ATTEMPTS times; after that RunRecordConflict is raised.
+        """
+        for attempt in range(SAVE_ATTEMPTS):
+            record = self.store.get(run_id, workspace_id)
+            if record is None or not change(record):
+                return record
+            try:
+                self.store.save(record)
+                return record
+            except RunRecordConflict:
+                if attempt + 1 == SAVE_ATTEMPTS:
+                    raise
+                # A short random pause, so that two writers that keep
+                # meeting do not stay in step.
+                time.sleep(random.uniform(0, 0.005 * (attempt + 1)))
+        return None
 
     def _finish_cancelled(self, record: dict[str, Any]) -> None:
         now = utc_now_iso()

@@ -7,7 +7,13 @@ GitHub.
 
 ## Unreleased
 
-Nothing yet after 1.0.0.
+- **Code generation.** When the sandbox base image is missing and its pull
+  fails, the validation report names the image and the registry's error,
+  instead of "No such image". A failed pull is tried once more (#294).
+- **Runner.** Run records have a revision number. A save based on an older
+  copy of a run no longer overwrites a newer one: the runner reads the run
+  again and applies its change, or reports a conflict. Existing databases
+  get the new column when the runner starts (#295).
 
 ## 1.0.0 — 2026-11-29
 

@@ -306,6 +306,134 @@ def test_invalid_user_setting_makes_the_pipeline_run_invalid(tmp_path, monkeypat
     assert "run" not in fake_docker.calls and "create" not in fake_docker.calls
 
 
+# --- Pull of a missing base image (issue #294) --------------------------------
+
+RATE_LIMIT_EVENTS = [
+    {"status": "Pulling from library/python"},
+    {"error": "toomanyrequests", "errorDetail": {"message": "toomanyrequests: rate limit"}},
+]
+
+
+class ScriptedPullApi:
+    """Low-level API whose pulls return the given event lists, one per pull."""
+
+    def __init__(self, images, outcomes):
+        self.images = images
+        self.outcomes = list(outcomes)
+        self.pulls = []
+
+    def pull(self, repository, tag=None, stream=False, decode=False):
+        assert stream and decode
+        self.pulls.append((repository, tag))
+        events = self.outcomes.pop(0)
+        if not any("error" in event for event in events):
+            self.images.missing = ()
+        return iter(events)
+
+
+class PullClient(FakeClient):
+    def __init__(self, outcomes, missing=("python:3.11-slim",)):
+        super().__init__(missing=missing)
+        self.api = ScriptedPullApi(self.images, outcomes)
+        self.images.pull = self._high_level_pull
+
+    def _high_level_pull(self, name):
+        raise AssertionError("images.pull hides pull errors and must not be used")
+
+
+def test_present_base_image_is_not_pulled():
+    client = PullClient(outcomes=[], missing=())
+    assert isinstance(sandbox._ensure_base_image(client, "python:3.11-slim"), FakeImage)
+    assert client.api.pulls == []
+
+
+def test_missing_base_image_is_pulled_once():
+    client = PullClient(outcomes=[[{"status": "Downloaded newer image"}]])
+    assert isinstance(sandbox._ensure_base_image(client, "python:3.11-slim"), FakeImage)
+    assert client.api.pulls == [("python", "3.11-slim")]
+
+
+def test_failed_pull_is_tried_again():
+    client = PullClient(outcomes=[RATE_LIMIT_EVENTS, [{"status": "Downloaded newer image"}]])
+    assert isinstance(sandbox._ensure_base_image(client, "python:3.11-slim"), FakeImage)
+    assert len(client.api.pulls) == 2
+
+
+def test_failed_pull_names_the_image_and_the_registry_error():
+    client = PullClient(outcomes=[RATE_LIMIT_EVENTS, RATE_LIMIT_EVENTS])
+    with pytest.raises(sandbox.SandboxImagePullError) as raised:
+        sandbox._ensure_base_image(client, "python:3.11-slim")
+    message = str(raised.value)
+    assert "python:3.11-slim" in message
+    assert "attempt 1: toomanyrequests: rate limit" in message
+    assert "attempt 2: toomanyrequests: rate limit" in message
+    assert "No such image" not in message
+
+
+def test_api_error_of_the_pull_is_reported():
+    client = PullClient(outcomes=[], missing=("registry.example:5000/python",))
+
+    def refuse(repository, tag=None, stream=False, decode=False):
+        raise APIError("500 Server Error: registry unreachable")
+
+    client.api.pull = refuse
+    with pytest.raises(sandbox.SandboxImagePullError, match="registry unreachable"):
+        sandbox._ensure_base_image(client, "registry.example:5000/python")
+
+
+def test_pull_without_error_but_without_image_is_reported():
+    client = PullClient(outcomes=[[{"status": "done"}], [{"status": "done"}]])
+    client.api.pull = lambda repository, tag=None, stream=False, decode=False: iter([{"status": "done"}])
+    with pytest.raises(sandbox.SandboxImagePullError, match="image is not there"):
+        sandbox._ensure_base_image(client, "python:3.11-slim")
+
+
+def test_pipeline_report_states_the_failed_pull(tmp_path, monkeypatch):
+    _non_root(monkeypatch)
+    monkeypatch.delenv(sandbox.SANDBOX_USER_ENV, raising=False)
+    client = PullClient(outcomes=[RATE_LIMIT_EVENTS, RATE_LIMIT_EVENTS])
+    monkeypatch.setattr(sandbox.docker, "from_env", lambda: client)
+    with use_sandbox(DockerSandbox(workdir=str(tmp_path))):
+        report = validate_pipeline_program_with_docker(
+            pipeline_source="print('ok')\n", plan={"nodes": []}, requirements=[],
+            input_files=[], base_image="python:3.11-slim", timeout_seconds=30,
+            network_allowed=False,
+        )
+    assert report.status == "invalid"
+    assert "Could not pull the sandbox base image python:3.11-slim" in report.errors[0]
+    assert "toomanyrequests: rate limit" in report.errors[0]
+    assert "run" not in client.calls
+
+
+def test_node_report_states_the_failed_pull_before_installing(tmp_path, monkeypatch):
+    _non_root(monkeypatch)
+    monkeypatch.delenv(sandbox.SANDBOX_USER_ENV, raising=False)
+    client = PullClient(
+        outcomes=[RATE_LIMIT_EVENTS, RATE_LIMIT_EVENTS],
+        missing=("python:3.11-slim", "inlumen-codegen-validation:deps-"),
+    )
+    monkeypatch.setattr(sandbox.docker, "from_env", lambda: client)
+    workspace = _node_workspace(tmp_path)
+    (workspace / "requirements.txt").write_text("six==1.16.0\n", encoding="utf-8")
+    report = _run_node(workspace, expected_outputs=[])
+    assert report.status == "invalid"
+    assert "Could not pull the sandbox base image python:3.11-slim" in report.errors[0]
+    assert "create" not in client.calls
+
+
+def test_dependency_check_states_the_failed_pull(monkeypatch):
+    monkeypatch.setenv(sandbox.DOCKER_VALIDATION_ENV, "true")
+    client = PullClient(outcomes=[RATE_LIMIT_EVENTS, RATE_LIMIT_EVENTS])
+    client.ping = lambda: True
+    monkeypatch.setattr(sandbox.docker, "from_env", lambda: client)
+    report = sandbox.validate_pipeline_dependencies_with_docker(
+        requirements=["six==1.16.0"], base_image="python:3.11-slim"
+    )
+    assert report.status == "invalid"
+    assert "Could not pull the sandbox base image python:3.11-slim" in report.errors[0]
+    assert "toomanyrequests: rate limit" in report.errors[0]
+
+
 # --- Real Docker daemon -------------------------------------------------------
 #
 # These tests run in CI (CI=true, as on GitHub Actions, where the daemon runs on
@@ -366,9 +494,11 @@ pathlib.Path("/inlumen/outputs/result.json").write_text(
 # so the first test that needs it would pull it through the sandbox code.
 # docker-py's ``images.pull`` reads the pull progress stream and ignores any
 # error in it, then looks the image up, so a failed pull (a registry or
-# network error) reaches the test as "404 ... No such image". The fixture
-# ``docker_base_image`` pulls the image once per session and reports the
-# registry's own error message instead.
+# network error) would reach the test as "404 ... No such image". The sandbox
+# code now reads the stream itself (``_ensure_base_image``, issue #294). The
+# fixture ``docker_base_image`` still pulls the image once per session, with
+# pauses between attempts, and turns a registry problem into a clear failure
+# or skip instead of a failed test result.
 BASE_IMAGE = "python:3.11-slim"
 BASE_IMAGE_PULL_ATTEMPTS = 3
 

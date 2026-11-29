@@ -4,6 +4,11 @@ Each run is one JSON document in ``pipeline_runs``, keyed by workspace and run
 id; manager.PipelineRunManager is its only user. Large payloads are kept by
 artifacts.PipelineArtifactStore. Writes go through ``leases.durable_write`` so
 that deletion markers and saves of other runner replicas do not interleave.
+
+Each row has a ``revision`` counter. ``get`` puts it on the record as
+``_revision``, and ``save`` writes only when the stored revision is still the
+one the record was read with; otherwise it raises ``RunRecordConflict``, so a
+save based on an old copy cannot overwrite a newer one.
 """
 from __future__ import annotations
 
@@ -13,12 +18,21 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.pool import StaticPool
 
 from .leases import durable_write
 
 LOCAL_WORKSPACE_ID = "local-workspace"
+REVISION_KEY = "_revision"
+
+
+class RunRecordConflict(RuntimeError):
+    """A save was based on an older revision of the run record than the stored one.
+
+    Another writer (for example a second runner replica) saved the run after
+    this copy was read. Read the run again, apply the change, and save again.
+    """
 
 
 def _database_url(value: str) -> str:
@@ -58,6 +72,11 @@ class PipelineRunStore:
         )
         self._engine = create_engine(url, **options)
         with self._engine.begin() as connection:
+            if connection.dialect.name == "postgresql":
+                # Replicas that start together set up the tables one at a
+                # time; CREATE TABLE IF NOT EXISTS and ALTER TABLE can fail
+                # when two run at once.
+                connection.execute(text("SELECT pg_advisory_xact_lock(1749926003)"))
             connection.execute(text('CREATE TABLE IF NOT EXISTS pipeline_runs_deleted (workspace_id TEXT NOT NULL, run_id TEXT NOT NULL, PRIMARY KEY(workspace_id,run_id))'))
             connection.execute(
                 text("""
@@ -70,11 +89,13 @@ class PipelineRunStore:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     record_json TEXT NOT NULL,
+                    revision INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (workspace_id, run_id),
                     UNIQUE (workspace_id, idempotency_key)
                 )
             """)
             )
+            self._add_revision_column(connection)
             connection.execute(
                 text("""
                 CREATE INDEX IF NOT EXISTS pipeline_runs_updated_idx
@@ -92,46 +113,107 @@ class PipelineRunStore:
     def _workspace(record: dict[str, Any] | None = None) -> str:
         return str((record or {}).get("workspace_id") or LOCAL_WORKSPACE_ID)
 
-    def save(self, record: dict[str, Any]) -> None:
-        """Insert or replace a run record; does nothing for a run that ``clear`` deleted.
+    @staticmethod
+    def _add_revision_column(connection: Any) -> None:
+        """Add ``revision`` to a ``pipeline_runs`` table made before it existed.
 
+        Rows that were there before get revision 0, the same value that a
+        record without ``_revision`` counts as in ``save``.
+        """
+        if connection.dialect.name == "postgresql":
+            connection.execute(
+                text(
+                    "ALTER TABLE pipeline_runs ADD COLUMN IF NOT EXISTS "
+                    "revision INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+            return
+        columns = {
+            column["name"] for column in inspect(connection).get_columns("pipeline_runs")
+        }
+        if "revision" not in columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE pipeline_runs ADD COLUMN "
+                    "revision INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+
+    def save(self, record: dict[str, Any]) -> None:
+        """Insert or update a run record; does nothing for a run that ``clear`` deleted.
+
+        An existing run is updated only when its stored revision equals the
+        record's ``_revision`` (a record without it counts as revision 0).
+        On success the new revision is set on the given dict, so the same
+        dict can be saved again. When another writer saved the run after this
+        copy was read, nothing is written and ``RunRecordConflict`` is raised.
         ``workspace_id`` is filled in on the given dict when it is missing.
         """
         workspace_id = self._workspace(record)
         record["workspace_id"] = workspace_id
-        encoded = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+        expected = int(record.get(REVISION_KEY) or 0)
+        stored = {key: value for key, value in record.items() if key != REVISION_KEY}
+        encoded = json.dumps(stored, ensure_ascii=False, separators=(",", ":"))
+        values = {
+            "workspace_id": workspace_id,
+            "run_id": record["run_id"],
+            "idempotency_key": record.get("_idempotency_key"),
+            "snapshot_sha256": record["snapshot"]["graph_sha256"],
+            "status": record["status"],
+            "created_at": record["created_at"],
+            "updated_at": record["updated_at"],
+            "record_json": encoded,
+        }
         with self._lock, durable_write(self._engine) as connection:
             if connection.execute(text('SELECT 1 FROM pipeline_runs_deleted WHERE workspace_id=:workspace AND run_id=:run'),
                                   {'workspace': workspace_id, 'run': record['run_id']}).first():
                 return
-            connection.execute(
-                text("""
-                INSERT INTO pipeline_runs (
-                    workspace_id, run_id, idempotency_key, snapshot_sha256,
-                    status, created_at, updated_at, record_json
-                ) VALUES (
-                    :workspace_id, :run_id, :idempotency_key, :snapshot_sha256,
-                    :status, :created_at, :updated_at, :record_json
+            current = connection.execute(
+                text(
+                    "SELECT revision FROM pipeline_runs "
+                    "WHERE workspace_id = :workspace_id AND run_id = :run_id"
+                ),
+                {"workspace_id": workspace_id, "run_id": record["run_id"]},
+            ).first()
+            if current is None:
+                connection.execute(
+                    text("""
+                    INSERT INTO pipeline_runs (
+                        workspace_id, run_id, idempotency_key, snapshot_sha256,
+                        status, created_at, updated_at, record_json, revision
+                    ) VALUES (
+                        :workspace_id, :run_id, :idempotency_key, :snapshot_sha256,
+                        :status, :created_at, :updated_at, :record_json, 1
+                    )
+                """),
+                    values,
                 )
-                ON CONFLICT(workspace_id, run_id) DO UPDATE SET
-                    idempotency_key = excluded.idempotency_key,
-                    snapshot_sha256 = excluded.snapshot_sha256,
-                    status = excluded.status,
-                    created_at = excluded.created_at,
-                    updated_at = excluded.updated_at,
-                    record_json = excluded.record_json
+                record[REVISION_KEY] = 1
+                return
+            # durable_write lets one writer at a time in, so the revision read
+            # above cannot change before this update; the condition on
+            # revision keeps the check in the statement itself as well.
+            updated = connection.execute(
+                text("""
+                UPDATE pipeline_runs SET
+                    idempotency_key = :idempotency_key,
+                    snapshot_sha256 = :snapshot_sha256,
+                    status = :status,
+                    created_at = :created_at,
+                    updated_at = :updated_at,
+                    record_json = :record_json,
+                    revision = revision + 1
+                WHERE workspace_id = :workspace_id AND run_id = :run_id
+                    AND revision = :expected
             """),
-                {
-                    "workspace_id": workspace_id,
-                    "run_id": record["run_id"],
-                    "idempotency_key": record.get("_idempotency_key"),
-                    "snapshot_sha256": record["snapshot"]["graph_sha256"],
-                    "status": record["status"],
-                    "created_at": record["created_at"],
-                    "updated_at": record["updated_at"],
-                    "record_json": encoded,
-                },
+                {**values, "expected": expected},
             )
+            if updated.rowcount != 1:
+                raise RunRecordConflict(
+                    f"Run {record['run_id']} was saved by another writer "
+                    f"(stored revision {int(current[0])}, this copy has {expected})."
+                )
+            record[REVISION_KEY] = expected + 1
 
     def get(
         self, run_id: str, workspace_id: str | None = None
@@ -140,7 +222,8 @@ class PipelineRunStore:
 
         Without ``workspace_id`` a run of any workspace matches; the runner's
         own background tasks look up runs this way. The record is a new copy
-        each time; changes reach the database only through ``save``.
+        each time, with the stored revision as ``_revision``; changes reach
+        the database only through ``save``.
         """
         where = "run_id = :run_id"
         parameters: dict[str, Any] = {"run_id": run_id}
@@ -149,7 +232,7 @@ class PipelineRunStore:
             parameters["workspace_id"] = workspace_id
         with self._lock, self._engine.connect() as connection:
             row = connection.execute(
-                text(f"SELECT record_json FROM pipeline_runs WHERE {where}"), parameters
+                text(f"SELECT record_json, revision FROM pipeline_runs WHERE {where}"), parameters
             ).first()
         return self._decode(row)
 
@@ -159,7 +242,7 @@ class PipelineRunStore:
         with self._lock, self._engine.connect() as connection:
             row = connection.execute(
                 text("""
-                SELECT record_json FROM pipeline_runs
+                SELECT record_json, revision FROM pipeline_runs
                 WHERE workspace_id = :workspace_id AND idempotency_key = :key
             """),
                 {"workspace_id": workspace_id, "key": key},
@@ -213,7 +296,7 @@ class PipelineRunStore:
         with self._lock, self._engine.connect() as connection:
             rows = connection.execute(
                 text(f"""
-                SELECT record_json FROM pipeline_runs
+                SELECT record_json, revision FROM pipeline_runs
                 {where}
                 ORDER BY updated_at DESC, created_at DESC
                 {limit_clause}
@@ -247,4 +330,8 @@ class PipelineRunStore:
         if row is None:
             return None
         payload = json.loads(str(row[0]))
-        return deepcopy(payload) if isinstance(payload, dict) else None
+        if not isinstance(payload, dict):
+            return None
+        record = deepcopy(payload)
+        record[REVISION_KEY] = int(row[1] or 0)
+        return record

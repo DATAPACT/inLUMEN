@@ -8,6 +8,29 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
+def check_runner_revisions(store, other, workspace):
+    """Two runner stores save one run: a save based on an old copy must fail."""
+    from app.store import RunRecordConflict
+    record = {'run_id': 'revision-run', 'workspace_id': workspace, 'status': 'running',
+              'snapshot': {'graph_sha256': 'sha256:' + 'a' * 64},
+              'created_at': '2026-11-29', 'updated_at': '2026-11-29'}
+    store.save(record)
+    first, second = store.get('revision-run', workspace), other.get('revision-run', workspace)
+    first['status'] = 'cancelling'
+    store.save(first)
+    second['progress'] = {'phase': 'running_pipeline'}
+    try:
+        other.save(second)
+    except RunRecordConflict:
+        pass
+    else:
+        raise AssertionError('a save based on an old copy overwrote a newer one')
+    stored = other.get('revision-run', workspace)
+    assert stored['status'] == 'cancelling' and 'progress' not in stored, stored
+    assert stored['_revision'] == 2, stored
+    store.clear(workspace)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('component', choices=['runner', 'codegen'])
@@ -39,7 +62,11 @@ def main():
         store.clear(workspace)
         other.save({**record, 'status': 'succeeded'})
         assert other.get(run_id, workspace) is None
-        print(f'{args.component}: concurrent ownership, shared quotas and deletion tombstones passed')
+        checked = 'concurrent ownership, shared quotas and deletion tombstones'
+        if args.component == 'runner':
+            check_runner_revisions(store, other, workspace)
+            checked += ', revision check of saves'
+        print(f'{args.component}: {checked} passed')
     finally:
         for worker in workers:
             worker.release(run_id, workspace)
