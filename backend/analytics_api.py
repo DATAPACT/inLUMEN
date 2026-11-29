@@ -62,7 +62,7 @@ app = Flask(__name__)
 LOGGER = logging.getLogger(__name__)
 
 app.register_blueprint(create_chat_blueprint())
-from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, UpstreamRejected, upstream_detail
+from flask_setup import configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, LIBRARY_VALUE_ERRORS, library_error_response, UpstreamRejected, upstream_detail
 install_request_observability(app)
 
 CODEGEN_SERVICE_URL = os.getenv(
@@ -315,6 +315,8 @@ def agentic_generate_dockerfiles():
         )
         response_payload = parsed.model_dump() if hasattr(parsed, "model_dump") else parsed.dict()
         return jsonify(response_payload), 200
+    except LIBRARY_VALUE_ERRORS as exc:
+        return library_error_response(exc, 400)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
@@ -343,6 +345,8 @@ def agentic_generate_yaml():
         resp = make_response(yaml_text, 200)
         resp.headers["Content-Type"] = "application/x-yaml; charset=utf-8"
         return resp
+    except LIBRARY_VALUE_ERRORS as exc:
+        return library_error_response(exc, 400)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
@@ -380,6 +384,8 @@ def agentic_generate_dagster():
                 },
             }
         ), 200
+    except LIBRARY_VALUE_ERRORS as exc:
+        return library_error_response(exc, 400)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
@@ -563,6 +569,8 @@ def agentic_generate_deployment_bundle():
                 },
             }
         ), 422
+    except LIBRARY_VALUE_ERRORS as exc:
+        return library_error_response(exc, 400)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
@@ -621,6 +629,8 @@ def agentic_generate_version_yamls():
             })
 
         return jsonify({"versions": generated_versions}), 200
+    except LIBRARY_VALUE_ERRORS as exc:
+        return library_error_response(exc, 400)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
@@ -662,6 +672,8 @@ def agentic_pipeline_editor():
         return jsonify({"error": "Invalid turn_id"}), 400
     try:
         llm_config = llm_config_from_payload(payload)
+    except LIBRARY_VALUE_ERRORS as exc:
+        return library_error_response(exc, 400)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 

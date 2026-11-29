@@ -69,7 +69,7 @@ NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD = get_neo4j_settings()
 graph_data = []
 
 app = Flask(__name__)
-from flask_setup import UpstreamRejected, configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, mask_credentials
+from flask_setup import UpstreamRejected, configure_logging, install_cors, install_error_handlers, install_request_observability, internal_error_response, LIBRARY_VALUE_ERRORS, library_error_response, mask_credentials
 install_request_observability(app)
 # Registered before graph_revision_headers, so that it runs after that hook
 # (Flask runs after_request hooks in reverse order). The 409 response that
@@ -100,8 +100,9 @@ from workspaces.workspace_queries import (
 def _validate_workspace_cypher(query: str) -> None:
     """Reject raw Cypher that can address nodes outside an owned label.
 
-    The LLM query endpoint is the only caller that accepts Cypher text from a
-    request. Variables may be reused without a label after they were bound to
+    The only caller is neo4j_run_query, which accepts Cypher text only from
+    in-process callers that pass INTERNAL_QUERY_CAPABILITY (graph_client, for
+    the pipeline agent's fixed queries); other requests get 403. Variables may be reused without a label after they were bound to
     a workspace-owned label, but every independently introduced node must use
     one of the platform labels that `_scope_cypher` namespaces.
     """
@@ -1963,6 +1964,8 @@ def neo4j_replace_task_packages():
                 """, id=node_id, artifact=json.dumps(item["artifact"])).consume()
             _record_provenance_event(session, "task_packages_imported", "manual", "Imported validated Task packages.", {"node_ids": [p["node_id"] for p in packages]})
         return jsonify({"imported": len(packages), "packages": packages}), 200
+    except LIBRARY_VALUE_ERRORS as exc:
+        return library_error_response(exc, 422)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 422
     except Exception as exc:

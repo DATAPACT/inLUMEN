@@ -10,10 +10,11 @@ from inlumen.contracts.pipeline_graph_validation import validate_pipeline_graph
 from inlumen.contracts.plugins import CallablePluginSource, use_plugin_source
 
 SECRET_TEXT = "connection to registry-db:5432 failed for user plugin-admin"
+REGISTRY_URL = "postgresql://plugin-admin:registry-password@registry-db:5432/plugins"
 
 
 def _failing_get(_plugin_id):
-    raise RuntimeError(SECRET_TEXT)
+    raise RuntimeError(f"{SECRET_TEXT} ({REGISTRY_URL})")
 
 
 def test_registry_outage_warning_has_no_exception_text(caplog):
@@ -38,3 +39,6 @@ def test_registry_outage_warning_has_no_exception_text(caplog):
     }]
     assert SECRET_TEXT not in str(report)
     assert SECRET_TEXT in caplog.text
+    assert "RuntimeError" in caplog.text and "_failing_get" in caplog.text
+    assert "registry-password" not in caplog.text
+    assert "postgresql://***:***@registry-db:5432/plugins" in caplog.text

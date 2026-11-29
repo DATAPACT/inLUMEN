@@ -17,7 +17,7 @@ from export.deployment_artifacts import extract_pipeline_steps
 from graph.graph_client import dispatch_graph_request, fetch_pipeline_graph
 from storage.minio_gateway import get_minio_client
 from export.runtime_environment import runtime_environment_from_files
-from flask_setup import internal_error_response
+from flask_setup import LIBRARY_VALUE_ERRORS, internal_error_response, library_error_response
 from workspaces.workspace_store import WORKSPACE_HEADER
 from workspaces.workspace_storage import node_bucket_name
 
@@ -172,6 +172,8 @@ def create_generator_blueprint(
                     ]),
                 }
             return jsonify(payload), 200
+        except LIBRARY_VALUE_ERRORS as exc:
+            return library_error_response(exc, 422)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 422
         except Exception as exc:

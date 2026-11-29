@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import traceback
 from collections import defaultdict, deque
 from typing import Any
 
@@ -31,6 +32,9 @@ from .port_types import check_connection, effective_port_type, infer_output_type
 from .step_types import normalize_step_type
 
 LOGGER = logging.getLogger(__name__)
+# scheme://user:password@ in a URL; masked in the log as in the backend's
+# flask_setup.mask_credentials.
+_URL_CREDENTIALS = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^\s/@:]+:[^\s/@]+@")
 
 # The public names of this module, see the Stability section of the README.
 __all__ = [
@@ -56,10 +60,16 @@ def _plugin_configuration_error(
         manifest = plugin_manifest_for_template(template_label)
     except PluginNotInstalled as exc:
         return "plugin-not-installed", str(exc), "error"
-    except Exception:  # registry outage must not hide the rest of the graph
+    except Exception as exc:  # registry outage must not hide the rest of the graph
         # The report reaches the user and the design agent; the exception text
-        # (which can name the registry database) goes to the log only.
-        LOGGER.warning("Plugin registry lookup failed for %r.", template_label, exc_info=True)
+        # (which can name the registry database) goes to the log only, with
+        # URL credentials masked.
+        trace = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+        LOGGER.warning(
+            "Plugin registry lookup failed for %r:\n%s",
+            template_label,
+            _URL_CREDENTIALS.sub(r"\1***:***@", trace),
+        )
         return "plugin-registry-unavailable", "Plugin registry is unavailable.", "warning"
     if manifest is None:
         return None

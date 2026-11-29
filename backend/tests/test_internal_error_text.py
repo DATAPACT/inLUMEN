@@ -52,6 +52,35 @@ def test_analytics_validation_message_is_kept():
     assert response.get_json() == {"error": "graph is required"}
 
 
+def _pydantic_error(text):
+    import pydantic
+
+    try:
+        pydantic.TypeAdapter(int).validate_python(text)
+    except pydantic.ValidationError as exc:
+        return exc
+    raise AssertionError("no validation error")
+
+
+@pytest.mark.parametrize("make_error", [
+    lambda: __import__("requests").exceptions.MissingSchema(f"Invalid URL '{SECRET_TEXT}': No scheme supplied"),
+    lambda: __import__("requests").exceptions.InvalidURL(f"Failed to parse: http://{SECRET_TEXT}"),
+    lambda: _pydantic_error(SECRET_TEXT),
+])
+def test_analytics_library_value_error_gets_a_fixed_400(local_mode, make_error):
+    # These library classes are ValueErrors; their text is not written for the user.
+    import analytics_api
+
+    error = make_error()
+    assert isinstance(error, ValueError)
+    with patch.object(analytics_api, "_pipeline_graph_from_payload_or_backend", side_effect=error):
+        response = analytics_api.app.test_client().post("/agentic_generate_dockerfiles", json={}, headers=HEADERS)
+
+    body = _assert_hidden(response, 400, "The request could not be processed.")
+    assert body["code"] == "invalid_request"
+    assert "db-admin" in local_mode.call_args.args[0]  # pydantic shortens long input values
+
+
 def test_graph_route_hides_the_exception_text():
     import graph.neo4j_api as neo4j_api
 
@@ -229,4 +258,6 @@ def test_generation_run_report_warning_hides_the_exception_text():
 
     assert report["warnings"] == ["w0", "Failed to persist generation run report."]
     assert SECRET_TEXT not in str(report)
-    assert SECRET_TEXT in str(warning.call_args)
+    logged = warning.call_args.args[1]
+    assert SECRET_TEXT in logged
+    assert "RuntimeError" in logged and "Traceback" in logged
