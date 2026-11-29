@@ -2846,21 +2846,27 @@ def workspace_clear_all():
     A ConversationError (409 by default, for example while a chat request is
     still pending) or an unavailable conversation store (503) raised while
     ``clear_guard`` is entered stops the reset before anything is cleared. A
-    SQLAlchemyError from ``clear_locked`` or from the commit when the guard
-    exits comes after other parts were cleared; the 503 answer then names
-    them in ``details.cleared`` (graph, files, runs, agent_state,
-    generation_history, node_secrets) and the conversations stay. The order
-    of the steps is not changed. See ``_clear_workspace_stores``.
+    SQLAlchemyError from a later database step (agent state, conversations,
+    generation history, node secrets, or the commit of the conversation delete
+    when the guard exits) comes after other parts were cleared; the 503 answer
+    then names the step that failed in ``details.failed_step`` and the parts
+    already cleared in ``details.cleared`` (graph, files, runs, agent_state,
+    generation_history, node_secrets). The order of the steps is not changed.
+    See ``_clear_workspace_stores``.
     """
     if request.method == "OPTIONS":
         return _preflight_response()
 
     payload = _request_json()
     cleared: list[str] = []
+    progress = {"step": "conversations"}
     try:
         chat_store = conversation_store()
         with chat_store.clear_guard(current_principal().workspace_id) as connection:
-            return _clear_workspace_stores(payload, chat_store, connection, cleared)
+            response = _clear_workspace_stores(payload, chat_store, connection, cleared, progress)
+            # Leaving the guard commits the conversation delete.
+            progress["step"] = "conversations"
+        return response
     except ConversationError as exc:
         return _json_error(exc.status, str(exc), {"cleared": cleared} if cleared else None)
     except SQLAlchemyError as exc:
@@ -2873,18 +2879,21 @@ def workspace_clear_all():
             )
         return _json_error(
             503,
-            "Conversation history could not be cleared. These parts of the workspace were already cleared: "
+            "The workspace reset stopped because the "
+            + progress["step"].replace("_", " ")
+            + " could not be cleared. These parts of the workspace were already cleared: "
             + ", ".join(cleared)
             + ". Run the reset again when the database is available.",
-            {"cleared": cleared, "request_id": request_id},
+            {"cleared": cleared, "failed_step": progress["step"], "request_id": request_id},
         )
 
 
-def _clear_workspace_stores(payload, chat_store, connection, cleared):
+def _clear_workspace_stores(payload, chat_store, connection, cleared, progress):
     """Clear graph, files, runs, chat state, codegen history and node secrets.
 
-    Appends the name of each part to ``cleared`` once it is cleared, so that
-    ``workspace_clear_all`` can say what a later failure left behind.
+    Appends the name of each part to ``cleared`` once it is cleared and sets
+    ``progress["step"]`` before each database step, so that
+    ``workspace_clear_all`` can say which step failed and what was cleared.
 
     Called by ``workspace_clear_all`` inside the conversation clear guard. A
     failed graph clear is returned as is and stops the reset. When file or run
@@ -2932,16 +2941,20 @@ def _clear_workspace_stores(payload, chat_store, connection, cleared):
             run_cleanup["request_id"] = log_exception(exc, exc.status_code)
         run_cleanup_ok = False
 
+    progress["step"] = "agent_state"
     chat_reset = clear_workspace_chat_states() > 0
     cleared.append("agent_state")
+    progress["step"] = "conversations"
     # The conversation rows are deleted here but only committed when the
     # guard exits, so they are not added to ``cleared``.
     chat_reset = chat_store.clear_locked(connection, current_principal().workspace_id) > 0 or chat_reset
     if session_id:
         clear_state_from_disk(session_id)
         chat_reset = True
+    progress["step"] = "generation_history"
     generation_cleanup = _clear_codegen_run_history()
     cleared.append("generation_history")
+    progress["step"] = "node_secrets"
     secrets_cleared = clear_node_secrets()
     cleared.append("node_secrets")
 

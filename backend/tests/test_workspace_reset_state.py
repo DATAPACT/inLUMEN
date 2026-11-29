@@ -34,14 +34,14 @@ class _Store:
         return 0
 
 
-def _reset(store):
+def _reset(store, secrets_error=None):
     with patch.dict(os.environ, {"AUTH_ENABLED": "false", "APP_ENV": "development"}), \
             patch.object(inlumen_api, "conversation_store", return_value=store), \
             patch.object(inlumen_api, "_proxy", return_value=_ok(b'{"status": "cleared"}')) as proxy, \
             patch.object(inlumen_api, "runner_request", return_value={"deleted": 0}), \
             patch.object(inlumen_api, "clear_workspace_chat_states", return_value=0), \
             patch.object(inlumen_api, "_clear_codegen_run_history", return_value={}), \
-            patch.object(inlumen_api, "clear_node_secrets", return_value=0):
+            patch.object(inlumen_api, "clear_node_secrets", return_value=0, side_effect=secrets_error):
         response = inlumen_api.app.test_client().post("/api/workspace/clear-all", json={})
     return response, proxy
 
@@ -63,5 +63,19 @@ def test_failure_after_the_graph_was_cleared_names_what_was_cleared():
     body = response.get_json()
     assert "already cleared" in body["error"]
     assert body["details"]["cleared"] == ["graph", "files", "runs", "agent_state"]
+    assert body["details"]["failed_step"] == "conversations"
+    assert "conversations could not be cleared" in body["error"]
     assert "db-internal" not in response.get_data(as_text=True)
     assert proxy.called
+
+
+def test_a_failed_secret_delete_is_named_as_the_failed_step():
+    error = OperationalError("DELETE", {}, Exception("db-internal:5432 refused"))
+    response, _ = _reset(_Store(), secrets_error=error)
+
+    assert response.status_code == 503
+    body = response.get_json()
+    assert body["details"]["failed_step"] == "node_secrets"
+    assert "node secrets could not be cleared" in body["error"]
+    assert "Conversation" not in body["error"]
+    assert body["details"]["cleared"] == ["graph", "files", "runs", "agent_state", "generation_history"]
