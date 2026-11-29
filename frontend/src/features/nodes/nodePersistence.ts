@@ -1,3 +1,9 @@
+/**
+ * API calls for one pipeline node: save properties, manage secrets, upload, read, edit and
+ * remove node files, and start code generation. Every function makes a network request
+ * through apiFetch and throws an Error when the request fails.
+ * Does not change React state or show toasts; callers handle the result.
+ */
 import { apiFetch } from '@/lib/apiFetch';
 import { INLUMEN_API_URL } from '@/config/api';
 import {
@@ -33,6 +39,7 @@ export const updateNodePropertiesInBackend = async (
   await response.json().catch(() => null);
 };
 
+/** Names of the secrets stored on the server for a node. Secret values are never returned. */
 export const fetchConfiguredNodeSecrets = async (nodeId: string) => {
   const response = await apiFetch(
     `${INLUMEN_API_URL}/api/nodes/${encodeURIComponent(nodeId)}/secrets`,
@@ -45,6 +52,7 @@ export const fetchConfiguredNodeSecrets = async (nodeId: string) => {
     : [];
 };
 
+/** Stores one secret value for a node on the server (PUT); the value is not kept in the graph. */
 export const storeNodeSecret = async (nodeId: string, name: string, value: string) => {
   const response = await apiFetch(
     `${INLUMEN_API_URL}/api/nodes/${encodeURIComponent(nodeId)}/secrets/${encodeURIComponent(name)}`,
@@ -60,6 +68,7 @@ export const storeNodeSecret = async (nodeId: string, name: string, value: strin
   }
 };
 
+/** Deletes one stored secret of a node. A 404 is treated as success. */
 export const deleteNodeSecret = async (nodeId: string, name: string) => {
   const response = await apiFetch(
     `${INLUMEN_API_URL}/api/nodes/${encodeURIComponent(nodeId)}/secrets/${encodeURIComponent(name)}`,
@@ -69,6 +78,7 @@ export const deleteNodeSecret = async (nodeId: string, name: string) => {
   if (!response.ok && response.status !== 404) throw new Error(`Could not remove secret ${name} (${response.status})`);
 };
 
+/** Uploads one file to a node as multipart form data, with an optional role. Logs the result to the console. */
 export const uploadNodeFile = async (nodeId: string, file: File, role?: NodeFileRole) => {
   try {
     const form = new FormData();
@@ -106,6 +116,7 @@ export const uploadNodeFile = async (nodeId: string, file: File, role?: NodeFile
   }
 };
 
+/** Removes one file from a node by its name. Throws when the reference has no name. Logs to the console. */
 export const removeNodeFile = async (nodeId: string, file: NodeFileReference) => {
   const fileName = getNodeFileName(file);
   if (!fileName) {
@@ -135,6 +146,7 @@ export const removeNodeFile = async (nodeId: string, file: NodeFileReference) =>
   }
 };
 
+/** Fetches a node file's content and returns the raw Response, so the caller picks text or blob. */
 export const readNodeFile = async (nodeId: string, file: NodeFileReference) => {
   const fileName = getNodeFileName(file);
   if (!fileName) {
@@ -155,6 +167,7 @@ export const readNodeFile = async (nodeId: string, file: NodeFileReference) => {
   return res;
 };
 
+/** Replaces the content of a node's text file on the server. */
 export const updateNodeTextFile = async (
   nodeId: string,
   file: NodeFileReference,
@@ -181,6 +194,10 @@ export const updateNodeTextFile = async (
   return res.json().catch(() => null);
 };
 
+/**
+ * Asks the server to generate the node's code with the selected LLM configuration.
+ * Throws before any request when no configuration is selected. This is a write: apiFetch sets no time limit.
+ */
 export const generateNodeScript = async (
   nodeId: string,
   activeChatbotConfig?: ChatbotConfig | null,

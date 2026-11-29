@@ -1,3 +1,9 @@
+/**
+ * Dialog that lists saved reusable pipelines, saves the current canvas as a new one, and deletes one.
+ * Saving and deleting go through subpipelinePersistence (API calls) and report with toasts.
+ * It does not load the list itself: the list comes from props and is reloaded through onRefresh.
+ * Saved pipelines cannot be edited here.
+ */
 import { ReusablePipelineViewerDialog } from "./ReusablePipelineViewerDialog";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -48,6 +54,11 @@ type CurrentCanvasDraft = {
   graph: NormalizedGraph;
 };
 
+/**
+ * Manager dialog for reusable pipelines. Before saving, the current graph must be non-empty, contain
+ * no Subpipeline node and pass complete validation (runtime inputs such as files only warn).
+ * Calls onRefresh after each successful save or delete.
+ */
 export function ReusablePipelineManagerDialog({
   open,
   pipelines,

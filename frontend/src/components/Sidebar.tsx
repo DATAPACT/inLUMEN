@@ -1,3 +1,10 @@
+/**
+ * Left panel of the editor with three tabs: Lab (step palette, plugins and
+ * reusable pipelines), Overview (version metadata and deployment export) and Run.
+ * It calls the backend for the overview, deployment bundles and the code ZIP.
+ * It does not change the graph itself: new steps go to the canvas through the
+ * onDragStart and onAddNode callbacks.
+ */
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getGraphRevision, subscribePersistence, persistenceEpoch, getPersistenceState } from '@/features/flow/persistenceState';
 
@@ -102,6 +109,12 @@ const FAMILY_LABELS: Record<string, string> = {
   subpipeline: "Subpipeline",
 };
 
+/**
+ * The editor sidebar. Overview data is fetched again when the Overview tab is
+ * open and the saved graph changes, and is reported through onOverviewUpdated.
+ * A change of workspaceResetKey clears deployment downloads (and revokes their
+ * blob URLs) and reloads the reusable pipeline catalog.
+ */
 export function Sidebar({
   className,
   onDragStart,
@@ -302,7 +315,7 @@ export function Sidebar({
       );
     }
 
-    return await genRes.json(); // expected: { dockerfiles: [{dockerfile_filename, content}, ...] }
+    return await genRes.json();
   };
 
   const generateDeploymentBundle = async (
@@ -337,7 +350,7 @@ export function Sidebar({
       const errText = await res.text().catch(() => "");
       throw new Error(`Failed to fetch overview: ${res.status} ${res.statusText} ${errText}`);
     }
-    return await res.json(); // expected: { version, description, active_version_uid, created_at, updated_at }
+    return await res.json();
   };
 
   useEffect(() => {
@@ -461,7 +474,7 @@ export function Sidebar({
     }
   };
 
-  // Choose fetched overview first, fall back to prop if still pass it in
+  // Values fetched or saved for the current version override the prop.
   const overview = {
     ...pipelineOverview,
     ...(overviewData?.context === overviewContext ? overviewData : {}),

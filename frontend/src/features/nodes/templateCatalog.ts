@@ -1,6 +1,13 @@
+/**
+ * Catalog of component templates per step type: built-in templates plus templates from installed
+ * plugins, with their default ports, required parameters and configuration fields.
+ * Does not call the API: plugin templates are pushed in through setPluginTemplates.
+ * Holds the plugin templates in module state.
+ */
 import type { NodePorts, StepType } from '@/features/nodes/nodeSchema';
 import type { PluginManifest } from '@/features/plugins/pluginApi';
 
+/** One template. `value` is stored on the node as its template label; `id` is a stable key. */
 export type ComponentTemplate = {
   id: string;
   value: string;
@@ -60,6 +67,7 @@ const categorized = (
   templates: Array<Omit<ComponentTemplate, "category">>,
 ): ComponentTemplate[] => templates.map((template) => ({ ...template, category }));
 
+/** Built-in templates per step type. The first entry of each list is the default template. */
 export const COMPONENT_TEMPLATE_CATALOG: Record<StepType, ComponentTemplate[]> = {
   source: categorized("Sources", [
     { id: "source.custom", value: "Custom", label: "Custom" },
@@ -186,6 +194,7 @@ export const COMPONENT_TEMPLATE_CATALOG: Record<StepType, ComponentTemplate[]> =
   ]),
 };
 
+/** Task template names from older projects that are no longer in the catalog but are still shown. */
 export const LEGACY_TASK_TEMPLATE_NAMES = new Set([
   "Preprocessing",
   "Document Processing",
@@ -198,6 +207,7 @@ export const LEGACY_TASK_TEMPLATE_NAMES = new Set([
  */
 let pluginTemplates: Partial<Record<StepType, ComponentTemplate[]>> = {};
 
+/** Replaces all plugin templates, grouped by the plugin's step type; templates without one are skipped. */
 export const setPluginTemplates = (templates: ComponentTemplate[]) => {
   const grouped: Partial<Record<StepType, ComponentTemplate[]>> = {};
   for (const template of templates) {
@@ -208,6 +218,7 @@ export const setPluginTemplates = (templates: ComponentTemplate[]) => {
   pluginTemplates = grouped;
 };
 
+/** Plugin templates registered for a step type. */
 export const pluginTemplatesForType = (type: StepType): ComponentTemplate[] =>
   pluginTemplates[type] || [];
 
@@ -216,9 +227,14 @@ const templatesForType = (type: StepType): ComponentTemplate[] => [
   ...pluginTemplatesForType(type),
 ];
 
+/** Value of the first built-in template for a step type. */
 export const defaultTemplateForType = (type: StepType) =>
   COMPONENT_TEMPLATE_CATALOG[type][0].value;
 
+/**
+ * Template options for a picker. If `current` is not a known template, it is added first,
+ * marked as legacy, plugin not installed, or custom, so the node's value stays selectable.
+ */
 export const templateOptionsForType = (type: StepType, current?: unknown) => {
   const options = templatesForType(type);
   const currentValue = typeof current === "string" ? current.trim() : "";
@@ -233,6 +249,7 @@ export const templateOptionsForType = (type: StepType, current?: unknown) => {
   }, ...options];
 };
 
+/** Built-in or plugin template whose value or id equals `value` (trimmed), or undefined. */
 export const findTemplateForType = (type: StepType, value: unknown) => {
   const normalized = String(value ?? "").trim();
   return templatesForType(type).find((template) =>
@@ -240,6 +257,7 @@ export const findTemplateForType = (type: StepType, value: unknown) => {
   );
 };
 
+/** Copy of a template's default parameters; empty object when the template is unknown. */
 export const defaultParametersForTemplate = (type: StepType, value: unknown) => ({
   ...(findTemplateForType(type, value)?.defaultParameters || {}),
 });

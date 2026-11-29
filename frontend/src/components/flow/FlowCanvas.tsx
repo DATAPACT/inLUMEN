@@ -1,3 +1,9 @@
+/**
+ * The pipeline editor canvas: renders the graph with ReactFlow and keeps it in
+ * step with the backend (load, polling, per-edit writes, undo and redo).
+ * It also owns the code generation, version save, validation and import dialogs.
+ * Pure helpers live in features/flow; add new logic there rather than here.
+ */
 import { GraphSaveStatus } from '@/components/flow/GraphSaveStatus';
 import { TaskPackageHelp } from '@/components/properties/TaskPackageHelp';
 import { checkTaskPackages, taskPackageFolder, taskDisplayName, taskConnections, copyExternalPrompt, pipelinePackageIssues, PackageImportError, importTaskPackages as commitTaskPackages, type PackageReport } from '@/features/flow/taskPackages';
@@ -148,6 +154,12 @@ interface FlowCanvasProps {
   onPreviewGraphChangesChange?: (enabled: boolean) => void;
 }
 
+/**
+ * Imperative handle of FlowCanvas, used by the workspace page (pages/Index.tsx).
+ * updateNode and replaceCurrentGraph record an undo step first; syncFromBackend does
+ * so only when it is given a graph that differs from the canvas.
+ * restoreGraphLocally applies a graph in the browser only and records none.
+ */
 export interface FlowCanvasRef {
   updateNode: (
     id: string,
@@ -158,10 +170,12 @@ export interface FlowCanvasRef {
     graphData?: unknown,
     options?: { fitView?: boolean },
   ) => Promise<NormalizedGraph>;
+  /** Apply a graph without writing it; polling is paused for backendSyncPauseMs (default 35000 ms). */
   restoreGraphLocally: (
     graphData: unknown,
     backendSyncPauseMs?: number,
   ) => NormalizedGraph;
+  /** Stop polling from replacing the canvas for durationMs (default 35000 ms). */
   pauseBackendSync: (durationMs?: number) => void;
   replaceCurrentGraph: (graphData: unknown) => Promise<NormalizedGraph>;
   getCurrentGraph: () => AgentGraphSnapshot;
@@ -172,6 +186,7 @@ export interface FlowCanvasRef {
   addLibraryNode: (nodeData: LibraryNodeInput) => string;
 }
 
+/** A component library item to place on the canvas: the ReactFlow node type and its initial data. */
 export type LibraryNodeInput = { type: string; data: Record<string, unknown> & { type?: string } };
 
 let nodeId = 1;
@@ -201,6 +216,11 @@ const generationModeOptions: Array<{
 
 const ACTIVE_GENERATION_RUN_STORAGE_KEY = "inlumen-active-codegen-run-id";
 
+/**
+ * The pipeline canvas. Must be rendered inside a ReactFlowProvider (see WrappedFlowCanvas).
+ * Side effects: loads and polls the backend graph, writes each edit to the backend,
+ * and keeps nodes, edges and the port display choice in workspace storage.
+ */
 export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
   onNodeSelect,
   onNodesChange,
@@ -830,7 +850,6 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     }
   }, [fetchGraphAndApply, generationJob, markLocalWrite]);
 
-  // Expose updateNode 
   const updateNode = useCallback((
     id: string,
     data: Record<string, unknown>,
@@ -1416,7 +1435,6 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
       setEdges((eds) => addEdge(params, eds));
       onCanvasEdited?.();
 
-      // Find the actual Node objects
       if (!sourceNode || !targetNode) {
         console.warn("[FlowCanvas.tsx] Could not find source/target nodes for edge creation.");
         return;
@@ -2776,6 +2794,7 @@ interface WrappedFlowCanvasProps extends FlowCanvasProps {
   flowCanvasRef?: React.RefObject<FlowCanvasRef>;
 }
 
+/** FlowCanvas inside its own ReactFlowProvider; the ref is passed as the flowCanvasRef prop. */
 export const WrappedFlowCanvas = ({
   onNodeSelect,
   onNodesChange,

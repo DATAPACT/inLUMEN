@@ -1,11 +1,25 @@
+/**
+ * LLM (chatbot) configurations: load, save and delete them, and build the LLM settings
+ * sent with chat and code generation requests. Configurations are stored on the
+ * server (/api/chatbot-configs) when remote sync is on, with a copy in workspace
+ * storage; without remote sync, or when the server fails, they are kept in the browser.
+ * The server holds the API keys of server-saved configurations; requests then refer
+ * to them by configuration id (credential_id).
+ */
 import { INLUMEN_API_URL } from "@/config/api";
 import { apiFetch } from "@/lib/apiFetch";
 import { toast } from "sonner";
 import { getWorkspaceStorage, captureWorkspaceGeneration, isWorkspaceGenerationCurrent, type WorkspaceStorage } from '@/lib/workspaceStorage';
 
+/** Supported LLM provider kinds; every provider uses an OpenAI-compatible API. */
 export type LLMProvider = "openrouter" | "ollama_cloud" | "custom";
+/** Id of the configuration supplied by the deployment. It is read-only and cannot be created, edited or deleted here. */
 export const APPLICATION_LLM_ID = "application-llm";
 
+/**
+ * One LLM configuration as used by the UI. `apiKey` is only set for keys typed in this
+ * browser; for server-saved configurations `hasApiKey` tells whether the server holds one.
+ */
 export interface ChatbotConfig {
   id?: string;
   name: string;
@@ -23,6 +37,10 @@ export interface ChatbotConfig {
   temperature?: number;
 }
 
+/**
+ * LLM settings in the snake_case form sent to the backend. Holds either `api_key`
+ * or `credential_id` (the configuration id whose key the server holds).
+ */
 export interface LLMRequestConfig extends Record<string, unknown> {
   provider: LLMProvider;
   model: string;
@@ -38,6 +56,7 @@ export interface LLMRequestConfig extends Record<string, unknown> {
   openrouter_provider_only?: string[];
 }
 
+/** Display label, default base URL, default model and description for each provider. */
 export const LLM_PROVIDER_DETAILS: Record<
   LLMProvider,
   { label: string; baseUrl: string; defaultModel: string; description: string }
@@ -275,6 +294,7 @@ const errorToMessage = (error: unknown) => {
   return "Unknown error occurred";
 };
 
+/** New, unsaved OpenRouter configuration with the default model and no API key. */
 export const getDefaultChatbotConfig = (): ChatbotConfig => ({
   name: "OpenRouter",
   provider: "openrouter",
@@ -423,6 +443,7 @@ const deleteCachedRemoteConfig = (id: string) => {
   deleteLocalConfigValues(id);
 };
 
+/** Id of the configuration last selected in this workspace, or null. Reads workspace storage. */
 export const readSelectedChatbotConfigId = (): string | null => {
   const storage = getLocalStorage();
   if (!storage) return null;
@@ -434,6 +455,7 @@ export const readSelectedChatbotConfigId = (): string | null => {
   }
 };
 
+/** Saves the selected configuration id in workspace storage; a missing id removes it. Write errors are ignored. */
 export const writeSelectedChatbotConfigId = (id?: string | null) => {
   const storage = getLocalStorage();
   if (!storage) return;
@@ -563,6 +585,10 @@ const getAvailableConfigs = (remoteConfigs: ChatbotConfig[] = readCachedRemoteCo
   return configs;
 };
 
+/**
+ * LLM settings for Pipeline Chat requests. Throws an Error with a user-facing message
+ * when provider, model, base URL or API key are missing.
+ */
 export const buildLLMRequestConfig = (config: ChatbotConfig): LLMRequestConfig => {
   const normalizedConfig = normalizeConfig(config as Partial<ChatbotConfig> & Record<string, unknown>);
   if (!normalizedConfig.provider || !normalizedConfig.model || !normalizedConfig.baseUrl) {
@@ -592,6 +618,11 @@ export const buildLLMRequestConfig = (config: ChatbotConfig): LLMRequestConfig =
   return requestConfig;
 };
 
+/**
+ * LLM settings for code generation: uses `codegenModel` and its own OpenRouter provider
+ * list, with a 180 s timeout. Throws an Error with a user-facing message when the code
+ * generation model, provider, base URL or API key are missing.
+ */
 export const buildCodegenLLMRequestConfig = (config: ChatbotConfig): LLMRequestConfig => {
   const normalizedConfig = normalizeConfig(
     config as Partial<ChatbotConfig> & Record<string, unknown>,
@@ -641,6 +672,7 @@ export const buildCodegenLLMRequestConfig = (config: ChatbotConfig): LLMRequestC
 };
 
 
+/** Display label of a provider, for example "OpenRouter". */
 export const formatProviderLabel = (provider: LLMProvider) => LLM_PROVIDER_DETAILS[provider].label;
 
 const errorMessage = (error: unknown) => {
@@ -648,6 +680,11 @@ const errorMessage = (error: unknown) => {
   return /[.!?]$/.test(text) ? text : `${text}.`;
 };
 
+/**
+ * All configurations: browser-only ones first, then server ones. On a server error it
+ * shows a toast and returns the cached copy. Returns [] if the workspace changed
+ * during the request.
+ */
 export const fetchChatbotConfigs = async (): Promise<ChatbotConfig[]> => {
   const generation = captureWorkspaceGeneration();
   const cachedRemoteConfigs = readCachedRemoteConfigs();
@@ -671,6 +708,11 @@ export const fetchChatbotConfigs = async (): Promise<ChatbotConfig[]> => {
   }
 };
 
+/**
+ * One configuration by id. Browser-only ids are read from storage; others are fetched
+ * from the server and cached, with a toast and the cached copy on error. Returns null
+ * if not found or if the workspace changed during the request.
+ */
 export const fetchChatbotConfig = async (id: string): Promise<ChatbotConfig | null> => {
   const generation = captureWorkspaceGeneration();
   if (isLocalConfigId(id)) {
@@ -698,6 +740,11 @@ export const fetchChatbotConfig = async (id: string): Promise<ChatbotConfig | nu
   }
 };
 
+/**
+ * Saves a new configuration on the server, or in the browser when remote sync is off or
+ * the server request fails. Shows a success toast. Throws for the application LLM or
+ * missing fields. Returns null if the workspace changed during the request.
+ */
 export const createChatbotConfig = async (config: ChatbotConfig): Promise<ChatbotConfig | null> => {
   if (config.id === APPLICATION_LLM_ID) {
     throw new Error("Application-provided LLM is managed by your administrator.");
@@ -731,6 +778,11 @@ export const createChatbotConfig = async (config: ChatbotConfig): Promise<Chatbo
   }
 };
 
+/**
+ * Updates a saved configuration (server or browser, as for create) and shows a toast.
+ * If the server request fails, the change is saved in the browser only. Returns null
+ * when the config has no id or the workspace changed during the request.
+ */
 export const updateChatbotConfig = async (config: ChatbotConfig): Promise<ChatbotConfig | null> => {
   if (config.id === APPLICATION_LLM_ID) {
     throw new Error("Application-provided LLM is managed by your administrator.");
@@ -771,6 +823,11 @@ export const updateChatbotConfig = async (config: ChatbotConfig): Promise<Chatbo
   }
 };
 
+/**
+ * Deletes a configuration and its browser copy. Shows a success or error toast; on a
+ * server error the configuration is kept and false is returned. Throws for the
+ * application LLM.
+ */
 export const deleteChatbotConfig = async (id: string): Promise<boolean> => {
   if (id === APPLICATION_LLM_ID) {
     throw new Error("Application-provided LLM is managed by your administrator.");

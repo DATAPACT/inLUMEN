@@ -1,3 +1,9 @@
+/**
+ * Side panel that starts, follows and cancels background pipeline runs, and
+ * shows their stages, step events, logs and outputs. All server access goes
+ * through features/runs/pipelineRuns; the output preview is RunOutputViewer.
+ * It does not change the pipeline graph.
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { startPolling } from '@/lib/polling';
 import {
@@ -169,6 +175,11 @@ const RunOutputRow = ({
   );
 };
 
+/**
+ * Run panel. Polls the run list every 5 s, the workload every 3 s, and the selected
+ * run with its events every 3 s while it is active (15 s when the tab is hidden).
+ * Follows runs started elsewhere through PIPELINE_RUN_STARTED_EVENT.
+ */
 export const PipelineRunPanel = () => {
   const [capabilities, setCapabilities] = useState<RunnerCapabilities | null>(null);
   const [runs, setRuns] = useState<PipelineRunRecord[]>([]);
