@@ -35,7 +35,8 @@ with a real model was run in the non-root sandbox; the candidate checks ran in
 local mode with one workspace; no Argo bundle on a cluster; no restore drill;
 no backup copy outside the VM; no screen-reader test; no user acceptance; no
 ServiceCraftBench run and no measurement of the deployment success rate; the
-candidate was public for less than a day. `inlumen-agents` is not on PyPI.
+candidate was public for less than a day. `inlumen-agents` 1.0.0 was published
+on PyPI after the release, on 2026-11-29, built from the tag `v1.0.0`.
 Dependabot pull requests #271, #273, #274 and #280 are open and left for
 after the release. The sections below describe the state before these merges
 where they say "held" or "open".
@@ -468,7 +469,7 @@ the pull request named:
   and Dependabot security updates (off today).
 - The `inlumen_tools` network on the VM (Decision 11).
 - `inlumen-agents`: 1.0.0b6 is still not on PyPI. `inlumen-agents` 1.0.0 is
-  not on PyPI; it is installed from the tag `v1.0.0`.
+  on PyPI since 2026-11-29, built from the tag `v1.0.0`.
 - User acceptance, the tag, the release and the milestone.
 
 ## How this page is kept
