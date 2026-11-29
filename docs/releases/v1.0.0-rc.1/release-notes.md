@@ -126,8 +126,10 @@ which steps were checked.
    migration (snapshot tag `pre-migration`): make sure that the user of the
    GitHub runner has the restic password file
    (`~/.config/inlumen-backup/restic-password` or
-   `INLUMEN_RESTIC_PASSWORD_FILE`) and can write the restic repository;
-   otherwise the deploy stops before the migration. On another installation,
+   `INLUMEN_RESTIC_PASSWORD_FILE`) and can write the restic repository, which
+   must exist (created once with `scripts/backup_vm.sh --init`); otherwise
+   the deploy stops before the migration. Do not set
+   `INLUMEN_DEPLOY_WITHOUT_BACKUP` in the environment of the runner. On another installation,
    run `scripts/backup_volumes.py backup` and `verify`. Keep
    `INLUMEN_SECRET_ENCRYPTION_KEY` apart from the backup.
 3. [ ] With authentication on: check that the backend host reaches the
