@@ -1,3 +1,5 @@
+import logging
+
 from flask import Flask, request, jsonify, g
 from neo4j import GraphDatabase
 from auth.auth_middleware import (
@@ -42,13 +44,15 @@ from workspaces.workspace_storage import node_bucket_name, version_snapshot_buck
 from graph.graph_document import validate_graph_document
 from workspaces.workspace_store import LOCAL_WORKSPACE_ID
 
+LOGGER = logging.getLogger(__name__)
+
 NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD = get_neo4j_settings()
 
 # Global graph data
 graph_data = []
 
 app = Flask(__name__)
-from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response
+from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response, mask_credentials
 install_request_observability(app)
 # Registered before graph_revision_headers, so that it runs after that hook
 # (Flask runs after_request hooks in reverse order). The 409 response that
@@ -687,7 +691,7 @@ def _delete_version_file_snapshots(version_uid: str) -> None:
             if object_name:
                 remove_object(version_snapshot_bucket(), object_name)
     except Exception as exc:
-        print("[neo4j_api.py] Could not clear version file snapshots:", exc)
+        LOGGER.warning("[neo4j_api.py] Could not clear version file snapshots: %s", mask_credentials(str(exc)))
 
 
 def _iter_graph_file_entries(graph: dict):
@@ -785,7 +789,7 @@ def _snapshot_version_files(version_uid: str, graph: dict) -> list[dict]:
             _set_file_entry_snapshot(file_list, index, item, file_ref, snapshot_object)
             snapshot["status"] = "ok"
         except Exception as exc:
-            print("[neo4j_api.py] Could not snapshot file object:", file_ref, exc)
+            LOGGER.warning("[neo4j_api.py] Could not snapshot file object %s in bucket %s: %s", file_ref.get("filename"), file_ref.get("bucket"), mask_credentials(str(exc)))
             snapshot["status"] = "missing"
             snapshot["error"] = str(exc)
             raise RuntimeError("Version was not saved because a file snapshot could not be copied") from exc
@@ -815,7 +819,7 @@ def _restore_version_file_snapshots(graph: dict) -> list[dict]:
             )
             result["status"] = "ok"
         except Exception as exc:
-            print("[neo4j_api.py] Could not restore file snapshot:", file_ref, exc)
+            LOGGER.warning("[neo4j_api.py] Could not restore file snapshot %s in bucket %s: %s", file_ref.get("filename"), file_ref.get("bucket"), mask_credentials(str(exc)))
             result["status"] = "missing"
             result["error"] = str(exc)
         restored.append(result)
@@ -1381,7 +1385,7 @@ def _provenance_context_from_payload(data: dict) -> dict:
 @app.route('/neo4j_add_node', methods=['POST'])
 @require_auth
 def neo4j_add_node():
-    print("[neo4j_api.py] Received query to add STEP node in Neo4j.")
+    LOGGER.debug("[neo4j_api.py] Received query to add STEP node in Neo4j.")
     data = request.json or {}
     properties = data.get("properties", {}) or {}
     step_type = normalize_step_type(properties.get("type"))
@@ -1487,7 +1491,7 @@ def neo4j_add_node():
                 )
             return jsonify(record["n"]._properties), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -1514,10 +1518,10 @@ def neo4j_resolve_file():
 @app.route('/neo4j_add_file', methods=['POST'])
 @require_auth
 def neo4j_add_file():
-    print("[neo4j_api.py] Received query to add/update FILE node in Neo4j.")
+    LOGGER.debug("[neo4j_api.py] Received query to add/update FILE node in Neo4j.")
     data = request.json or {}
     properties = data.get("properties", {}) or {}
-    # TODO: Use uid instead of flow_id
+    # TODO: Match the STEP node by uid instead of flow_id (the canvas sends flow_id).
     flow_id = str(properties.get("flow_id") or "")
     filename = str(properties.get("filename") or "")
     role = str(properties.get("role") or "").strip().lower()
@@ -1552,7 +1556,7 @@ def neo4j_add_file():
                 )
             return jsonify(record["n"]._properties), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 # Removes a FILE node once a file is removed (if several alike - delete most recent)
@@ -1561,10 +1565,10 @@ def neo4j_add_file():
 def neo4j_delete_file():
     if request.method == 'OPTIONS':
         return jsonify({}), 200
-    print("[neo4j_api.py] Received query to remove FILE node in Neo4j.")
+    LOGGER.debug("[neo4j_api.py] Received query to remove FILE node in Neo4j.")
     data = request.json
     properties = data.get("properties", {})
-    # TODO: Use uid instead of flow_id
+    # TODO: Match the STEP node by uid instead of flow_id (the canvas sends flow_id).
     flow_id = str(properties.get("flow_id"))
     filename = str(properties.get("filename"))
     bucket = node_bucket_name(flow_id)
@@ -1594,14 +1598,14 @@ def neo4j_delete_file():
                 )
             return jsonify(record["n"]._properties), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 # Updates a pipeline step in Neo4J:
 @app.route('/neo4j_update_node', methods=['POST'])
 @require_auth
 def neo4j_update_node():
-    print("[neo4j_api.py] Received query to update STEP node in Neo4j.")
+    LOGGER.debug("[neo4j_api.py] Received query to update STEP node in Neo4j.")
     data = request.json
     properties = data.get("properties", {}) 
     flow_id = data.get("flow_id") or properties.get("flow_id")
@@ -1642,7 +1646,7 @@ def neo4j_update_node():
     SET p.updated_at = datetime()
     RETURN n
     """
-    # TODO: Update to UID instead of flow_id once neo4j --> frontend connection is established
+    # TODO: Match the STEP node by uid instead of flow_id (the canvas sends flow_id).
     try:
         with driver.session() as session:
             result = session.run(query, {"flow_id": flow_id, "props": properties})
@@ -1664,7 +1668,7 @@ def neo4j_update_node():
             )
             return jsonify(record["n"]._properties), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -1763,7 +1767,7 @@ def neo4j_update_generated_artifact():
                         object=item["snapshot_object"]).consume()
             return jsonify(record["n"]._properties), 200
     except Exception as e:
-        print("[neo4j_api.py] Error storing generated artifact:", e)
+        LOGGER.error("[neo4j_api.py] Error storing generated artifact: %s", mask_credentials(str(e)))
         return internal_error_response(e)
     
 # Deletes all nodes and edges, returns STEP flow_ids deleted
@@ -1772,7 +1776,7 @@ def neo4j_update_generated_artifact():
 def neo4j_clear_nodes():
     if request.method == 'OPTIONS':
         return jsonify({}), 200
-    print("[neo4j_api.py] Clearing all nodes from Neo4j")
+    LOGGER.info("[neo4j_api.py] Clearing all nodes from Neo4j")
     try:
         with driver.session() as session:
             flow_ids = _clear_active_steps(session)
@@ -1794,7 +1798,7 @@ def neo4j_clear_nodes():
             "deleted_step_flow_ids": flow_ids
         }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error clearing Neo4j:", e)
+        LOGGER.error("[neo4j_api.py] Error clearing Neo4j: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -1803,7 +1807,7 @@ def neo4j_clear_nodes():
 def neo4j_clear_pipeline_workspace():
     if request.method == 'OPTIONS':
         return jsonify({}), 200
-    print("[neo4j_api.py] Deep-clearing the pipeline workspace.")
+    LOGGER.info("[neo4j_api.py] Deep-clearing the pipeline workspace.")
     try:
         with driver.session() as session:
             cleanup = _deep_clear_workspace(session)
@@ -1850,7 +1854,7 @@ def neo4j_clear_pipeline_workspace():
             "graph": graph,
         }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error clearing pipeline workspace:", e)
+        LOGGER.error("[neo4j_api.py] Error clearing pipeline workspace: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 # Deletes one STEP node and edges:
@@ -1859,8 +1863,8 @@ def neo4j_clear_pipeline_workspace():
 def neo4j_delete_node(flow_id):
     if request.method == 'OPTIONS':
         return jsonify({}), 200
-    print(f"[neo4j_api.py] Delete STEP node.")
-    # TODO: Update to UID instead of flow_id once neo4j --> frontend connection is established
+    LOGGER.info("[neo4j_api.py] Delete STEP node %s.", flow_id)
+    # TODO: Match the STEP node by uid instead of flow_id (the canvas sends flow_id).
     try:
         with driver.session() as session:
             session.run("""
@@ -1901,14 +1905,14 @@ def neo4j_delete_node(flow_id):
             )
         return jsonify({"status": "ok", "deleted": flow_id}), 200
     except Exception as e:
-        print("[neo4j_api.py] Delete error:", e)
+        LOGGER.error("[neo4j_api.py] Delete error: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 # Add edge between two steps
 @app.route('/neo4j_add_edge', methods=['POST'])
 @require_auth
 def neo4j_add_edge():
-    print("[neo4j_api.py] Received request to add relation FLOWS_TO.")
+    LOGGER.debug("[neo4j_api.py] Received request to add relation FLOWS_TO.")
     data = request.json
     properties = data.get("properties", {})
     from_flow_id = properties.get("flow_id_source")
@@ -1963,7 +1967,7 @@ def neo4j_add_edge():
                 "rel_type": "FLOWS_TO"
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j relation query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j relation query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
     
 # Remove edge between two steps
@@ -1972,7 +1976,7 @@ def neo4j_add_edge():
 def neo4j_delete_edge():
     if request.method == 'OPTIONS':
         return jsonify({}), 200
-    print("[neo4j_api.py] Received request to add relation FLOWS_TO.")
+    LOGGER.debug("[neo4j_api.py] Received request to remove relation FLOWS_TO.")
     data = request.json
     properties = data.get("properties", {})
     from_flow_id = properties.get("flow_id_source")
@@ -2028,13 +2032,13 @@ def neo4j_delete_edge():
                 "rel_type": "FLOWS_TO"
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j relation query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j relation query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 @app.route('/neo4j_get_all_files', methods=['GET'])
 @require_auth
 def neo4j_get_all_files():
-    print("[neo4j_api.py] Received request to get all filenames and buckets.")
+    LOGGER.debug("[neo4j_api.py] Received request to get all filenames and buckets.")
     query = """
     MATCH (n:STEP)-[:HAS_FILE]->(f:FILE)
     RETURN f.filename AS filename, f.bucket AS bucket, f.role AS role
@@ -2052,13 +2056,13 @@ def neo4j_get_all_files():
             ]
             return jsonify(files), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
     
 @app.route('/neo4j_get_overview_properties', methods=['GET'])
 @require_auth
 def neo4j_get_overview_properties():
-    print("[neo4j_api.py] Received request to get pipeline overview properties.")
+    LOGGER.debug("[neo4j_api.py] Received request to get pipeline overview properties.")
     query = """
     MATCH (candidate:PIPELINE {status:'design'})
     OPTIONAL MATCH (candidate)-[:HAS_STEP]->(candidateStep:STEP)
@@ -2107,7 +2111,7 @@ def neo4j_get_overview_properties():
                 "updated_at": record["updated_at"]
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -2201,13 +2205,13 @@ def neo4j_update_pipeline_overview():
                 "active_version_uid": active_version_uid,
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error updating pipeline overview:", e)
+        LOGGER.error("[neo4j_api.py] Error updating pipeline overview: %s", mask_credentials(str(e)))
         return internal_error_response(e)
     
 @app.route('/neo4j_get_pipeline_updated_at', methods=['GET'])
 @require_auth
 def neo4j_get_pipeline_updated_at():
-    print("[neo4j_api.py] Received request to get PIPELINE.updated_at")
+    LOGGER.debug("[neo4j_api.py] Received request to get PIPELINE.updated_at")
     query = """
     MATCH (candidate:PIPELINE {status:'design'})
     OPTIONAL MATCH (candidate)-[:HAS_STEP]->(candidateStep:STEP)
@@ -2224,14 +2228,14 @@ def neo4j_get_pipeline_updated_at():
             updated_at = record["updated_at"] if record else None
             return jsonify({"updated_at": updated_at}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error getting PIPELINE.updated_at:", e)
+        LOGGER.error("[neo4j_api.py] Error getting PIPELINE.updated_at: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_list_pipeline_versions', methods=['GET'])
 @require_auth
 def neo4j_list_pipeline_versions():
-    print("[neo4j_api.py] Received request to list pipeline versions.")
+    LOGGER.debug("[neo4j_api.py] Received request to list pipeline versions.")
     include_graph = str(request.args.get("include_graph") or "").strip().lower() in ("1", "true", "yes")
     query = """
     MATCH (p:PIPELINE {status:'design'})-[:HAS_VERSION]->(v:PIPELINE_VERSION)
@@ -2270,7 +2274,7 @@ def neo4j_list_pipeline_versions():
                 versions.append(version)
             return jsonify({"versions": versions}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error listing pipeline versions:", e)
+        LOGGER.error("[neo4j_api.py] Error listing pipeline versions: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -2354,7 +2358,7 @@ def neo4j_reusable_pipelines():
                     "deleted_version_count": record["deleted_version_count"] or 0,
                 }), 200
         except Exception as e:
-            print("[neo4j_api.py] Error deleting reusable pipeline:", e)
+            LOGGER.error("[neo4j_api.py] Error deleting reusable pipeline: %s", mask_credentials(str(e)))
             return internal_error_response(e)
     if request.method == 'GET':
         try:
@@ -2548,7 +2552,7 @@ def neo4j_attach_reusable_pipeline_version():
             session.execute_write(attach)
             return jsonify({**response_payload, "attached": True}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error attaching reusable pipeline:", e)
+        LOGGER.error("[neo4j_api.py] Error attaching reusable pipeline: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -2642,7 +2646,7 @@ def neo4j_save_pipeline_version():
                 )
             return jsonify({"version": record.data() if record else None}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error saving pipeline version:", e)
+        LOGGER.error("[neo4j_api.py] Error saving pipeline version: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -2670,7 +2674,7 @@ def neo4j_save_pipeline_main():
             )
             return jsonify({"version": version}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error saving main pipeline version:", e)
+        LOGGER.error("[neo4j_api.py] Error saving main pipeline version: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -2710,7 +2714,7 @@ def neo4j_save_pipeline_active_version():
 
             return jsonify({"version": version}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error saving active pipeline version:", e)
+        LOGGER.error("[neo4j_api.py] Error saving active pipeline version: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -2793,7 +2797,7 @@ def neo4j_restore_pipeline_version():
             )
             return jsonify({"version": version, "graph": graph, "file_restore": file_restore}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error restoring pipeline version:", e)
+        LOGGER.error("[neo4j_api.py] Error restoring pipeline version: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -2888,7 +2892,7 @@ def neo4j_set_pipeline_version_as_main():
                 "file_restore": file_restore,
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error setting pipeline version as Main:", e)
+        LOGGER.error("[neo4j_api.py] Error setting pipeline version as Main: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -2975,7 +2979,7 @@ def neo4j_delete_pipeline_version():
                 "pipeline_updated_at": record["pipeline_updated_at"],
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error deleting pipeline version:", e)
+        LOGGER.error("[neo4j_api.py] Error deleting pipeline version: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -3089,7 +3093,7 @@ def neo4j_get_provenance_events():
                 "current_graph_snapshot": current_graph_snapshot,
             }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error loading provenance events:", e)
+        LOGGER.error("[neo4j_api.py] Error loading provenance events: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -3112,7 +3116,7 @@ def neo4j_record_provenance_event():
             )
         return jsonify({"ok": True}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error recording provenance event:", e)
+        LOGGER.error("[neo4j_api.py] Error recording provenance event: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 # (Internal) Run query by LLM
@@ -3226,7 +3230,7 @@ def neo4j_sync_graph():
             )
         return jsonify(result), 200
     except Exception as e:
-        print("[neo4j_api.py] Error syncing visible graph:", e)
+        LOGGER.error("[neo4j_api.py] Error syncing visible graph: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -3277,14 +3281,14 @@ def neo4j_restore_graph_history():
             "provenance_action": action,
         }), 200
     except Exception as e:
-        print("[neo4j_api.py] Error restoring graph history:", e)
+        LOGGER.error("[neo4j_api.py] Error restoring graph history: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
 @app.route('/neo4j_get_graph', methods=['GET'])
 @require_auth
 def neo4j_get_graph():
-    print("[neo4j_api.py] Received request to get graph (ReactFlow export-like).")
+    LOGGER.debug("[neo4j_api.py] Received request to get graph (ReactFlow export-like).")
     query = """
     MATCH (candidate:PIPELINE {status:'design'})
     OPTIONAL MATCH (candidate)-[:HAS_STEP]->(candidateStep:STEP)
@@ -3427,7 +3431,7 @@ def neo4j_get_graph():
             }), 200
 
     except Exception as e:
-        print("[neo4j_api.py] Error executing neo4j_get_graph:", e)
+        LOGGER.error("[neo4j_api.py] Error executing neo4j_get_graph: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 @app.route('/neo4j_delete_node/<uid>', methods=['DELETE', 'OPTIONS'])
@@ -3439,13 +3443,13 @@ def delete_node(uid):
         MATCH (n:STEP { uid: $uid })
         DETACH DELETE n
     """
-    print(f"[neo4j_api.py] Deleting node with uid={uid}")
+    LOGGER.info("[neo4j_api.py] Deleting node with uid=%s", uid)
     try:
         with driver.session() as session:
             session.run(query, {"uid": uid})
         return jsonify({"status": f"Node with uid={uid} deleted"}), 200
     except Exception as e:
-        print("[neo4j_api.py] Error deleting node:", e)
+        LOGGER.error("[neo4j_api.py] Error deleting node: %s", mask_credentials(str(e)))
         return internal_error_response(e)
 
 
@@ -3463,14 +3467,14 @@ def neo4j_update_name():
         SET d.name = $name
         RETURN d
     """
-    print("[neo4j_api.py] Received query to execute in Neo4j:\n", query)
+    LOGGER.debug("[neo4j_api.py] Received query to execute in Neo4j:\n%s", query)
     try:
         with driver.session() as session:
             session_result = session.run(query, {"uid": uid, "name": name})
             results = [record["d"] for record in session_result] 
             return jsonify([dict(r) for r in results]), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)
     
 
@@ -3488,12 +3492,12 @@ def neo4j_update_description():
         SET d.description = $description
         RETURN d
     """
-    print("[neo4j_api.py] Received query to execute in Neo4j:\n", query)
+    LOGGER.debug("[neo4j_api.py] Received query to execute in Neo4j:\n%s", query)
     try:
         with driver.session() as session:
             session_result = session.run(query, {"uid": uid, "description": description})
             results = [record["d"] for record in session_result] 
             return jsonify([dict(r) for r in results]), 200
     except Exception as e:
-        print("[neo4j_api.py] Error executing Neo4j query:", e)
+        LOGGER.error("[neo4j_api.py] Error executing Neo4j query: %s", mask_credentials(str(e)))
         return internal_error_response(e)

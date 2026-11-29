@@ -3,7 +3,7 @@
 Run: PYTHONPATH=codegen codegen/.venv/bin/python scripts/check_runtime_container.py
 Requires Docker and network access for pinned Dagster dependencies.
 """
-import json, os, tempfile, shutil
+import json, tempfile, shutil
 from pathlib import Path
 from app.deployment_validation import validate_dagster_project
 root=Path(tempfile.mkdtemp(prefix="inlumen-runtime-smoke-"))

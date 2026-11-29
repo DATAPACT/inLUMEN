@@ -15,7 +15,6 @@ from urllib.request import Request, urlopen
 from flask import Flask, Response, g, jsonify, make_response, request, stream_with_context
 from minio.error import S3Error
 
-from inlumen.contracts.artifact_contract import classify_artifact
 from inlumen.codegen.context import (
     DEFAULT_ALLOWED_PACKAGES,
     is_codegen_runtime_file,
@@ -644,10 +643,6 @@ def _sample_file_descriptor(
     return sample_from_bytes(
         response.content, descriptor, binary_max_bytes=CODEGEN_SAMPLE_BINARY_MAX_BYTES
     )
-
-
-def _file_kind_and_format(filename: str) -> dict[str, str]:
-    return classify_artifact(filename)
 
 
 def _node_descriptor(

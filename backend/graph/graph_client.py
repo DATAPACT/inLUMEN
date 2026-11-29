@@ -1,10 +1,13 @@
 import asyncio
+import logging
 
 from flask import has_request_context
 
 from auth.auth_middleware import current_workspace_id
 from local_api_client import LocalApiResponse, dispatch_flask_request
 from workspaces.workspace_store import WORKSPACE_HEADER
+
+LOGGER = logging.getLogger(__name__)
 
 
 async def _await_uncancellable_executor(future):
@@ -274,7 +277,7 @@ async def run_neo4j_query(
     """Run a Cypher query through the Neo4j API and return a string payload."""
     from workspaces.workspace_queries import INTERNAL_QUERY_CAPABILITY
     try:
-        print("[graph_client.py] Executing Neo4J query of type: " + query_type)
+        LOGGER.debug("[graph_client.py] Executing Neo4J query of type: %s", query_type)
         payload = {"query": query, "query_type": query_type}
         if provenance_context:
             payload["provenance_context"] = provenance_context

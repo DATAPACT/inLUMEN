@@ -19,7 +19,6 @@ from export.deployment_artifacts import (
 )
 from export.filesystem_runtime import (
     filesystem_shell_component_source,
-    normalize_single_output_port,
     stage_input_bindings,
     validate_output_ports,
 )
