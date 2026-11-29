@@ -6,27 +6,24 @@
 # Run on the deployment host, normally by the Deploy workflow. Steps:
 #   1. Pull that commit's images (nothing is stopped yet; a failed pull
 #      leaves the running deployment untouched).
-#   2. Ask the new backend image whether the database lacks schema steps of
-#      this commit (`migrate.main(["--pending"])`, which changes nothing).
-#      Only exit 0 together with the line "has no pending step" means none
-#      is pending. Otherwise (steps pending, error, time limit, an image
-#      without the check) run scripts/backup_vm.sh of this commit first. If
-#      that backup fails, stop here: nothing has changed and the running
-#      deployment keeps running. INLUMEN_DEPLOY_WITHOUT_BACKUP=1 skips this
-#      backup for one urgent deploy, with a warning.
+#   2. Log which schema steps of this commit the database does not have yet
+#      (`migrate.main(["--pending"])` in the new backend image, which changes
+#      nothing). This is information only: the deploy takes no backup, and
+#      an error or time-out of this check never stops the deploy.
 #   3. Check out the commit, so the Compose file matches the images.
 #   4. Start the services. Compose runs `migrate` before the backend.
 #   5. Wait until backend, codegen, runner and frontend are healthy and run
 #      the expected images, and until the public URL answers.
 #   6. On any failure in 3-5, put back the previous checkout and image
-#      settings and start them again. The database is NOT rolled back: if a
-#      migration ran, restore it from the backup of step 2. The same happens
-#      when the job is cancelled (SIGINT or SIGTERM) during 3-5, but then
-#      without waiting for health checks: the runner kills the job about
-#      10 s after the first signal.
+#      settings and start them again. The same happens when the job is
+#      cancelled (SIGINT or SIGTERM) during 3-5, but then without waiting for
+#      health checks: the runner kills the job about 10 s after the first
+#      signal. The database is NOT rolled back: a schema step that ran stays.
+#      To restore the data, use the last backup: the weekly one, or one taken
+#      by hand with scripts/backup_vm.sh before a risky migration.
 #
-# Only the four application containers restart; the databases keep running.
-# The backup of step 2 stops Neo4j for the seconds of its copy.
+# The deploy takes no backup, to keep it short. Only the four application
+# containers restart; the databases keep running.
 #
 # Settings (environment):
 #   INLUMEN_DEPLOY_DIR      checkout with docker-compose-prod.yml and
@@ -34,21 +31,14 @@
 #   INLUMEN_IMAGE_REGISTRY  image prefix (default: ghcr.io/datapact)
 #   INLUMEN_HEALTH_URL      public URL to check (optional)
 #   INLUMEN_HEALTH_TIMEOUT  seconds to wait for health, 1-600 (default: 600)
-#   INLUMEN_BACKUP_TIMEOUT  seconds the backup of step 2 may take before it
-#                           is stopped and the deploy fails, 1-1800
-#                           (default: 1800)
-#   INLUMEN_PENDING_TIMEOUT seconds for the check of step 2, 1-120 (default: 120)
-#   INLUMEN_DEPLOY_WITHOUT_BACKUP  set to 1 by an operator, on purpose, for
-#                           one urgent deploy when the backup cannot be
-#                           taken: the deploy then migrates without one
-#   The backup reads its own settings (INLUMEN_RESTIC_*, see backup_vm.sh).
+#   INLUMEN_PENDING_TIMEOUT seconds for the check of step 2, 1-30 (default: 30)
 #
-# Time limits, so that the worst case ends inside the 90 minutes of the
+# Time limits, so that the worst case ends inside the 60 minutes of the
 # Deploy job (deploy.yml, timeout-minutes) and GitHub never cancels a deploy
-# halfway: lock wait 900 s + pull 600 s + pending check 130 s + backup
-# 1800 s (+60 s until it is killed) + health checks 600 s + rollback health
-# checks 600 s = 4690 s, about 78 minutes. The remaining 12 minutes are for
-# the two `compose up` runs and git.
+# halfway: lock wait 900 s + pull 600 s (+10 s until it is killed) + pending
+# check 30 s (+5 s) + health checks 600 s + rollback health checks 600 s =
+# 2745 s, about 46 minutes. The remaining 14 minutes are for the two
+# `compose up` runs and git.
 #
 # The chosen images are written to .env.deploy next to .env.production, which
 # holds no secrets. Compose reads .env.production first and .env.deploy second.
@@ -60,18 +50,16 @@ COMMIT="${1:-}"
 DIR="${INLUMEN_DEPLOY_DIR:?INLUMEN_DEPLOY_DIR is required}"
 REGISTRY="${INLUMEN_IMAGE_REGISTRY:-ghcr.io/datapact}"
 HEALTH_TIMEOUT="${INLUMEN_HEALTH_TIMEOUT:-600}"
-BACKUP_TIMEOUT="${INLUMEN_BACKUP_TIMEOUT:-1800}"
 LOCK_WAIT=900
 PULL_TIMEOUT=600
-PENDING_TIMEOUT="${INLUMEN_PENDING_TIMEOUT:-120}"
+PENDING_TIMEOUT="${INLUMEN_PENDING_TIMEOUT:-30}"
 # A value outside the range would break the time budget above; 0 must not
 # mean "no limit".
 in_range() {  # in_range <value> <max>: a whole number from 1 to max
   [[ "$1" =~ ^[1-9][0-9]*$ ]] && [ "$1" -le "$2" ]
 }
 in_range "$HEALTH_TIMEOUT" 600 || { echo "INLUMEN_HEALTH_TIMEOUT must be a whole number from 1 to 600" >&2; exit 2; }
-in_range "$PENDING_TIMEOUT" 120 || { echo "INLUMEN_PENDING_TIMEOUT must be a whole number from 1 to 120" >&2; exit 2; }
-in_range "$BACKUP_TIMEOUT" 1800 || { echo "INLUMEN_BACKUP_TIMEOUT must be a whole number from 1 to 1800" >&2; exit 2; }
+in_range "$PENDING_TIMEOUT" 30 || { echo "INLUMEN_PENDING_TIMEOUT must be a whole number from 1 to 30" >&2; exit 2; }
 PROJECT=inlumen
 SERVICES=(backend codegen runner frontend)
 
@@ -80,8 +68,6 @@ cd "$DIR"
 
 # One deploy at a time. The weekly backup (scripts/backup_vm.sh) takes the
 # same lock, so a deploy waits for a running backup instead of colliding.
-# The backup of step 2 runs while this lock is held and inherits it as
-# descriptor 9 (INLUMEN_BACKUP_LOCK_HELD=1), so it does not wait for itself.
 exec 9>"$DIR/.deploy.lock"
 flock -w "$LOCK_WAIT" 9 || { echo "Another deploy or backup held the lock for ${LOCK_WAIT}s; nothing changed. Run the Deploy workflow again later." >&2; exit 1; }
 
@@ -170,52 +156,28 @@ log "Pulling images for $COMMIT"
 timeout --kill-after=10 "$PULL_TIMEOUT" docker compose -p "$PROJECT" --env-file .env.production \
   --env-file "$NEXT_ENV" -f docker-compose-prod.yml pull --quiet migrate "${SERVICES[@]}"
 
-# 2. Back up before a schema change. The check exits 0 when nothing is
+# 2. Log the pending schema steps. Information only: the result, an error or
+# a time-out never stops the deploy. The check exits 0 when nothing is
 # pending, 3 when steps are pending (also when the table schema_version does
-# not exist yet), 1 when the database cannot be read.
-backup_before_migration() {
-  local script status=0
-  if [ "${INLUMEN_DEPLOY_WITHOUT_BACKUP:-}" = 1 ]; then
-    log "WARNING: DEPLOYING WITHOUT A BACKUP BEFORE THE MIGRATION (INLUMEN_DEPLOY_WITHOUT_BACKUP=1). Unset it after this deploy."
-    echo "::warning::Deployed $COMMIT without a backup before the migration (INLUMEN_DEPLOY_WITHOUT_BACKUP=1)"
-    return 0
-  fi
-  script=$(mktemp)
-  # The backup script of the commit being deployed, as for this script.
-  git show "$COMMIT:scripts/backup_vm.sh" >"$script"
-  log "Backing up before the migration (at most ${BACKUP_TIMEOUT}s)"
-  INLUMEN_DEPLOY_DIR="$DIR" INLUMEN_BACKUP_LOCK_HELD=1 INLUMEN_BACKUP_TAG=pre-migration \
-    timeout --kill-after=60 "$BACKUP_TIMEOUT" bash "$script" || status=$?
-  rm -f "$script"
-  [ "$status" = 0 ] && return 0
-  [ "$status" = 124 ] && log "The backup did not finish within ${BACKUP_TIMEOUT}s and was stopped"
-  log "Backup failed (exit $status). Deploy stopped before the migration; the running version is unchanged."
-  # The backup restarts Neo4j itself when it stops; this covers a backup that
-  # was killed during its copy of the Neo4j data.
-  compose start neo4j >/dev/null 2>&1 || log "Could not start Neo4j; check: docker compose -p $PROJECT ps"
-  rm -f "$NEXT_ENV" "${PREV_ENV:-}"
-  record backup-failed
-  exit 1
-}
-
-log "Checking for pending schema steps"
-# The check calls migrate.main(["--pending"]) instead of `migrate.py
-# --pending`: an image whose migrate.py has no such option would ignore the
-# option and migrate, while its main() takes no argument, so this call fails
-# there with a TypeError and changes nothing.
+# not exist yet), 1 when the database cannot be read. It calls
+# migrate.main(["--pending"]) instead of `migrate.py --pending`: an image
+# whose migrate.py has no such option would ignore the option and migrate,
+# while its main() takes no argument, so this call fails there and changes
+# nothing.
+log "Checking for pending schema steps (at most ${PENDING_TIMEOUT}s)"
 pending_status=0
-pending_output=$(timeout --kill-after=10 "$PENDING_TIMEOUT" docker compose -p "$PROJECT" \
+pending_output=$(timeout --kill-after=5 "$PENDING_TIMEOUT" docker compose -p "$PROJECT" \
   --env-file .env.production --env-file "$NEXT_ENV" -f docker-compose-prod.yml \
   run --rm --no-deps -T migrate python -c 'import migrate; migrate.main(["--pending"])' 2>&1) \
   || pending_status=$?
 printf '%s\n' "$pending_output"
-if [ "$pending_status" = 0 ] && grep -q "has no pending step" <<<"$pending_output"; then
-  log "No pending schema step; no backup needed"
-elif [ "$pending_status" = 3 ]; then
-  backup_before_migration
+pending_steps=$(sed -n 's/.*schema steps pending: //p' <<<"$pending_output" | tail -1)
+if [ "$pending_status" = 3 ] && [ -n "$pending_steps" ]; then
+  log "Schema steps pending: $pending_steps. The deploy takes no backup; the last backup is the weekly one, or one taken by hand."
+elif [ "$pending_status" = 0 ] && grep -q "has no pending step" <<<"$pending_output"; then
+  log "No pending schema step"
 else
-  log "Could not read the schema version (exit $pending_status); treating steps as pending"
-  backup_before_migration
+  log "Could not read the pending schema steps (exit $pending_status); continuing, the deploy takes no backup"
 fi
 
 rollback() {  # rollback [signal]

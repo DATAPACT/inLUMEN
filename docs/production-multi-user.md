@@ -300,7 +300,9 @@ step. The `production` GitHub environment only accepts `main`. The job runs
 `scripts/deploy_vm.sh` on a self-hosted runner on the VM (label `inlumen-vm`).
 The script:
 
-1. Pulls the commit's images while the current version keeps running.
+1. Pulls the commit's images while the current version keeps running, and
+   logs which schema steps are pending (information only; it never stops
+   the deploy).
 2. Checks out the commit and starts it. Compose runs `migrate` first. Only the
    application containers restart; Postgres, Neo4j and MinIO keep running.
 3. Waits until backend, codegen, runner and frontend are healthy, run the
@@ -342,12 +344,16 @@ Setup on the VM, once:
 mkdir -p ~/.config/inlumen-backup
 openssl rand -base64 32 > ~/.config/inlumen-backup/restic-password
 chmod 600 ~/.config/inlumen-backup/restic-password
+# First run only: create the repository
+/path/to/inLUMEN/scripts/backup_vm.sh --init
 # Every Sunday at 03:00 (VM time)
 ( crontab -l 2>/dev/null; echo '0 3 * * 0 /path/to/inLUMEN/scripts/backup_vm.sh >> $HOME/backups/inlumen-backup.log 2>&1' ) | crontab -
 ```
 
 Replace `/path/to/inLUMEN` with the folder of the checkout on the VM. Cron
-expands `$HOME` when the job runs.
+expands `$HOME` when the job runs. Without `--init`, the script refuses to
+create a repository whose folder is missing, because that usually means a
+different user or `$HOME` than the one that made the backups so far.
 
 Store a copy of the password outside the VM. Without it the backups cannot be
 read. The repository (`~/backups/inlumen-restic`) is on the same disk as the

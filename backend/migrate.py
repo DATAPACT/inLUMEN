@@ -12,7 +12,7 @@ migration could not run, for example a lock was not granted in time.
 release has steps that the database does not have yet: exit code 0 when none
 is pending, 3 when at least one is pending (a database without the table
 ``schema_version`` counts as pending), 1 when the database cannot be read.
-``scripts/deploy_vm.sh`` uses it to decide whether to take a backup first.
+``scripts/deploy_vm.sh`` logs its answer before a deploy; it takes no backup.
 """
 
 from __future__ import annotations
@@ -43,7 +43,8 @@ def report_pending() -> None:
 
     Exit code 0 (returns normally) when no step is pending, 3 when steps are
     pending, 1 when the database cannot be read. ``scripts/deploy_vm.sh``
-    also requires the line "has no pending step" before it skips the backup.
+    logs "No pending schema step" only after exit 0 with the line "has no
+    pending step".
     """
     engine = _engine()
     try:
