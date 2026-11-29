@@ -23,8 +23,8 @@ workspace isolation and documents the boundaries of recovery and data portabilit
 ## Installation and supported evaluation environment
 
 This is a source-distributed, **fresh-install-only prerelease**. No in-place
-Beta 2 upgrade is certified. Read [compatibility and preservation](../../docs/operations/beta3-compatibility.md)
-before using existing data. Use the [copyable quickstart](../../docs/prototype-quickstart.md)
+Beta 2 upgrade is certified. Read [compatibility and preservation](compatibility.md)
+before using existing data. Use the [copyable quickstart](../../prototype-quickstart.md)
 and its committed example files. The source tag is `v1.0.0-beta.3` once published;
 until then use the exact candidate commit recorded in the acceptance checklist.
 
@@ -36,7 +36,7 @@ live walkthrough. Initial builds require Internet access and a running Docker
 daemon. No prebuilt application images or binaries are supplied by this release.
 
 Local `AUTH_ENABLED=false` shares one workspace. For multiple users, follow the
-[Keycloak deployment guide](../../docs/production-multi-user.md). The disposable
+[Keycloak deployment guide](../../production-multi-user.md). The disposable
 two-user check used real Keycloak on local HTTP; it does not certify a fresh
 production TLS/Cloudflare deployment on the final candidate.
 
@@ -70,22 +70,22 @@ not Beta release identifiers. Artifact schema versions remain independent:
 `inlumen.deployment-bundle@2`, `inlumen.run-spec@3`,
 `inlumen.artifact-contract@3`, and `inlumen.run-result@1`.
 
-Source is provided under the repository [Apache-2.0 license](../../LICENSE).
+Source is provided under the repository [Apache-2.0 license](../../../LICENSE).
 Dependencies and container base images retain their own licenses.
 
 Report ordinary bugs in [GitHub issues](https://github.com/DATAPACT/inLUMEN/issues),
 including the source SHA/tag, OS/architecture, Docker/Compose versions, topology,
 reproduction steps and redacted logs. Never include credentials or private inputs.
 Report suspected vulnerabilities privately through [GitHub private reporting](https://github.com/DATAPACT/inLUMEN/security/advisories/new).
-See the [security policy](../../SECURITY.md). Do not post sensitive vulnerability
+See the [security policy](../../../SECURITY.md). Do not post sensitive vulnerability
 details to public issues.
 
 ## Verification records
 
-- [Fresh local browser walkthrough and exported runtime](../../docs/operations/beta3-local-walkthrough.md)
-- [Live generation, failure, cancellation and restart cases](../../docs/operations/beta3-generation-lifecycle.md)
-- [Real two-user login, isolation and representative restoration](../../docs/operations/beta3-auth-recovery.md)
-- [Source archive and image-build verification](../../docs/operations/beta3-source-package.md)
+- [Fresh local browser walkthrough and exported runtime](local-walkthrough.md)
+- [Live generation, failure, cancellation and restart cases](generation-lifecycle.md)
+- [Real two-user login, isolation and representative restoration](auth-recovery.md)
+- [Source archive and image-build verification](source-package.md)
 - [Release acceptance and final candidate tracking](https://github.com/DATAPACT/inLUMEN/issues/129)
 
 Each record names its tested source revision and limitations. Final acceptance

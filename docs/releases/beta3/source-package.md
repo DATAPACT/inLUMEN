@@ -35,6 +35,6 @@ Before publication, name the final merged commit, verify all six CI checks,
 reconcile issue #129, and create the annotated tag only on that accepted commit.
 Generate source assets from that tag and record their own checksums; do not reuse
 this archive's checksum for a different revision or GitHub-generated archive.
-When copying `.github/releases/v1.0.0-beta.3.md` into GitHub release notes,
+When copying `docs/releases/beta3/release-notes.md` into GitHub release notes,
 resolve its relative repository links to absolute URLs at the accepted tag.
 Review the draft before publication. No published tag may be retargeted.

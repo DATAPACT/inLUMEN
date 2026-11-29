@@ -3,7 +3,7 @@
 Beta 6 is a prerelease for controlled evaluation. **An in-place upgrade from
 Beta 5 is not certified.** The supported path is the same as before: a fresh
 installation, with pipelines preserved and rebuilt as described in
-[compatibility and data preservation](beta3-compatibility.md).
+[compatibility and data preservation](../beta3/compatibility.md).
 
 This page reports what was checked on 2026-11-26 when Beta 5 data was opened
 with the code on `main`, so that an evaluator who upgrades in place knows what
@@ -14,7 +14,7 @@ is known and what is not. The run output is in
 
 1. **Regenerate generated packages** before a new export. Exports use artifact
    contract v4; packages generated with Beta 5 show as stale. See
-   [contract v3 to v4](../migrations/artifact-contract-v3-to-v4.md). Historical
+   [contract v3 to v4](../../migrations/artifact-contract-v3-to-v4.md). Historical
    snapshots and exported runtime source are not rewritten.
 2. **Review the new settings.** `INLUMEN_RUN_ARTIFACT_STORAGE`,
    `INLUMEN_RUN_ARTIFACT_RETENTION_DAYS`, `MINIO_ENDPOINT` and `MINIO_SECURE` are

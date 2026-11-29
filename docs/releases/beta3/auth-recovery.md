@@ -14,7 +14,7 @@ checkout, updated to merged main. Unlike the default development Compose file,
 Neo4j/MinIO data were named volumes so the named-volume backup tool covered them.
 The frontend ran the Node 22 development image; this was not the production
 Nginx/Gunicorn/Cloudflare topology. Host/Docker characteristics are recorded in
-[the fresh-install walkthrough](beta3-local-walkthrough.md).
+[the fresh-install walkthrough](local-walkthrough.md).
 
 A disposable Keycloak 26.7.3 container used the official image digest recorded
 in the evidence, `start-dev --import-realm`, and a local `beta3` realm. The
@@ -102,7 +102,7 @@ not certify Beta 2 upgrades, external identity-provider restoration, TLS/ingress
 whole-host loss, a populated model cache, active-job backup, or capacity. The
 backup script does not automatically include bind mounts or detached model
 volumes. The full preservation inventory and proposed fresh-install-only policy
-are in [compatibility and preservation](beta3-compatibility.md).
+are in [compatibility and preservation](compatibility.md).
 
 All temporary application/Keycloak containers were stopped after verification;
 test volumes, private configuration, and archives remain locally for review.

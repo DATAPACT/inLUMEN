@@ -24,10 +24,10 @@ contract versions are unchanged. Historical records remain readable without a
 fabricated duration. Synchronous node-generation requests do not gain background
 history through this change. A Beta 3 in-place upgrade is not certified by these
 checks; retain the existing fresh-install-only evaluation policy until separately
-verified. Follow the [quickstart](prototype-quickstart.md) and
-[compatibility and preservation guidance](operations/beta3-compatibility.md).
+verified. Follow the [quickstart](../../prototype-quickstart.md) and
+[compatibility and preservation guidance](../beta3/compatibility.md).
 
-See [implementation verification](operations/beta4-verification.md) for test
+See [implementation verification](verification.md) for test
 results and limits. Package round-trip export/import (#103), graph previews (#63),
 interactive tutorials (#92), broad UI refactoring (#77), and integrations remain
 follow-up work. The [release verification receipt](https://github.com/DATAPACT/inLUMEN/releases/download/v1.0.0-beta.4/release-verification.json)
@@ -41,7 +41,7 @@ Beta 3 evaluation environment is macOS ARM64 with Docker Desktop, Node 22 and
 native Dagster execution; final package verification records the observed versions.
 No prebuilt images or binaries are supplied. Builds require Internet access.
 Local authentication-disabled mode shares one workspace; see the
-[multi-user guide](production-multi-user.md) for Keycloak deployment.
+[multi-user guide](../../production-multi-user.md) for Keycloak deployment.
 
 Review generated code and dependencies before running them. The codegen service
 controls Docker and must remain private. Dagster is native execution; Argo is
@@ -52,8 +52,8 @@ identity-provider recovery, capacity or model-quality claim.
 
 The repository tag is the product version; component package versions remain
 internal metadata. Artifact schema versions are unchanged. Source is licensed
-under [Apache-2.0](../LICENSE); dependencies retain their own licenses. Report
+under [Apache-2.0](../../../LICENSE); dependencies retain their own licenses. Report
 ordinary bugs in [GitHub issues](https://github.com/DATAPACT/inLUMEN/issues), with
 the source SHA and redacted reproduction details. Report vulnerabilities through
 [private reporting](https://github.com/DATAPACT/inLUMEN/security/advisories/new);
-see the [security policy](../SECURITY.md).
+see the [security policy](../../../SECURITY.md).
