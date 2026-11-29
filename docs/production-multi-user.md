@@ -321,15 +321,11 @@ The script:
    `docker network create` is only logged; a value that is not a plain network
    name stops the deploy before anything changes.
 2. Pulls the commit's images while the current version keeps running.
-3. Logs which schema steps of this commit the database does not have yet (the
-   new backend image is asked; this check only reads). This is information
-   only: the deploy takes no backup, and an error or a time-out (30 seconds)
-   of the check never stops the deploy.
-4. Checks out the commit and starts it. Compose runs `migrate` first. Only the
+3. Checks out the commit and starts it. Compose runs `migrate` first. Only the
    application containers restart; Postgres, Neo4j and MinIO keep running.
-5. Waits until backend, codegen, runner and frontend are healthy, run the
+4. Waits until backend, codegen, runner and frontend are healthy, run the
    expected images, and the public `/healthz` answers.
-6. If any of this fails, checks out the previous commit with its previous
+5. If any of this fails, checks out the previous commit with its previous
    images and starts it again.
 
 The deploy takes no backup, so that it stays short. Backups are the weekly
@@ -342,12 +338,17 @@ To go back to the data before the migration, restore the last backup.
 
 Each step of the deploy has a time limit, so that the deploy ends within the
 60 minutes of the Deploy job: waiting for the lock 15 minutes, pulling
-10 minutes, the check 30 seconds, health checks 10 minutes (and 10 more for
-the health checks of a rollback). If the deploy waited 15 minutes for a
+10 minutes, health checks 10 minutes (and 10 more for the health checks of a
+rollback). If the deploy waited 15 minutes for a
 running backup or deploy, it stops without changes; run the Deploy workflow
 again. If the job is cancelled after the new version was started, the previous
 version is put back without waiting for its health checks; check it with
 `docker compose -p inlumen ps`.
+
+The deploy runs no schema check. To see beforehand whether a deploy will apply
+a schema step, ask the new backend image by hand with `migrate.py --pending`
+(it only reads; exit code 0 none pending, 3 pending, 1 database not readable).
+The command is in the header of `scripts/deploy_vm.sh`.
 
 The chosen images are written to `.env.deploy` beside `.env.production`;
 Compose must read both, in that order, for manual commands to use the same
