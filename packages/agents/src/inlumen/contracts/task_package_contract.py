@@ -12,6 +12,19 @@ from packaging.utils import parse_wheel_filename
 
 from .artifact_runtime import CONTRACT_ID, ArtifactContractError, validate_declaration
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "AUTHORING_GUIDE",
+    "EXAMPLE",
+    "TASK_METADATA_FILENAME",
+    "TASK_SCHEMA",
+    "parse_task_metadata",
+    "public_manifest",
+    "resolve_requirements",
+    "task_data_contract",
+    "validate_package",
+]
+
 TASK_METADATA_FILENAME = 'inlumen.task.json'
 # This data file also generates the public schema, documentation and browser help.
 _SPEC = json.loads(__import__('pathlib').Path(__file__).with_name('task_package_spec.json').read_text())

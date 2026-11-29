@@ -13,6 +13,12 @@ from typing import Any
 from .node_ports import normalize_node_ports
 from .step_types import normalize_step_type
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "PROJECT_IR_SCHEMA_VERSION",
+    "project_document",
+]
+
 PROJECT_IR_SCHEMA_VERSION = "inlumen.project@2"
 
 # The first template the palette lists for each component type.

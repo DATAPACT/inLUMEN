@@ -20,6 +20,12 @@ from typing import Any
 from .store import GraphStore
 from .tools import build_pipeline_editor_tools
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "SCENARIOS",
+    "observe",
+]
+
 Step = tuple[str, dict[str, Any] | Callable[[list[Any]], dict[str, Any]]]
 
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")

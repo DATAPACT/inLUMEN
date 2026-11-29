@@ -6,6 +6,13 @@ from typing import Any
 
 from .step_types import normalize_step_type
 
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "normalize_node_ports",
+    "ports_for_template",
+    "ports_json",
+]
+
 
 DEFAULT_NODE_PORTS = {
     "source": {"inputs": [], "outputs": [{"id": "data", "name": "data", "type": "any", "required": True, "description": "Source data."}]},

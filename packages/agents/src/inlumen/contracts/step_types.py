@@ -1,3 +1,8 @@
+# The public names of this module, see the Stability section of the README.
+__all__ = [
+    "normalize_step_type",
+]
+
 CANONICAL_STEP_TYPES = {
     "source",
     "task",

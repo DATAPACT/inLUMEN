@@ -1,0 +1,74 @@
+# Changelog of inlumen-agents
+
+The package is versioned with inLUMEN releases: `v1.0.0-beta.6` is 1.0.0b6
+(ADR 0005). Each entry lists the changes a user of the library can see. The
+public API is defined in the Stability section of the [README](README.md); a
+change to it is always listed here.
+
+## Unreleased
+
+Changes since `v1.0.0-beta.6` (27 November 2026).
+
+### Added
+
+- A declared public API: `__all__` in the public modules, listed in the new
+  Stability section of the README. `tests/test_public_api.py` pins the public
+  names and the signatures of the documented entry points. No name was renamed,
+  moved or removed, and every import path of 1.0.0b6 still works.
+- `py.typed`: type checkers now read the type hints of the package (PEP 561).
+- This changelog.
+- `inlumen.design.from_code.design_from_code`: infers a pipeline design from a
+  ZIP of existing code, in one model call (#221, #226). Attached input files of
+  the code ZIP become Sources of the design (#229). This module is not part of
+  the declared public API yet.
+- A plain delete, clear or connect request is carried out with one small model
+  call instead of the full design agent (`inlumen.design.fast_edit`) (#218).
+
+### Changed
+
+- The design agent answers an edit that is not valid on its own without a
+  repair round, and undoes a turn whose changes were all flagged as not valid
+  alone (#217, #231). The tool results of such an edit end with a note, which
+  `inlumen.design.store_contract` takes into account.
+- The system prompt of the full design agent is shorter, and the canvas is sent
+  to the model once per turn (#232).
+- The `codegen` extra requires `pydantic<3`, because the code generator uses
+  the pydantic 2 API.
+
+## 1.0.0b6 (27 November 2026)
+
+First release, with inLUMEN 1.0.0 Beta 6 (#171). It is built from the release
+commit and tagged `v1.0.0-beta.6`; it is not on PyPI. Pre-releases
+1.0.0b6.dev0 to 1.0.0b6.dev6 were published to PyPI between 5 and 20 November
+2026 from `main`.
+
+### Added
+
+- `inlumen.contracts` (no extra): the pipeline graph model shared by the agents
+  and the inLUMEN services. Port types and connection rules
+  (`port_types.json`, version 1), Parallel Map and Collect scopes, the artifact
+  runtime (contract `inlumen.generic-node@2`), Task package v1
+  (`task_package_spec.json`), step types, node ports and parameters, node
+  definitions, graph validation, subpipeline references, the connector catalog,
+  plugin manifests (`inlumen.plugin@1`), implementation plans and Project JSON
+  (`inlumen.project@2`). It replaced the Python copies of `shared/`.
+- `inlumen.design` (extra `design`): the pipeline design agent.
+  `inlumen.design.run.design()` runs it on an in-memory graph
+  (`InMemoryGraphStore`) and returns a `DesignResult` with the graph, Project
+  JSON, the model requests and the catalog fingerprint. `GraphStore` defines the
+  graph operations; `store_contract` holds scenarios that every store must pass.
+  The catalog of components, plugins and reusable pipelines is passed in as a
+  `Catalog` snapshot.
+- `inlumen.codegen` (extra `codegen`): the code generator.
+  `inlumen.codegen.run.generate()` turns a canvas graph into one Task package
+  per step and runs the same planning, generation, repair and validation as the
+  codegen service. The model (`ModelClient`, `http_model()`) and the sandbox
+  (`DockerSandbox`, `NoSandbox`) are chosen per run.
+- Model requests are reported per request (tokens, latency, outcome) to an
+  optional event sink and in the result.
+- OpenAI request handling shared by chat and code generation: Chat Completions
+  or Responses chosen per model, reasoning effort, and provider errors that keep
+  their status and message with credentials removed.
+- Declared outputs decide a step's contract and whether it trains a model.
+- Numeric thread pools in the code sandboxes are limited to the CPUs of the
+  sandbox.
