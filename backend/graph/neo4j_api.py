@@ -48,8 +48,13 @@ NEO4J_URI, NEO4J_USERNAME, NEO4J_PASSWORD = get_neo4j_settings()
 graph_data = []
 
 app = Flask(__name__)
-from flask_setup import install_cors, install_request_observability
+from flask_setup import install_cors, install_error_handlers, install_request_observability, internal_error_response
 install_request_observability(app)
+# Registered before graph_revision_headers, so that it runs after that hook
+# (Flask runs after_request hooks in reverse order). The 409 response that
+# graph_revision_headers builds on a graph conflict thus gets the CORS headers.
+install_cors(app)
+install_error_handlers(app)
 
 _base_driver = GraphDatabase.driver(
     NEO4J_URI, auth=(NEO4J_USERNAME, NEO4J_PASSWORD)
@@ -234,7 +239,7 @@ def health():
     try:
         driver.verify_connectivity()
     except Exception as exc:
-        return jsonify({'status': 'unavailable', 'details': str(exc)}), 503
+        return internal_error_response(exc, "Graph database unavailable", status_code=503, code="unavailable", status="unavailable")
     return jsonify({'status': 'ok'}), 200
 
 
@@ -1372,11 +1377,6 @@ def _provenance_context_from_payload(data: dict) -> dict:
     }
 
 
-# Registered here, after graph_revision_headers, so that it runs before that
-# hook. The 409 response that graph_revision_headers builds on a conflict
-# therefore carries no CORS headers, as before.
-install_cors(app)
-
 # Adds a pipeline step into Neo4J:
 @app.route('/neo4j_add_node', methods=['POST'])
 @require_auth
@@ -1488,7 +1488,7 @@ def neo4j_add_node():
             return jsonify(record["n"]._properties), 200
     except Exception as e:
         print("[neo4j_api.py] Error executing Neo4j query:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.get('/neo4j_resolve_file')
@@ -1553,7 +1553,7 @@ def neo4j_add_file():
             return jsonify(record["n"]._properties), 200
     except Exception as e:
         print("[neo4j_api.py] Error executing Neo4j query:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 # Removes a FILE node once a file is removed (if several alike - delete most recent)
 @app.route('/neo4j_delete_file', methods=['DELETE', 'OPTIONS'])
@@ -1595,7 +1595,7 @@ def neo4j_delete_file():
             return jsonify(record["n"]._properties), 200
     except Exception as e:
         print("[neo4j_api.py] Error executing Neo4j query:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 # Updates a pipeline step in Neo4J:
 @app.route('/neo4j_update_node', methods=['POST'])
@@ -1665,7 +1665,7 @@ def neo4j_update_node():
             return jsonify(record["n"]._properties), 200
     except Exception as e:
         print("[neo4j_api.py] Error executing Neo4j query:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_replace_task_packages', methods=['POST'])
@@ -1703,8 +1703,10 @@ def neo4j_replace_task_packages():
                 """, id=node_id, artifact=json.dumps(item["artifact"])).consume()
             _record_provenance_event(session, "task_packages_imported", "manual", "Imported validated Task packages.", {"node_ids": [p["node_id"] for p in packages]})
         return jsonify({"imported": len(packages), "packages": packages}), 200
-    except Exception as exc:
+    except ValueError as exc:
         return jsonify({"error": str(exc)}), 422
+    except Exception as exc:
+        return internal_error_response(exc, "Task packages could not be stored", status_code=422, code="task_package_store_failed")
 
 
 @app.route('/neo4j_update_generated_artifact', methods=['POST'])
@@ -1762,7 +1764,7 @@ def neo4j_update_generated_artifact():
             return jsonify(record["n"]._properties), 200
     except Exception as e:
         print("[neo4j_api.py] Error storing generated artifact:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
     
 # Deletes all nodes and edges, returns STEP flow_ids deleted
 @app.route('/neo4j_clear_nodes', methods=['DELETE', 'OPTIONS'])
@@ -1793,7 +1795,7 @@ def neo4j_clear_nodes():
         }), 200
     except Exception as e:
         print("[neo4j_api.py] Error clearing Neo4j:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_clear_pipeline_workspace', methods=['POST', 'OPTIONS'])
@@ -1849,7 +1851,7 @@ def neo4j_clear_pipeline_workspace():
         }), 200
     except Exception as e:
         print("[neo4j_api.py] Error clearing pipeline workspace:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 # Deletes one STEP node and edges:
 @app.route('/neo4j_delete_node/<flow_id>', methods=['DELETE', 'OPTIONS'])
@@ -1900,7 +1902,7 @@ def neo4j_delete_node(flow_id):
         return jsonify({"status": "ok", "deleted": flow_id}), 200
     except Exception as e:
         print("[neo4j_api.py] Delete error:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 # Add edge between two steps
 @app.route('/neo4j_add_edge', methods=['POST'])
@@ -1962,7 +1964,7 @@ def neo4j_add_edge():
             }), 200
     except Exception as e:
         print("[neo4j_api.py] Error executing Neo4j relation query:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
     
 # Remove edge between two steps
 @app.route('/neo4j_delete_edge', methods=['DELETE', 'OPTIONS'])
@@ -2027,7 +2029,7 @@ def neo4j_delete_edge():
             }), 200
     except Exception as e:
         print("[neo4j_api.py] Error executing Neo4j relation query:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 @app.route('/neo4j_get_all_files', methods=['GET'])
 @require_auth
@@ -2051,7 +2053,7 @@ def neo4j_get_all_files():
             return jsonify(files), 200
     except Exception as e:
         print("[neo4j_api.py] Error executing Neo4j query:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
     
 @app.route('/neo4j_get_overview_properties', methods=['GET'])
 @require_auth
@@ -2106,7 +2108,7 @@ def neo4j_get_overview_properties():
             }), 200
     except Exception as e:
         print("[neo4j_api.py] Error executing Neo4j query:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_update_pipeline_overview', methods=['POST', 'OPTIONS'])
@@ -2200,7 +2202,7 @@ def neo4j_update_pipeline_overview():
             }), 200
     except Exception as e:
         print("[neo4j_api.py] Error updating pipeline overview:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
     
 @app.route('/neo4j_get_pipeline_updated_at', methods=['GET'])
 @require_auth
@@ -2223,7 +2225,7 @@ def neo4j_get_pipeline_updated_at():
             return jsonify({"updated_at": updated_at}), 200
     except Exception as e:
         print("[neo4j_api.py] Error getting PIPELINE.updated_at:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_list_pipeline_versions', methods=['GET'])
@@ -2269,7 +2271,7 @@ def neo4j_list_pipeline_versions():
             return jsonify({"versions": versions}), 200
     except Exception as e:
         print("[neo4j_api.py] Error listing pipeline versions:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 def _reusable_pipeline_records(session, pipeline_uid=None, legacy_version_uid=None):
@@ -2353,7 +2355,7 @@ def neo4j_reusable_pipelines():
                 }), 200
         except Exception as e:
             print("[neo4j_api.py] Error deleting reusable pipeline:", e)
-            return jsonify({"error": str(e)}), 500
+            return internal_error_response(e)
     if request.method == 'GET':
         try:
             with driver.session() as session:
@@ -2369,7 +2371,7 @@ def neo4j_reusable_pipelines():
                     })
                 return jsonify({"pipelines": pipelines}), 200
         except Exception as exc:
-            return jsonify({"error": str(exc)}), 500
+            return internal_error_response(exc)
 
     payload = request.get_json(force=True) or {}
     graph = hydrate_reusable_file_references(normalize_reusable_pipeline_graph(payload.get('graph')))
@@ -2403,7 +2405,10 @@ def neo4j_reusable_pipelines():
             try:
                 _snapshot_version_files(pipeline_uid, graph)
             except Exception as exc:
-                return jsonify({"error": "Reusable pipeline was not saved because an attachment is unavailable", "details": str(exc)}), 422
+                return internal_error_response(
+                    exc, "Reusable pipeline was not saved because an attachment is unavailable",
+                    status_code=422, code="attachment_unavailable",
+                )
             record = session.run("""
                 MERGE (p:PIPELINE {uid:$pipeline_uid})
                 ON CREATE SET p.created_at = datetime()
@@ -2420,7 +2425,7 @@ def neo4j_reusable_pipelines():
                 node_count=len(graph["nodes"]), edge_count=len(graph["edges"])).single().data()
             return jsonify(_reusable_response(record, graph)), 200
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return internal_error_response(exc)
 
 
 @app.route('/neo4j_reusable_pipeline', methods=['GET'])
@@ -2438,7 +2443,7 @@ def neo4j_reusable_pipeline_version():
             graph = _reusable_graph(records[0])
             return jsonify(_reusable_response(records[0], graph)), 200
     except Exception as exc:
-        return jsonify({"error": str(exc)}), 500
+        return internal_error_response(exc)
 
 
 @app.route('/neo4j_attach_reusable_pipeline_version', methods=['POST', 'OPTIONS'])
@@ -2544,7 +2549,7 @@ def neo4j_attach_reusable_pipeline_version():
             return jsonify({**response_payload, "attached": True}), 200
     except Exception as e:
         print("[neo4j_api.py] Error attaching reusable pipeline:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_save_pipeline_version', methods=['POST', 'OPTIONS'])
@@ -2638,7 +2643,7 @@ def neo4j_save_pipeline_version():
             return jsonify({"version": record.data() if record else None}), 200
     except Exception as e:
         print("[neo4j_api.py] Error saving pipeline version:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_save_pipeline_main', methods=['POST', 'OPTIONS'])
@@ -2666,7 +2671,7 @@ def neo4j_save_pipeline_main():
             return jsonify({"version": version}), 200
     except Exception as e:
         print("[neo4j_api.py] Error saving main pipeline version:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_save_pipeline_active_version', methods=['POST', 'OPTIONS'])
@@ -2706,7 +2711,7 @@ def neo4j_save_pipeline_active_version():
             return jsonify({"version": version}), 200
     except Exception as e:
         print("[neo4j_api.py] Error saving active pipeline version:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_restore_pipeline_version', methods=['POST', 'OPTIONS'])
@@ -2789,7 +2794,7 @@ def neo4j_restore_pipeline_version():
             return jsonify({"version": version, "graph": graph, "file_restore": file_restore}), 200
     except Exception as e:
         print("[neo4j_api.py] Error restoring pipeline version:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_set_pipeline_version_as_main', methods=['POST', 'OPTIONS'])
@@ -2884,7 +2889,7 @@ def neo4j_set_pipeline_version_as_main():
             }), 200
     except Exception as e:
         print("[neo4j_api.py] Error setting pipeline version as Main:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_delete_pipeline_version', methods=['DELETE', 'OPTIONS'])
@@ -2971,7 +2976,7 @@ def neo4j_delete_pipeline_version():
             }), 200
     except Exception as e:
         print("[neo4j_api.py] Error deleting pipeline version:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_get_provenance_events', methods=['GET'])
@@ -3085,7 +3090,7 @@ def neo4j_get_provenance_events():
             }), 200
     except Exception as e:
         print("[neo4j_api.py] Error loading provenance events:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_record_provenance_event', methods=['POST', 'OPTIONS'])
@@ -3108,7 +3113,7 @@ def neo4j_record_provenance_event():
         return jsonify({"ok": True}), 200
     except Exception as e:
         print("[neo4j_api.py] Error recording provenance event:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 # (Internal) Run query by LLM
 @app.route('/neo4j_run_query', methods=['POST'])
@@ -3179,7 +3184,7 @@ def neo4j_update_node_position():
             )
         return jsonify({"ok": True}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_sync_graph', methods=['POST', 'OPTIONS'])
@@ -3222,7 +3227,7 @@ def neo4j_sync_graph():
         return jsonify(result), 200
     except Exception as e:
         print("[neo4j_api.py] Error syncing visible graph:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_restore_graph_history', methods=['POST', 'OPTIONS'])
@@ -3273,7 +3278,7 @@ def neo4j_restore_graph_history():
         }), 200
     except Exception as e:
         print("[neo4j_api.py] Error restoring graph history:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_get_graph', methods=['GET'])
@@ -3423,7 +3428,7 @@ def neo4j_get_graph():
 
     except Exception as e:
         print("[neo4j_api.py] Error executing neo4j_get_graph:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 @app.route('/neo4j_delete_node/<uid>', methods=['DELETE', 'OPTIONS'])
 @require_auth
@@ -3441,7 +3446,7 @@ def delete_node(uid):
         return jsonify({"status": f"Node with uid={uid} deleted"}), 200
     except Exception as e:
         print("[neo4j_api.py] Error deleting node:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
 
 
 @app.route('/neo4j_update_name', methods=['POST'])
@@ -3466,7 +3471,7 @@ def neo4j_update_name():
             return jsonify([dict(r) for r in results]), 200
     except Exception as e:
         print("[neo4j_api.py] Error executing Neo4j query:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)
     
 
 @app.route('/neo4j_update_description', methods=['POST'])
@@ -3491,4 +3496,4 @@ def neo4j_update_description():
             return jsonify([dict(r) for r in results]), 200
     except Exception as e:
         print("[neo4j_api.py] Error executing Neo4j query:", e)
-        return jsonify({"error": str(e)}), 500
+        return internal_error_response(e)

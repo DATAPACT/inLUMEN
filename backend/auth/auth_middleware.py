@@ -7,6 +7,8 @@ import jwt
 from jwt import PyJWKClient
 from jwt.exceptions import PyJWKClientConnectionError, PyJWKClientError
 
+from flask_setup import log_exception
+from runtime_config import validate_cors_configuration
 from workspaces.workspace_store import (
     Principal,
     WorkspaceAccessDenied,
@@ -52,8 +54,12 @@ def is_auth_enabled() -> bool:
 def validate_production_auth_configuration() -> None:
     is_auth_enabled()  # Validate configuration in development as well as production.
     _keycloak_clock_skew_seconds()
-    if os.getenv("APP_ENV", "development").strip().lower() != "production":
-        return
+    if os.getenv("APP_ENV", "development").strip().lower() == "production":
+        _validate_production_identity()
+    validate_cors_configuration()
+
+
+def _validate_production_identity() -> None:
     if not is_auth_enabled():
         raise RuntimeError("AUTH_ENABLED must be true when APP_ENV=production.")
     missing = [
@@ -219,11 +225,28 @@ def validate_keycloak_bearer_token(auth_header: str | None = None) -> tuple[dict
             code="token_not_yet_valid",
         )
     except PyJWKClientConnectionError as e:
-        return None, AuthValidationError(503, "Auth unavailable", str(e))
+        # The library text names the key server address; keep it in the log.
+        log_exception(e, 503)
+        return None, AuthValidationError(503, "Auth unavailable", "The identity provider could not be reached.")
     except PyJWKClientError as e:
         return None, AuthValidationError(401, "Unauthorized", str(e))
     except jwt.InvalidTokenError as e:
         return None, AuthValidationError(401, "Unauthorized", str(e))
+
+
+ADMIN_PATH_PREFIX = "/api/admin/"
+
+
+def is_admin_path(path: str) -> bool:
+    """Every path under /api/admin needs the application admin role.
+
+    A prefix rule, so that a new admin route cannot be left out by mistake.
+    """
+    return path == ADMIN_PATH_PREFIX.rstrip("/") or path.startswith(ADMIN_PATH_PREFIX)
+
+
+def _admin_forbidden():
+    return jsonify({"error": "Forbidden", "code": "application_admin_required"}), 403
 
 
 def require_auth(f):
@@ -231,8 +254,10 @@ def require_auth(f):
     Flask route decorator that validates Keycloak JWTs.
 
     Behaviour:
-    - AUTH_ENABLED=false (default): no-op, request passes through.
+    - AUTH_ENABLED=false (default): no token is needed; admin paths are open
+      only outside production.
     - AUTH_ENABLED=true: requires a valid Bearer token in the Authorization header.
+    - Paths under /api/admin/ need the application admin role in both modes.
     - OPTIONS requests are always allowed (CORS preflight).
     """
     @functools.wraps(f)
@@ -248,6 +273,8 @@ def require_auth(f):
                 }), 409
             g.inlumen_principal = local_principal()
             g.inlumen_is_application_admin = os.getenv("APP_ENV", "development").strip().lower() != "production"
+            if is_admin_path(request.path) and not is_application_admin():
+                return _admin_forbidden()
             return f(*args, **kwargs)
 
         claims, error = validate_keycloak_bearer_token()
@@ -276,9 +303,9 @@ def require_auth(f):
         realm_access = (claims or {}).get("realm_access")
         roles = realm_access.get("roles") if isinstance(realm_access, dict) else None
         g.inlumen_is_application_admin = isinstance(roles, list) and "inlumen-admin" in roles
-        if request.path == "/api/admin/application-llm" or request.path == "/api/admin/plugins" or request.path.startswith("/api/admin/plugins/"):
+        if is_admin_path(request.path):
             if not is_application_admin():
-                return jsonify({"error": "Forbidden", "code": "application_admin_required"}), 403
+                return _admin_forbidden()
             return f(*args, **kwargs)
 
         from auth.permissions import permits

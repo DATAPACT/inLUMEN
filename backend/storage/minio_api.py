@@ -6,7 +6,7 @@ import os
 import datetime
 import mimetypes
 import tempfile
-from flask_setup import install_cors
+from flask_setup import install_cors, install_error_handlers, current_request_id, internal_error_response, log_exception
 from workspaces.workspace_storage import (
     bucket_belongs_to_workspace,
     node_bucket_name,
@@ -17,6 +17,7 @@ from workspaces.workspace_storage import (
 app = Flask(__name__)
 
 install_cors(app)
+install_error_handlers(app)
 
 
 @app.route('/health', methods=['GET'])
@@ -24,7 +25,7 @@ def health():
     try:
         get_minio_client().list_buckets()
     except Exception as exc:
-        return jsonify({'status': 'unavailable', 'details': str(exc)}), 503
+        return internal_error_response(exc, "Object storage unavailable", status_code=503, code="unavailable", status="unavailable")
     return jsonify({'status': 'ok'}), 200
 
 # Add file to MinIO
@@ -49,7 +50,7 @@ def minio_upload_file():
         upload_object(bucket_id, file_name, file_path)
         now = datetime.datetime.now()
     except Exception as e:
-        return jsonify({'status': 500, 'error': 'Failed to upload to MinIO', 'details': str(e)}), 500
+        return internal_error_response(e, 'Failed to upload to MinIO', status=500)
     finally:
         # Clean up the temporary file after upload
         if os.path.exists(file_path):
@@ -73,7 +74,7 @@ def minio_read_file():
         content = (read_object_bytes(bucket_id, filename, max_bytes=max_bytes)
                    if max_bytes is not None else read_object_bytes(bucket_id, filename))
     except Exception as e:
-        return jsonify({'status': 500, 'error': 'Failed to read file from MinIO', 'details': str(e)}), 500
+        return internal_error_response(e, 'Failed to read file from MinIO', status=500)
     content_type = mimetypes.guess_type(filename)[0] or 'application/octet-stream'
     return Response(content, mimetype=content_type)
 
@@ -98,7 +99,7 @@ def minio_update_text_file():
         upload_object(bucket_id, filename, temp_path)
         now = datetime.datetime.now()
     except Exception as e:
-        return jsonify({'status': 500, 'error': 'Failed to update file in MinIO', 'details': str(e)}), 500
+        return internal_error_response(e, 'Failed to update file in MinIO', status=500)
     finally:
         if 'temp_path' in locals() and os.path.exists(temp_path):
             os.remove(temp_path)
@@ -124,7 +125,7 @@ def minio_remove_file():
             print(f"[minio_api.py] Removed bucket {bucket_id} due to empty state.")
         now = datetime.datetime.now()
     except Exception as e:
-        return jsonify({'status': 500, 'error': 'Failed to remove file from MinIO', 'details': str(e)}), 500
+        return internal_error_response(e, 'Failed to remove file from MinIO', status=500)
     return jsonify({'status': 200, 'file_name':filename, 'removal_date':now.strftime("%Y-%m-%d %H:%M:%S"), 'format':filename.split(".")[-1]})
 
 # Remove bucket from MinIO
@@ -140,7 +141,7 @@ def minio_clear_bucket():
         remove_bucket(bucket_id)
         now = datetime.datetime.now()
     except Exception as e:
-        return jsonify({'status': 500, 'error': 'Failed to remove bucket from MinIO', 'details': str(e)}), 500
+        return internal_error_response(e, 'Failed to remove bucket from MinIO', status=500)
     return jsonify({'status': 200, 'clear_date':now.strftime("%Y-%m-%d %H:%M:%S")})
 
 
@@ -173,13 +174,16 @@ def minio_clear_workspace():
             _remove_bucket_strict(client, bucket_name)
             deleted_buckets.append(bucket_name)
         except Exception as exc:
-            failures.append({"bucket": bucket_name, "error": str(exc)})
+            log_exception(exc)
+            failures.append({"bucket": bucket_name, "error": "Bucket could not be removed"})
     payload = {
         "status": "ok" if not failures else "partial",
         "deleted_buckets": deleted_buckets,
         "deleted_bucket_count": len(deleted_buckets),
         "failures": failures,
     }
+    if failures:
+        payload["request_id"] = current_request_id()
     return jsonify(payload), 200 if not failures else 500
 
 @app.route('/minio_local_download', methods=['GET'])
