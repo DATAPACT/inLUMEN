@@ -1,0 +1,74 @@
+# Dependabot version updates. Once this file is on main, Dependabot opens
+# pull requests by itself: one grouped pull request per group and directory
+# when there is something to update, at most two open at a time per entry.
+# Every merge to main deploys, so each of these pull requests needs the same
+# review as any other change to a lock file, Dockerfile or workflow.
+#
+# Not covered: backend/requirements.lock. It is compiled with
+# `uv pip compile --generate-hashes`, and Dependabot's pip support would only
+# raise the pins in backend/requirements.txt without regenerating the lock
+# that CI and the image install from. That lock is upgraded by hand; the
+# "Python dependency audit" job in the Test suite is the signal.
+#
+# Security updates (pull requests for advisories outside these runs) are a
+# repository setting and are not enabled by this file.
+version: 2
+
+updates:
+  - package-ecosystem: uv
+    directories:
+      - /codegen
+      - /runner
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      service-python:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      frontend-production:
+        dependency-type: production
+        patterns: ["*"]
+      frontend-development:
+        dependency-type: development
+        patterns: ["*"]
+
+  # Base images of the four application images, including the production
+  # stage in frontend/Dockerfile.prod. They are pinned by digest, and a new
+  # digest changes what is deployed, so these run monthly. Only digest and
+  # patch updates are proposed: moving to a new Python, Node or nginx line
+  # (for example python 3.11 to 3.12) is a decision for a person.
+  - package-ecosystem: docker
+    directories:
+      - /backend
+      - /codegen
+      - /runner
+      - /frontend
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      base-images:
+        patterns: ["*"]
+
+  # Edits every workflow, including container-images.yml and deploy.yml.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ["*"]
