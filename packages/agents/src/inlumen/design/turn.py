@@ -26,22 +26,28 @@ class GraphAccess(Protocol):
     Every :class:`~inlumen.design.store.GraphStore` provides both.
     """
 
-    async def get_graph(self) -> dict: ...
+    async def get_graph(self) -> dict:
+        """The current graph, as a canvas graph."""
+        ...
 
-    async def restore_graph(self, graph: dict) -> None: ...
+    async def restore_graph(self, graph: dict) -> None:
+        """Replace the current graph with ``graph``."""
+        ...
 
 
 @dataclass
 class DesignTurn:
     """The outcome of one turn, before the caller saves or rolls it back.
 
+    ``graph`` is the graph after the turn, or None when it could not be read.
     ``sync`` is the guardrail verdict: ``guardrail_passed``, ``status``
     (``"invalid"`` when the graph failed validation), ``graph_changed``,
-    ``validation_errors`` and a ``message``. ``declined_edit`` lists why the
-    edits of the turn were undone: each is not valid alone and the turn made no
-    other change; the graph is then unchanged.
-    ``fast_edit`` names the action when the request was a plain delete, clear
-    or connect carried out without the full agent.
+    ``validation_errors`` and a ``message``. Two keys are set only in some
+    turns. ``sync["declined_edit"]`` lists why the edits of the turn were
+    undone: each is not valid alone and the turn made no other change; the
+    graph is then unchanged. ``sync["fast_edit"]`` names the action when the
+    request was a plain delete, clear or connect carried out without the full
+    agent. ``repaired`` is True when a repair round ran.
     """
 
     assistant_message: str
@@ -61,6 +67,7 @@ def _fast_edit_of(team: Any) -> Any:
 
 
 async def _read_graph(graph: GraphAccess) -> tuple[dict | None, str | None]:
+    """The graph and None, or None and the error text when it cannot be read."""
     try:
         return await graph.get_graph(), None
     except Exception as exc:

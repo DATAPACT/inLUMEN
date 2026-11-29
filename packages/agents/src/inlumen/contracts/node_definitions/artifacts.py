@@ -1,3 +1,12 @@
+"""Identity of a node's configuration, used to tell whether generated code is still current.
+
+A node's generated code package records a configuration hash. When the node's
+definition, implementation plan, generator or contract version changes, the
+hash changes and the package is marked stale (see
+``instance.definition_data_from_properties``). The codegen context and the
+backend API use these helpers.
+"""
+
 from __future__ import annotations
 
 import hashlib
@@ -8,7 +17,13 @@ from ..model_plans import resolve_implementation_plan
 
 
 def implementation_plan_from_data(data: Any) -> dict[str, Any]:
-    """Return the canonical model implementation plan from a node payload."""
+    """Return the canonical model implementation plan from a node payload.
+
+    The plan comes from ``implementation``, or else from
+    ``param.model_plan`` (``param`` may also be given as ``param_json`` text),
+    and is resolved with ``model_plans.resolve_implementation_plan``. Returns
+    an empty dict when the node has neither.
+    """
     if not isinstance(data, dict):
         return {}
 
@@ -50,7 +65,12 @@ def configuration_definition_id(
     *,
     flow_id: str = "",
 ) -> str:
-    """Provide a stable configuration identity for catalog and dynamic nodes."""
+    """Provide a stable configuration identity for catalog and dynamic nodes.
+
+    Returns the node's ``definition_id`` when it has one. Otherwise returns
+    ``inlumen.dynamic-step.<id>``, where the id is ``flow_id`` or the payload's
+    ``flow_id`` or ``id``, or ``inlumen.dynamic-step`` when there is no id.
+    """
     payload = data if isinstance(data, dict) else {}
     definition_id = str(payload.get("definition_id") or "").strip()
     if definition_id:
@@ -78,6 +98,11 @@ def configuration_hash(
     generator_version: str,
     contract_version: str,
 ) -> str:
+    """Return ``sha256:<hex>`` of the canonical JSON of these fields.
+
+    The JSON has sorted keys and no spaces, so equal inputs always give the
+    same hash.
+    """
     canonical = json.dumps(
         {
             "contract_version": str(contract_version),

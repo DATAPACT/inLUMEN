@@ -1,3 +1,29 @@
+"""Plan, generate, validate and repair the code of a pipeline's nodes.
+
+The input is a pipeline graph (``GeneratePipelineScriptsRequest``); the
+result is one generated bundle per node (``main.py``, ``requirements.txt``,
+``node-manifest.json``, ``validation-report.json`` and, for Task-like nodes,
+``inlumen.task.json``), plus edge contracts and a generation run record.
+
+There are two strategies. Pipeline-first (the default) asks the model for one
+Python module that holds a function per node, validates and repairs that
+module as a whole, and then compiles it into independent node bundles.
+Node-first generates, validates and repairs each node on its own, in
+topological order, and can resume from a node or regenerate only some nodes.
+Both share the planning step (:func:`build_pipeline_generation_plan`), which
+fixes each node's inputs and planned outputs before any code is written.
+
+Docker execution happens only in the validation modes ``unit``, ``edge`` and
+``pipeline_sample`` and only when the sandbox allows it (see
+:mod:`inlumen.codegen.sandbox`). Without a model configuration, or after
+failed generation, a deterministic fallback is used when the request options
+allow it.
+
+Callers: the codegen service (``codegen/app/main.py``) calls
+:func:`generate_pipeline_script_bundles` and :func:`generate_node_script_bundle`;
+:func:`inlumen.codegen.run.generate` calls :func:`generate_pipeline_script_bundles`.
+The module is not part of the declared public API of the package.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -15,7 +41,7 @@ from inlumen.contracts.artifact_runtime import ArtifactContractError, assign_out
 from inlumen.contracts.declared_outputs import typed_output_ports
 from inlumen.contracts.map_scope import is_collect, is_map
 from inlumen.contracts.port_types import FILES_AS_SEPARATE, file_port_ids, files_as, parse_port_type
-from inlumen.contracts.task_package_contract import public_manifest, validate_package
+from inlumen.contracts.task_package_contract import public_manifest
 from .generation_budget import budgeted, generation_budget_spent
 from .llm import (
     LLMGenerationError,
@@ -94,6 +120,14 @@ async def emit_pipeline_progress(
     callback: PipelineProgressCallback | None,
     run: PipelineGenerationRun,
 ) -> None:
+    """Stamp the run with a new progress revision, then report it to ``callback``.
+
+    Updates ``run`` in place: ``current_stage`` follows the stage of the last
+    running step, ``progress_updated_at`` is set to now (UTC, ``Z`` suffix)
+    and ``progress_revision`` grows by one. The run is updated even when
+    ``callback`` is None. The callback may be a plain function or a
+    coroutine function; its result is awaited when it is awaitable.
+    """
     now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     running_step = next(
         (step for step in reversed(run.steps) if step.status == "running"),
@@ -118,6 +152,7 @@ async def set_running_pipeline_stage(
     stage: str,
     callback: PipelineProgressCallback | None,
 ) -> None:
+    """Set the run's current stage and the stage of every running step, then report progress."""
     if run.current_stage != stage:
         run.current_stage = stage
         run.stage_started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
@@ -131,6 +166,14 @@ def threadsafe_stage_callback(
     loop: asyncio.AbstractEventLoop,
     update_stage: Callable[[str], Awaitable[None]],
 ) -> Callable[[str], None]:
+    """Wrap an async stage update so that code in a worker thread can call it.
+
+    The sandbox functions run in a thread (``asyncio.to_thread``) and report
+    stages through a plain callback. The returned callback schedules
+    ``update_stage(stage)`` on ``loop`` and blocks the calling thread until it
+    has finished, for at most 10 seconds; a timeout or an exception raised by
+    ``update_stage`` is raised in the calling thread.
+    """
     def callback(stage: str) -> None:
         future = asyncio.run_coroutine_threadsafe(update_stage(stage), loop)
         future.result(timeout=10)
@@ -149,6 +192,15 @@ async def generate_node_script_bundle(
 
     ``draft_payload`` is a first draft that was already generated (in a batch
     with other nodes); the node's own generation request is then skipped.
+
+    Without ``request.llm_config`` the deterministic fallback is used when
+    ``options.allow_deterministic_fallback`` is set; otherwise
+    ``LLMGenerationError`` is raised. An invalid result is repaired by the
+    model up to ``options.repair_attempts`` times; if it is still invalid and
+    the fallback is allowed, the fallback replaces it. Invalid code does not
+    raise: the errors are in the returned validation report, which is also
+    added to the files as ``validation-report.json``. ``usage_callback``
+    receives the token and cost usage of every model request.
     """
     # Freeze the same declaration used by whole-pipeline generation before any
     # implementation or repair request. Older callers may omit concrete paths.
@@ -264,6 +316,15 @@ async def build_and_validate_node(
     request: GenerateNodeScriptRequest,
     payload: dict[str, Any],
 ) -> tuple[list[GeneratedFile], DataContract, ValidationReport]:
+    """Turn one node payload from the model into files and check them.
+
+    The checks are: the static file checks, that a non-destination node
+    declares an output, that the outputs match the planned contract, and that
+    ``main.py`` agrees with the node's reviewed implementation plan. In the
+    validation modes ``unit``, ``edge`` and ``pipeline_sample`` the node is
+    also run in Docker on sample inputs (reported as not run when the sandbox
+    is disabled). Problems are recorded in the returned report, not raised.
+    """
     files = files_from_payload(request, payload)
     data_contract = data_contract_from_payload(request, payload)
     validation = validate_generated_files(
@@ -330,7 +391,21 @@ async def generate_pipeline_script_bundles(
     start_from_flow_id: str | None = None,
     seed_nodes: list[PipelineGeneratedNode] | None = None,
 ) -> GeneratePipelineScriptsResponse:
-    """Generate one canonical pipeline and compile it into node bundles."""
+    """Generate code for every node of a pipeline graph; the main entry point.
+
+    Uses the node-first strategy when ``options.generation_strategy`` is
+    ``"node_first"`` or ``options.target_flow_ids`` names nodes; otherwise the
+    pipeline-first strategy (one module for the whole pipeline, compiled into
+    node bundles). ``start_from_flow_id`` and ``seed_nodes`` (previously
+    generated nodes, merged with ``request.reusable_nodes``) are used only by
+    the node-first strategy, to reuse the nodes that are not regenerated.
+    ``progress_callback`` receives the run record after every change.
+
+    The ``budgeted`` decorator bounds the call by ``options.max_llm_requests``,
+    ``options.max_reported_cost_usd`` and ``options.max_generation_seconds``
+    (``TimeoutError`` when the time runs out), unless an outer call already
+    set a budget.
+    """
     target_flow_ids = {
         str(flow_id).strip()
         for flow_id in request.options.target_flow_ids
@@ -369,6 +444,18 @@ async def generate_pipeline_script_bundles_pipeline_first(
     run_id: str | None = None,
     progress_callback: PipelineProgressCallback | None = None,
 ) -> GeneratePipelineScriptsResponse:
+    """Generate the whole pipeline as one module, validate and repair it, then split it.
+
+    The model writes one Python module with one function per planned node.
+    The module is validated as a whole (:func:`evaluate_pipeline_draft`) and
+    repaired until it is valid, until ``options.repair_attempts`` repairs
+    (counted over the whole run) did not move the first failing node further
+    down the pipeline, or until the generation budget is spent. When the result is still invalid and
+    ``options.allow_deterministic_fallback`` is set, the deterministic
+    pipeline is tried once. Each node function is then compiled into its own
+    bundle. ``LLMGenerationError`` is raised when there is no model
+    configuration, or a model request fails, and the fallback is not allowed.
+    """
     plan, contexts_by_node = build_pipeline_generation_plan(request)
     run = PipelineGenerationRun(
         run_id=run_id or uuid.uuid4().hex,
@@ -643,6 +730,21 @@ async def generate_pipeline_script_bundles_pipeline_first(
 def build_pipeline_generation_plan(
     request: GeneratePipelineScriptsRequest,
 ) -> tuple[dict[str, Any], dict[str, GenerationContext]]:
+    """Fix every node's inputs and planned outputs before any code is written.
+
+    Returns the plan (a JSON-ready dict, ``schema_version``
+    ``"inlumen.pipeline-plan@2"``, that is sent to the model) and one
+    ``GenerationContext`` per node, keyed by flow id. Nodes are in
+    topological order and config nodes are left out. A node's inputs are its
+    own attached files plus the planned outputs of its parents that reach it
+    through an edge; its outputs come from :func:`expected_outputs_for_node`
+    and are assigned to its output ports. The allowed packages of every
+    context are widened by the packages the planned tasks need.
+
+    Raises ``ValueError`` (``ArtifactContractError`` is a subclass) when the
+    graph has a cycle, a non-destination node has no output, or the outputs
+    cannot be assigned to the node's ports or are not valid declarations.
+    """
     graph = request.context.graph
     ordered_ids = topological_order(graph)
     nodes_by_id = {node.flow_id: node for node in graph.nodes}
@@ -793,6 +895,23 @@ async def evaluate_pipeline_draft(
     run: PipelineGenerationRun | None = None,
     progress_callback: PipelineProgressCallback | None = None,
 ) -> tuple[list[str], dict[str, str], ValidationReport]:
+    """Validate one whole-pipeline draft from the model.
+
+    Returns the pipeline's requirements, the compiled ``main.py`` source of
+    each node by flow id (empty when the module fails the source checks or
+    cannot be compiled), and the validation report. The static checks cover the payload
+    shape, the package allowlist and declared requirements, the module
+    structure, the compilation into node functions and the agreement of each
+    node with its implementation plan.
+
+    Only when the static checks pass and the validation mode is ``unit``,
+    ``edge`` or ``pipeline_sample`` is the pipeline run in Docker on the
+    attached input files, with a time limit of ``max_runtime_seconds`` per
+    node. When a node uses an external model (its plan names a ``model_id``),
+    only the dependency installation is checked for the whole pipeline, and
+    only the nodes that do not depend on such a model are run, without
+    network. When ``run`` is given, the sandbox stages are reported on it.
+    """
     checks = [
         "single_pipeline_generation",
         "pipeline_payload_shape",
@@ -917,6 +1036,8 @@ async def evaluate_pipeline_draft(
             stage_callback = threadsafe_stage_callback(loop, update_stage)
 
         if defer_external_models:
+            # Install the full requirements once, then run only the nodes
+            # whose whole upstream closure is free of external models.
             if run is not None:
                 await set_running_pipeline_stage(
                     run,
@@ -1193,6 +1314,13 @@ def requirements_for_model_free_subplan(
     source: str,
     allowed_packages: list[str],
 ) -> list[str]:
+    """The requirements for running only the nodes of a sub-plan.
+
+    Keeps the entries of ``requirements`` whose package ``source`` imports or
+    a selected node's task needs, and adds the packages those tasks need
+    (and ``jsonschema``), so that packages used only by the left-out nodes
+    are not installed.
+    """
     nodes_by_id = {node.flow_id: node for node in request.context.graph.nodes}
     required: list[list[str]] = []
     for node_plan in plan.get("nodes") or []:
@@ -1213,6 +1341,11 @@ def requirements_for_model_free_subplan(
 
 
 def deterministic_pipeline_payload(plan: dict[str, Any]) -> dict[str, Any]:
+    """A whole-pipeline payload written without a model, in the shape of a model reply.
+
+    The module comes from ``deterministic_pipeline_source(plan)``. It is the
+    fallback used when ``options.allow_deterministic_fallback`` is set.
+    """
     return {
         "pipeline_py": deterministic_pipeline_source(plan),
         "requirements": [],
@@ -1231,6 +1364,10 @@ def pipeline_payload_shape_error(
     payload: dict[str, Any],
     plan: dict[str, Any],
 ) -> str | None:
+    """An error message when the payload is not a dict or has no ``pipeline_py``, else None.
+
+    ``plan`` is not used.
+    """
     if not isinstance(payload, dict):
         return "Pipeline generation payload must be an object."
     if not str(payload.get("pipeline_py") or "").strip():
@@ -1242,7 +1379,13 @@ def normalize_pipeline_payload(
     payload: dict[str, Any],
     plan: dict[str, Any],
 ) -> dict[str, Any]:
-    """Keep compiler-owned metadata out of the model repair loop."""
+    """Return a copy of the payload with the fields the compiler owns reset.
+
+    Missing or non-list ``requirements`` and ``notes`` become empty lists,
+    ``nodes`` is rebuilt from the plan (the model cannot change it), and in
+    ``pipeline_py`` the functions of nodes that have a trusted adapter are
+    replaced by the compiler-owned adapter code (``apply_trusted_adapters``).
+    """
     normalized = dict(payload) if isinstance(payload, dict) else {}
     if not isinstance(normalized.get("requirements"), list):
         normalized["requirements"] = []
@@ -1264,6 +1407,7 @@ def normalize_pipeline_payload(
 def deduplicated_pipeline_inputs(
     request: GeneratePipelineScriptsRequest,
 ) -> list[FileDescriptor]:
+    """The files attached to the graph's nodes, each (node, filename) pair once, in graph order."""
     files: list[FileDescriptor] = []
     seen: set[tuple[str, str]] = set()
     for node in request.context.graph.nodes:
@@ -1276,6 +1420,7 @@ def deduplicated_pipeline_inputs(
 
 
 def compile_failure_node_source(flow_id: str) -> str:
+    """A ``main.py`` for a node whose function could not be compiled; it raises RuntimeError when run."""
     return "\n".join(
         [
             "def main():",
@@ -1300,6 +1445,28 @@ async def generate_pipeline_script_bundles_node_first(
     seed_nodes: list[PipelineGeneratedNode] | None = None,
     target_flow_ids: set[str] | None = None,
 ) -> GeneratePipelineScriptsResponse:
+    """Generate, validate and repair each node on its own, in topological order.
+
+    First drafts of the nodes to generate may come from one batched model
+    request; source and destination nodes get the compiler-owned adapters as
+    their draft. Each node then goes through :func:`generate_node_script_bundle`,
+    whose ``LLMGenerationError`` is not caught here. In the
+    validation modes ``unit``, ``edge`` and ``pipeline_sample`` a valid node
+    is run in Docker, and its real outputs become the input samples of the
+    nodes after it.
+
+    Nodes before ``start_from_flow_id``, and nodes outside ``target_flow_ids``
+    when it is given, are not regenerated: their artifact is taken from
+    ``seed_nodes`` (it must have a valid validation report) and, in the modes
+    above, run again to produce the outputs for later nodes. The run stops at
+    the first invalid node; every later non-config node in topological order
+    (not only its descendants) is recorded as skipped.
+
+    Raises ``ValueError`` when ``start_from_flow_id`` or a target is unknown
+    or a config node, when a node to reuse has no valid artifact in
+    ``seed_nodes``, or when planning fails (see
+    :func:`build_pipeline_generation_plan`).
+    """
     complete_plan, planned_contexts = build_pipeline_generation_plan(request)
     planned_nodes = {node["flow_id"]: node for node in complete_plan["nodes"]}
     ordered_ids = topological_order(request.context.graph)
@@ -1401,6 +1568,8 @@ async def generate_pipeline_script_bundles_node_first(
                 }
                 for parent_id in parent_ids
             ]
+            # The planned inputs; when the parent ran in Docker and exactly one
+            # of its produced files matches, that file's sample is used.
             inherited_inputs: list[FileDescriptor] = []
             for edge in request.context.graph.edges:
                 if edge.target != flow_id or edge.source not in outputs_by_node:
@@ -1450,6 +1619,7 @@ async def generate_pipeline_script_bundles_node_first(
             )
 
             if is_before_resume_target or is_outside_target_scope:
+                # Replay: reuse the earlier artifact instead of generating.
                 artifact = reusable_artifacts.get(flow_id)
                 if artifact is None:
                     raise ValueError(
@@ -1769,6 +1939,16 @@ async def run_pipeline_docker_validation(
     contexts_by_node: dict[str, GenerationContext],
     timeout_seconds: int,
 ) -> ValidationReport:
+    """Run already generated node bundles one after another in Docker and check the handoffs.
+
+    The nodes run in the order of ``pipeline_flow_ids`` (a flow id without an
+    artifact is skipped); the outputs of a node that ran successfully become
+    the inputs of the nodes connected to it, and a node's own attached files
+    (``contexts_by_node[flow_id].target_node.files``) are its root inputs.
+    ``timeout_seconds`` is the time limit per node container. The work runs
+    in a worker thread. The report has status ``not_run`` when Docker
+    validation is disabled.
+    """
     return await asyncio.to_thread(
         validate_pipeline_with_docker,
         ordered_flow_ids=pipeline_flow_ids,
@@ -1785,6 +1965,12 @@ def pipeline_contract_validation(
     generated_nodes: list[PipelineGeneratedNode],
     validation_mode: str,
 ) -> ValidationReport:
+    """The integration report of a node-first run, built from the node reports.
+
+    Invalid with one error per node whose validation report is not valid.
+    A warning that pipeline-level execution was not checked is added unless
+    ``validation_mode`` is ``edge`` or ``pipeline_sample``.
+    """
     invalid_nodes = [
         item.flow_id
         for item in generated_nodes
@@ -1810,6 +1996,10 @@ def pipeline_contract_validation(
 
 
 def first_failed_flow_id(errors: list[str]) -> str | None:
+    """The flow id named by the first error of the form ``Node <id>: ...`` or ``Node <id> did not produce ...``.
+
+    Errors are read in list order; None when no error has either form.
+    """
     for error in errors:
         match = re.search(r"\bNode\s+([^:\s]+):", error)
         if match:
@@ -1825,6 +2015,10 @@ def replace_generated_node(
     flow_id: str,
     artifact: GeneratedArtifact,
 ) -> None:
+    """Replace, in place, the first entry for ``flow_id`` with one that holds ``artifact``.
+
+    Does nothing when no entry has that flow id.
+    """
     for index, item in enumerate(generated_nodes):
         if item.flow_id == flow_id:
             generated_nodes[index] = PipelineGeneratedNode(
@@ -1838,6 +2032,7 @@ def files_with_validation_report(
     files: list[GeneratedFile],
     validation: ValidationReport,
 ) -> list[GeneratedFile]:
+    """A copy of ``files`` whose ``validation-report.json`` (last in the list) is written from ``validation``."""
     return [
         *[item for item in files if item.filename != "validation-report.json"],
         GeneratedFile(
@@ -1854,6 +2049,12 @@ def append_skipped_steps(
     nodes_by_id: dict[str, Any],
     failed_flow_id: str,
 ) -> None:
+    """Add a ``skipped`` step for every non-config node after ``failed_flow_id`` in ``ordered_ids``.
+
+    The steps get the stage ``blocked_by_<failed_flow_id>``. Every later node
+    is added, not only the descendants of the failed node. Nothing is added
+    when ``failed_flow_id`` is not in ``ordered_ids``.
+    """
     try:
         start_index = ordered_ids.index(failed_flow_id) + 1
     except ValueError:
@@ -1875,6 +2076,12 @@ def build_edge_contracts(
     graph: GraphContext,
     generated_nodes: list[PipelineGeneratedNode],
 ) -> list[EdgeDataContract]:
+    """One contract per graph edge whose source node was generated, with the artifacts the edge carries.
+
+    The artifacts are the source's declared outputs bound to the edge's
+    source port (see :func:`outputs_for_port`). Edges from nodes that were
+    not generated, for example after a failed node, are left out.
+    """
     outputs_by_node = {
         item.flow_id: item.generated_artifact.data_contract.outputs
         for item in generated_nodes
@@ -1897,6 +2104,15 @@ def files_from_payload(
     request: GenerateNodeScriptRequest,
     payload: dict[str, Any],
 ) -> list[GeneratedFile]:
+    """Build a node's files from a node payload (a model reply or a fallback).
+
+    The files are ``main.py``, ``requirements.txt`` and
+    ``node-manifest.json``, and for ``task``, ``action`` and ``custom`` nodes
+    also ``inlumen.task.json`` (left out when its contract is not valid; the
+    validation then reports the problem). An empty ``main_py`` is replaced by
+    the deterministic fallback script. The requirements always include
+    ``jsonschema``. Writes nothing to disk.
+    """
     main_py = str(payload.get("main_py") or "").strip()
     if not main_py:
         main_py = fallback_script_payload(request)["main_py"]
@@ -1949,6 +2165,17 @@ def normalize_requirements(
     main_py: str = "",
     required_packages: list[str] | None = None,
 ) -> list[str]:
+    """The requirement lines for a node or pipeline, without dropping any declaration.
+
+    ``raw`` is the model's ``requirements`` value (None, one entry or a list).
+    The result holds ``required_packages`` first, then every ``raw`` entry as
+    written; when ``allowed_packages`` lists the same package with another
+    specifier, that allowlist entry is added after it. Then the allowlist
+    entries of third-party packages that ``main_py`` imports and nothing
+    declares are added. Exact duplicates are removed and the order is kept.
+    Entries that are not allowed stay in the list, so that validation reports
+    them.
+    """
     raw = [] if raw is None else raw if isinstance(raw, list) else [raw]
     allowed_by_name = {package_name(item): str(item).strip() for item in allowed_packages if package_name(item)}
     requirements = []
@@ -1968,6 +2195,7 @@ def normalize_requirements(
 
 
 def merge_requirements(*groups: list[str]) -> list[str]:
+    """Join requirement lists: entries stripped, empty ones and exact duplicates dropped, first order kept."""
     return list(dict.fromkeys(str(item).strip() for group in groups for item in group if str(item).strip()))
 
 
@@ -1978,6 +2206,14 @@ def requirements_for_compiled_source(
     source: str,
     required_packages: list[str],
 ) -> list[str]:
+    """The requirements of one piece of compiled source, taken from a wider list.
+
+    Used to give each compiled node, or a sub-pipeline, only the part of the
+    whole pipeline's requirements it needs: an entry of ``raw`` is kept only
+    when ``source`` imports its package or it is in ``required_packages``.
+    The rest is as in :func:`normalize_requirements`. A ``raw`` that is not a
+    list is ignored.
+    """
     imported = {
         requirement_name_for_import(root) for root in imported_roots_from_python(source)
     }
@@ -2002,6 +2238,12 @@ def infer_requirements_from_imports(
     main_py: str,
     allowed_by_name: dict[str, str],
 ) -> list[str]:
+    """The allowlist entries of the third-party packages that ``main_py`` imports.
+
+    ``allowed_by_name`` maps a package name to its allowlist entry (with its
+    version specifier). Imported packages that are not in the allowlist are
+    left out. The result is ordered by import name.
+    """
     if not main_py or not allowed_by_name:
         return []
     requirements: list[str] = []
@@ -2042,6 +2284,13 @@ def data_contract_from_payload(
     request: GenerateNodeScriptRequest,
     payload: dict[str, Any],
 ) -> DataContract:
+    """The node's data contract: its available inputs and its outputs.
+
+    The outputs are the planned ``context.expected_outputs`` when there are
+    any; otherwise the outputs the payload declares, where unusable
+    declarations are dropped without an error (:func:`build_and_validate_node`
+    reports them). An input without a kind is declared as ``binary``.
+    """
     if request.context.expected_outputs:
         outputs = request.context.expected_outputs
     else:
@@ -2077,6 +2326,14 @@ def node_manifest(
     payload: dict[str, Any],
     requirements: list[str],
 ) -> dict[str, Any]:
+    """The content of ``node-manifest.json`` for a generated node.
+
+    It records the generator, entry point, I/O contract, runtime limits,
+    dependencies, data contract and implementation plan. The plan comes from
+    the node's reviewed task profile, or from the payload when the profile
+    has none. ``model_requirements`` lists the plan's model only when the
+    plan names both ``model_id`` and ``model_revision``.
+    """
     flow_id = request.context.target_node.flow_id
     implementation_plan = (
         implementation_plan_for_node(
@@ -2150,6 +2407,11 @@ def node_manifest(
 
 
 def sanitize_fragment(value: str) -> str:
+    """Make a value safe as a file name part: other characters than ``A-Za-z0-9_.-`` become ``-``.
+
+    Leading and trailing dots and dashes are removed; ``"node"`` is returned
+    when nothing is left.
+    """
     text = re.sub(r"[^A-Za-z0-9_.-]+", "-", str(value or "")).strip(".-")
     return text or "node"
 
@@ -2212,6 +2474,21 @@ def expected_outputs_for_node(
     child_ids: list[str],
     available_inputs: list[FileDescriptor] | None = None,
 ) -> list[ExpectedArtifact]:
+    """The planned output artifacts of a node, before any code is written.
+
+    The first rule that applies decides: a destination plans no output; a
+    Parallel Map plans one item and a Collect one directory of items; a
+    source plans its declared artifacts or a copy of its attached files (one
+    per port, one bundle, or the single file; a source with neither goes on
+    to the rules below). Other nodes use, in order:
+    artifacts declared in the node's ``implementation`` or ``parameters``,
+    one artifact per typed output port (two or more ports), a single output
+    port typed ``table``, a fixed shape for a recognized task class
+    (:func:`classify_node_task`), keywords in the label and description, the
+    input tables passed forward when the node has children, and last one JSON
+    file. ``child_ids`` are the node's downstream flow ids; they decide the
+    passthrough and appear in descriptions.
+    """
     # Destinations are compiler-owned boundary adapters. Their upstream task must
     # produce the business payload; the destination itself only emits a delivery
     # receipt at runtime. Do not turn words such as "report" or "sentiment" in a
@@ -2915,6 +3192,7 @@ def data_passthrough_outputs(
 
 
 def extension_for_kind(kind: str) -> str:
+    """The default file extension for an artifact kind; ``"bin"`` for an unknown kind."""
     return {
         "table": "csv",
         "json": "json",
@@ -2927,6 +3205,7 @@ def extension_for_kind(kind: str) -> str:
 
 
 def semantic_role_for_input(file: FileDescriptor) -> str:
+    """The semantic role of a source file, from its kind and format (image, audio, PDF, table, other)."""
     if file.kind == "image":
         return "source_image"
     if file.format in {"wav", "wave", "mp3", "m4a", "aac", "flac", "ogg"}:
@@ -2943,6 +3222,13 @@ def validate_contract_alignment(
     expected_outputs: list[ExpectedArtifact],
     actual: DataContract,
 ) -> ValidationReport:
+    """Check that a node's declared outputs match the planned ones.
+
+    Reports an error when the numbers differ, when a planned output name is
+    missing, and when a matching output differs in filename, representation,
+    schema, members, required columns or kind, or in format when the plan
+    sets one. An extra output is reported only through the count.
+    """
     checks = ["planned_output_contract_alignment"]
     errors: list[str] = []
     if len(actual.outputs) != len(expected_outputs):
@@ -2980,13 +3266,17 @@ def validate_contract_alignment(
 
 
 def first_table_input(inputs: list[FileDescriptor]) -> FileDescriptor | None:
-    # Looks inside directory bundles too, e.g. a Source that publishes several
-    # files; of several tables the widest is the primary dataset.
+    """The primary input table: the CSV/TSV table with the most columns, or None.
+
+    Looks inside directory bundles too, for example a Source that publishes
+    several files.
+    """
     tables = table_inputs(inputs)
     return max(tables, key=lambda table: len(table.columns)) if tables else None
 
 
 def required_columns_for_data_file(file: FileDescriptor) -> list[str]:
+    """The file's required columns plus its target-like columns (see :func:`target_like_columns`)."""
     required = list(file.required_columns)
     for column in target_like_columns(file.columns):
         if column not in required:
@@ -2995,6 +3285,11 @@ def required_columns_for_data_file(file: FileDescriptor) -> list[str]:
 
 
 def target_like_columns(columns: list[str]) -> list[str]:
+    """The columns whose name contains a word that suggests a prediction target.
+
+    The match is a case-insensitive substring test against the tokens below,
+    so ``"subclass"`` or ``"status_code"`` also match.
+    """
     target_tokens = (
         "target",
         "label",
@@ -3013,6 +3308,13 @@ def target_like_columns(columns: list[str]) -> list[str]:
 
 
 def merge_validation_report(target: ValidationReport, extra: ValidationReport) -> None:
+    """Merge ``extra`` into ``target`` in place.
+
+    Checks are added once, errors and warnings are appended, and
+    ``target.evidence`` is replaced when ``extra`` has evidence. ``target``
+    becomes invalid when it has any error; it never becomes valid again. When
+    ``extra`` was not run and ``target`` is valid, a warning is added.
+    """
     target.checks.extend(check for check in extra.checks if check not in target.checks)
     target.errors.extend(extra.errors)
     target.warnings.extend(extra.warnings)
@@ -3025,12 +3327,23 @@ def merge_validation_report(target: ValidationReport, extra: ValidationReport) -
 
 
 def artifact_filename(flow_id: str, artifact: ExpectedArtifact) -> str:
+    """The relative path ``<flow_id>/<name>.<extension>`` of a node's output.
+
+    The parts are sanitized, the name is lower case with ``_`` for ``-``,
+    and the extension is the artifact's format, or its kind when it has none.
+    """
     extension = sanitize_fragment(artifact.format or artifact.kind)
     name = sanitize_fragment(artifact.name).replace("-", "_").lower()
     return f"{sanitize_fragment(flow_id)}/{name}.{extension}"
 
 
 def topological_order(graph: GraphContext) -> list[str]:
+    """The flow ids of the graph so that every node comes after its parents.
+
+    The order is deterministic: ties are broken by sorted flow id. Nodes
+    without a flow id, and edges to or from unknown nodes, are ignored.
+    Raises ``ValueError`` when the graph has a cycle.
+    """
     ids = [node.flow_id for node in graph.nodes if node.flow_id]
     id_set = set(ids)
     incoming = {flow_id: 0 for flow_id in ids}
@@ -3055,6 +3368,16 @@ def topological_order(graph: GraphContext) -> list[str]:
 
 
 def fallback_script_payload(request: GenerateNodeScriptRequest) -> dict[str, Any]:
+    """A node payload written without a model, in the shape of a model reply.
+
+    The generated ``main.py`` writes one file per planned output (one JSON
+    file named ``output`` when nothing is planned): a copy of a matching
+    input of the same kind and format when there is one, otherwise
+    placeholder content (a pickle for the ``pickle``/``pkl`` formats, JSON
+    for all others). Used when
+    ``options.allow_deterministic_fallback`` is set, and to fill an empty
+    ``main_py`` in :func:`files_from_payload`.
+    """
     expected_outputs = request.context.expected_outputs or [
         ExpectedArtifact(name="output", kind="json", format="json")
     ]

@@ -1,8 +1,16 @@
-"""Responses adapter for the AutoGen 0.7 chat-client interface.
+"""AutoGen chat clients that apply inLUMEN's request policy and provider errors.
 
-Reuse AutoGen's message/tool conversion and accounting interface. Requests are
-stateless, with reasoning output replayed during tool loops; provider storage is
-disabled. Streaming callers receive one complete result.
+``ProviderAwareChatClient`` is AutoGen's Chat Completions client with the
+token, reasoning and sampling parameters chosen by
+:func:`inlumen.llm_requests.request_policy`. ``OpenAIResponsesClient`` sends
+the same calls to the OpenAI Responses API, reusing AutoGen's message/tool
+conversion and accounting interface. Responses requests are stateless, with
+reasoning output replayed during tool loops; provider storage is disabled.
+Streaming callers receive one complete result.
+
+Both clients raise a redacted ``ProviderRequestError`` for a provider failure.
+Used by :func:`inlumen.design.run.openai_model_client` and by the inLUMEN
+backend.
 """
 
 from __future__ import annotations
@@ -27,6 +35,12 @@ from .llm_requests import (
 
 
 def _preserve_provider_error(method):
+    """Decorate a client method so a provider failure raises a ``ProviderRequestError``.
+
+    The error is also remembered for ``provider_error_scope``, and the API key
+    is removed from its text.
+    """
+
     @wraps(method)
     async def call(self, *args, **kwargs):
         try:
@@ -42,6 +56,14 @@ def _preserve_provider_error(method):
 
 
 class ProviderAwareChatClient(OpenAIChatCompletionClient):
+    """AutoGen's OpenAI Chat Completions client with inLUMEN's request policy.
+
+    ``provider`` (default ``"custom"``) is passed to ``request_policy``;
+    ``"openai"`` makes the OpenAI model rules apply whatever the base URL.
+    The output token limit may be given per call as ``max_output_tokens``,
+    ``max_completion_tokens`` or ``max_tokens`` in ``extra_create_args``.
+    """
+
     _api_format = "chat_completions"
 
     def __init__(self, *, provider="custom", **kwargs):
@@ -81,9 +103,11 @@ class ProviderAwareChatClient(OpenAIChatCompletionClient):
 
     @_preserve_provider_error
     async def create(self, *args, **kwargs):
+        """AutoGen's ``create``; a provider failure raises ``ProviderRequestError``."""
         return await super().create(*args, **kwargs)
 
     async def create_stream(self, *args, **kwargs):
+        """AutoGen's ``create_stream``; a provider failure raises ``ProviderRequestError``."""
         try:
             async for chunk in super().create_stream(*args, **kwargs):
                 yield chunk
@@ -96,6 +120,14 @@ class ProviderAwareChatClient(OpenAIChatCompletionClient):
 
 
 class OpenAIResponsesClient(ProviderAwareChatClient):
+    """A client for the OpenAI Responses API behind AutoGen's chat-client interface.
+
+    After a reply with tool calls, the raw output items (including encrypted
+    reasoning) are kept under the first call id. Later requests send them in
+    place of the items rebuilt from the chat history for that reply. ``save_replay`` and
+    ``load_replay`` carry them across a saved team state.
+    """
+
     _api_format = "responses"
 
     def __init__(self, **kwargs):
@@ -106,9 +138,14 @@ class OpenAIResponsesClient(ProviderAwareChatClient):
         self._response_replay = {}
 
     def save_replay(self):
+        """The kept output items, tagged with a hash of this endpoint and model."""
         return {"scope": self._replay_scope, "calls": deepcopy(self._response_replay)}
 
     def load_replay(self, state):
+        """Restore output items from :meth:`save_replay`.
+
+        Items saved for another endpoint or model are dropped.
+        """
         calls = (
             state.get("calls", {}) if state.get("scope") == self._replay_scope else {}
         )
@@ -125,6 +162,13 @@ class OpenAIResponsesClient(ProviderAwareChatClient):
         extra_create_args=None,
         cancellation_token=None,
     ):
+        """Send one Responses request and return it as an AutoGen ``CreateResult``.
+
+        Raises ``ValueError`` for a parameter that this client does not pass
+        to the Responses API (for example ``seed``, or ``stream_options``
+        other than ``include_usage``), and ``ProviderRequestError`` for a
+        failed or incomplete response.
+        """
         params = self._process_create_args(
             messages, tools, tool_choice, json_output, extra_create_args or {}
         )
@@ -211,6 +255,11 @@ class OpenAIResponsesClient(ProviderAwareChatClient):
     async def create_stream(
         self, messages, *, include_usage=None, extra_create_args=None, **kwargs
     ):
+        """Yield the complete result of :meth:`create` as the only item.
+
+        Raises ``ValueError`` when ``include_usage`` and
+        ``stream_options["include_usage"]`` disagree.
+        """
         overrides = extra_create_args or {}
         options = (
             overrides.get("stream_options", self._create_args.get("stream_options"))

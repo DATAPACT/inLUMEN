@@ -1,3 +1,25 @@
+"""Run generated code in Docker containers and check what it produced.
+
+The code generator (``inlumen.codegen.generator``) calls this module to try a
+generated step, or a whole compiled pipeline, on sample inputs before it
+accepts the code. The module
+
+- prepares a temporary workspace with the generated files, sample inputs and
+  an input manifest (``write_sample_inputs``);
+- builds or reuses a Docker image with the step's Python requirements
+  installed (``_cached_dependency_image``);
+- runs the code in a container without network access (a whole pipeline may
+  get network access when the plan allows it);
+- checks the output files against the declared outputs
+  (``validate_output_manifest``, ``validate_output_shape``).
+
+Docker is used only when ``docker_validation_enabled()`` is true: through
+``use_sandbox(DockerSandbox())`` or the environment variable
+``CODEGEN_DOCKER_VALIDATION_ENABLED``. Otherwise every check returns a report
+with status ``not_run``. The codegen service (``codegen/app/main.py``) calls
+``cancel_sandbox_run`` to stop the containers of a cancelled run.
+"""
+
 from __future__ import annotations
 
 import base64
@@ -95,15 +117,25 @@ def thread_limit_environment(cpus: float) -> dict[str, str]:
 
 
 class SandboxUnavailable(RuntimeError):
+    """Docker could not prepare the sandbox, for example a dependency install failed."""
+
     pass
 
 
 class SandboxCancelled(RuntimeError):
+    """The run was cancelled with ``cancel_sandbox_run`` while sandbox work was pending."""
+
     pass
 
 
 @dataclass
 class SandboxNodeRunResult:
+    """Result of running one step in Docker for the next step.
+
+    ``outputs`` describe copies of the published files in the hand-off folder;
+    it is empty unless the run was valid.
+    """
+
     flow_id: str
     validation_report: ValidationReport
     inputs: list[FileDescriptor]
@@ -146,6 +178,11 @@ def use_sandbox(sandbox: Sandbox | None) -> Iterator[None]:
 
 
 def docker_validation_enabled() -> bool:
+    """Whether generated code is run in Docker in this context.
+
+    A sandbox chosen with ``use_sandbox`` decides. Without one, the environment
+    variable ``CODEGEN_DOCKER_VALIDATION_ENABLED`` must be 1, true, yes or on.
+    """
     sandbox = CURRENT_SANDBOX.get()
     if sandbox is not None:
         return sandbox.enabled
@@ -230,6 +267,12 @@ def validate_node_with_docker(
     run_id: str | None = None,
     stage_callback: Callable[[str], None] | None = None,
 ) -> ValidationReport:
+    """Run one generated step on sample inputs in Docker and check its outputs.
+
+    The workspace is temporary and removed afterwards. When the run is invalid,
+    ``evidence`` lists the files the step received, for the repair prompt.
+    Returns status ``not_run`` when Docker validation is disabled.
+    """
     checks = [
         "docker_validation_enabled",
         "docker_build",
@@ -292,6 +335,13 @@ def execute_node_with_docker_handoff(
     run_id: str | None = None,
     stage_callback: Callable[[str], None] | None = None,
 ) -> SandboxNodeRunResult:
+    """Run one generated step in Docker and keep its outputs for the next step.
+
+    Like ``validate_node_with_docker``, but a valid run's output files are
+    copied to ``handoff_dir``, which outlives the temporary workspace. When
+    Docker validation is disabled, the declared outputs are returned unchanged
+    with a ``not_run`` report.
+    """
     checks = [
         "docker_validation_enabled",
         "docker_build",
@@ -372,6 +422,13 @@ def validate_pipeline_with_docker(
     root_inputs_by_node: dict[str, list[FileDescriptor]],
     timeout_seconds: int,
 ) -> ValidationReport:
+    """Run the generated steps one after another in Docker, passing files along.
+
+    Steps run in the order of ``ordered_flow_ids``; ids without an artifact are
+    skipped. Each step reads the root inputs given for it and the published
+    files of its upstream steps. The loop stops at the first error: once a
+    step has failed or an upstream file is missing, no later step runs.
+    """
     checks = [
         "docker_validation_enabled",
         "docker_build",
@@ -519,6 +576,12 @@ def persist_descriptors_for_handoff(
     descriptors: list[FileDescriptor],
     handoff_dir: Path,
 ) -> list[FileDescriptor]:
+    """Copy published files out of a workspace that is about to be removed.
+
+    Descriptors whose sample does not name an existing file or folder are
+    dropped. The returned descriptors point at the copies in ``handoff_dir``
+    and carry up to three sample rows of CSV/TSV tables and JSON files.
+    """
     persisted: list[FileDescriptor] = []
     for descriptor in descriptors:
         source_path = existing_sample_file(descriptor.sample)
@@ -559,6 +622,11 @@ def sample_rows_for_descriptor(
     *,
     limit: int = 3,
 ) -> list[dict[str, object]]:
+    """The first ``limit`` rows of a CSV/TSV table or JSON file, as dictionaries.
+
+    A JSON object counts as one row. Other kinds and unreadable files give an
+    empty list.
+    """
     if descriptor.kind == "table" and descriptor.format in {"csv", "tsv"}:
         delimiter = "\t" if descriptor.format == "tsv" else ","
         try:
@@ -584,6 +652,7 @@ def sample_rows_for_descriptor(
 
 
 def write_generated_files(workspace: Path, artifact: GeneratedArtifact) -> None:
+    """Write the generated files into ``workspace``, except the validation report."""
     for file_item in artifact.files:
         if file_item.filename == "validation-report.json":
             continue
@@ -593,6 +662,13 @@ def write_generated_files(workspace: Path, artifact: GeneratedArtifact) -> None:
 
 
 def validation_workspace(flow_id: str):
+    """A temporary directory for one run, removed when its ``with`` block ends.
+
+    It is created under the sandbox's ``workdir``, else under
+    ``$CODEGEN_VALIDATION_WORKDIR``, else under /tmp/inlumen-codegen-workspaces.
+    The Docker daemon bind-mounts folders from it, so the path must be the same
+    for this process and for the daemon.
+    """
     sandbox = CURRENT_SANDBOX.get()
     root = Path(
         (sandbox.workdir if sandbox is not None else None)
@@ -635,6 +711,14 @@ def write_sample_inputs(
     inputs_dir: Path,
     input_files: list[FileDescriptor],
 ) -> None:
+    """Put one file per input descriptor in ``inputs_dir`` and write the manifest.
+
+    A file that already exists is kept. Otherwise its bytes come, in this
+    order, from embedded base64 content, from a sample file path, from a data
+    URI, from the configured input URL (``fetch_configured_input``), or from a
+    small synthetic file (``write_sample_file``). Manifest paths are the paths
+    inside the container (/inlumen/inputs/...).
+    """
     entries = []
     for file_item in input_files:
         relative = Path(file_item.filename)
@@ -680,6 +764,12 @@ def write_sample_inputs(
 
 
 def write_embedded_media(path: Path, file_item: FileDescriptor) -> bool:
+    """Write a sample's base64 content or data URI to ``path``.
+
+    Returns False when the sample has neither. Raises ``RuntimeError`` for
+    invalid base64, for content larger than ``$CODEGEN_INPUT_FILE_MAX_BYTES``
+    (default 50 MiB), or when ``content_sha256`` does not match.
+    """
     sample = file_item.sample
     encoded = sample.content_base64 if sample else None
     if encoded is None:
@@ -705,6 +795,16 @@ def write_embedded_media(path: Path, file_item: FileDescriptor) -> bool:
 
 
 def fetch_configured_input(path: Path, file_item: FileDescriptor) -> bool:
+    """Download a real input file from ``$CODEGEN_INPUT_FILE_BASE_URL`` to ``path``.
+
+    Returns False when no URL is configured or the file has no bucket. In an
+    authenticated workspace a file with a bucket must already have been
+    staged, so this raises instead of downloading. The URL must be HTTPS
+    (HTTP only with ``CODEGEN_INPUT_FILE_ALLOW_INSECURE_HTTP``) and must not
+    hold credentials; redirects are not followed. Raises ``RuntimeError`` when
+    the download fails or exceeds the size limit. After a network or file
+    error the partial file is removed; after the size error it is not.
+    """
     from .workspace import EXECUTION_WORKSPACE
     # Authenticated workspaces must receive bytes authorized by the backend.
     # Never substitute a preview or try a shared credential on the user API.
@@ -772,6 +872,12 @@ def fetch_configured_input(path: Path, file_item: FileDescriptor) -> bool:
 
 
 def write_sample_file(path: Path, file_item: FileDescriptor) -> None:
+    """Write a small synthetic input when no real sample is available.
+
+    Tables get a header and the sample rows (or one empty row), JSON and text
+    files get the sample, WAV files one second of a 220 Hz tone, PNG and PDF
+    files a small valid image or page. Anything else gets the sample text.
+    """
     sample = file_item.sample
     rows = sample.rows if sample else []
     text = sample.text if sample else None
@@ -1173,6 +1279,15 @@ def _cached_dependency_image(
     run_id: str | None = None,
     stage_callback: Callable[[str], None] | None = None,
 ):
+    """Return an image with ``requirements`` installed on ``base_image``.
+
+    Without requirements this is the base image itself (pulled if missing).
+    Otherwise the image is tagged with a hash of the base image and the sorted
+    requirements, and built only when no image with that tag exists: a
+    container runs ``pip install`` and is committed as the new image. Raises
+    ``SandboxUnavailable`` when the install fails or exceeds
+    ``$CODEGEN_DEPENDENCY_INSTALL_TIMEOUT_SECONDS`` (default 600).
+    """
     _raise_if_sandbox_cancelled(run_id)
     if not requirements:
         try:
@@ -1297,6 +1412,18 @@ def run_docker_validation(
     run_id: str | None = None,
     stage_callback: Callable[[str], None] | None = None,
 ) -> ValidationReport:
+    """Run ``/app/main.py`` of a prepared workspace in Docker and check the outputs.
+
+    The base image is ``python:3.11-slim`` unless ``node-manifest.json`` names
+    another. Requirements from ``requirements.txt`` are installed into a cached
+    image first. When the manifest declares the current contract id
+    (``CONTRACT_ID``), the inputs are checked before the run. After the run,
+    the outputs are checked with ``validate_result``, which rewrites the
+    output manifest, when the manifest declares that contract id and the
+    ``expected_outputs`` argument is not empty; in every other case
+    ``validate_output_manifest`` checks them against ``expected_outputs``.
+    ``checks`` is extended in place.
+    """
     errors: list[str] = []
     warnings: list[str] = []
     base_image = "python:3.11-slim"
@@ -1488,6 +1615,12 @@ def validate_output_manifest(
     outputs_dir: Path,
     expected_outputs: list[ExpectedArtifact],
 ) -> list[str]:
+    """Check that every declared output exists and has the declared shape.
+
+    Outputs are matched by name, then by file name. Without a manifest, the
+    files found in ``outputs_dir`` are used. Returns error messages; an empty
+    list means the outputs are valid.
+    """
     if not output_manifest_path.exists():
         # The filesystem runtime discovers outputs after the process exits. A
         # manifest is accepted only as a compatibility path for older code.
@@ -1555,6 +1688,10 @@ def validate_output_manifest(
 
 
 def output_path_from_manifest_item(item: dict, outputs_dir: Path) -> Path | None:
+    """Map a manifest entry to a host path under ``outputs_dir``.
+
+    An absolute path (a path inside the container) keeps only its file name.
+    """
     raw_path = item.get("path") or item.get("filename")
     if not raw_path:
         return None
@@ -1565,6 +1702,13 @@ def output_path_from_manifest_item(item: dict, outputs_dir: Path) -> Path | None
 
 
 def validate_output_shape(path: Path, expected: ExpectedArtifact) -> list[str]:
+    """Check one output file against its declaration.
+
+    Tables need a header, at least one row and the required columns; JSON must
+    parse and match the declared schema subset; models and media must not be
+    empty, and PNG, WAV and PDF files must start like such files. Returns error
+    messages.
+    """
     if expected.kind == "table" and expected.format in {"csv", "tsv"}:
         delimiter = "\t" if expected.format == "tsv" else ","
         with path.open("r", encoding="utf-8", newline="") as handle:
@@ -1616,6 +1760,12 @@ def validate_output_shape(path: Path, expected: ExpectedArtifact) -> list[str]:
 def validate_json_payload_shape(
     payload: object, expected: ExpectedArtifact
 ) -> list[str]:
+    """Check a JSON output against a small subset of JSON Schema.
+
+    Only ``type``, ``required``, ``properties`` (with ``enum`` and ``items``
+    below them) are checked, plus fixed keys for the semantic roles
+    ``model_metrics`` and ``alerts``. Returns error messages.
+    """
     schema = expected.schema or {}
     errors: list[str] = []
     schema_type = schema.get("type")
@@ -1668,6 +1818,10 @@ def validate_json_property_shape(
     value: object,
     schema: dict,
 ) -> list[str]:
+    """Check one JSON value, and its children, against a property schema.
+
+    ``key`` is the dotted path used in the messages. Returns error messages.
+    """
     errors: list[str] = []
     expected_type = schema.get("type")
     if expected_type and not json_type_matches(value, str(expected_type)):
@@ -1724,6 +1878,10 @@ def validate_json_property_shape(
 
 
 def json_type_matches(value: object, expected_type: str) -> bool:
+    """Whether ``value`` has the JSON Schema type ``expected_type``.
+
+    Booleans are not numbers. Unknown type names match everything.
+    """
     if expected_type == "object":
         return isinstance(value, dict)
     if expected_type == "array":
@@ -1803,6 +1961,7 @@ def output_descriptors_from_manifest(
 
 
 def table_columns(path: Path, file_format: str) -> list[str]:
+    """The header row of a CSV or TSV file; empty when the file is missing."""
     if not path.exists():
         return []
     delimiter = "\t" if file_format == "tsv" else ","
@@ -1815,5 +1974,9 @@ def table_columns(path: Path, file_format: str) -> list[str]:
 
 
 def safe_image_tag_fragment(value: str) -> str:
+    """Turn ``value`` into text usable in a Docker image tag ("node" when empty).
+
+    Characters other than letters, digits, ``_``, ``.`` and ``-`` become ``-``.
+    """
     text = "".join(char if char.isalnum() or char in "_.-" else "-" for char in value)
     return text.strip(".-") or "node"

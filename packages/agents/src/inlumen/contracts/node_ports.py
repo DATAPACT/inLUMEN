@@ -1,3 +1,14 @@
+"""Input and output ports of pipeline nodes: defaults and normalization.
+
+A node's ports are ``{"inputs": [...], "outputs": [...]}``; each port has an
+``id``, ``name``, ``type``, ``required`` and ``description``, and optionally a
+``format`` and a ``schema``. Each step kind has default ports
+(``DEFAULT_NODE_PORTS``); Flow templates (``FLOW_TEMPLATE_PORTS``) and
+installed plugins can declare their own. STEPs store the ports as JSON text in
+``ports_json``. The graph records, graph validation, reusable pipelines, the
+design tools and the backend use these functions.
+"""
+
 from __future__ import annotations
 
 import json
@@ -113,6 +124,8 @@ def _port_id(value: Any, fallback: str) -> str:
 
 
 def _normalize_port_list(value: Any, fallback: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    # A non-list value gives a copy of the fallback ports. Ids are made path
+    # safe and unique ("-2", "-3", ... on repeats); non-dict entries are skipped.
     if not isinstance(value, list):
         return _copy_ports(fallback)
     normalized: list[dict[str, Any]] = []
@@ -145,6 +158,14 @@ def _normalize_port_list(value: Any, fallback: list[dict[str, Any]]) -> list[dic
 
 
 def normalize_node_ports(value: Any, step_type: object) -> dict[str, list[dict[str, Any]]]:
+    """Return a node's ports in the canonical shape.
+
+    ``value`` is a ports dict or its JSON text. A direction whose value is not
+    a list gets the default ports of the step kind. Port ids are lower-cased,
+    made path safe and unique; ``type`` defaults to ``any`` and ``required``
+    to True. A source never has inputs and a destination never has outputs.
+    The result holds new dicts; ``value`` is not changed.
+    """
     kind = normalize_step_type(step_type)
     if isinstance(value, str):
         try:
@@ -164,6 +185,7 @@ def normalize_node_ports(value: Any, step_type: object) -> dict[str, list[dict[s
 
 
 def ports_json(value: Any, step_type: object) -> str:
+    """Return :func:`normalize_node_ports` as JSON text with sorted keys, for ``ports_json``."""
     return json.dumps(
         normalize_node_ports(value, step_type),
         ensure_ascii=False,
@@ -176,6 +198,13 @@ def ports_for_template(
     step_type: object,
     template_label: object = "",
 ) -> dict[str, list[dict[str, Any]]]:
+    """Like :func:`normalize_node_ports`, with template-specific defaults when ``value`` is None.
+
+    A Flow node with a known template (``condition``, ``collect``,
+    ``parallel map``) gets that template's ports. A ``plugin:<id>`` template
+    gets the ports of the installed plugin when it is of the same step kind.
+    Other cases fall back to the defaults of the step kind.
+    """
     kind = normalize_step_type(step_type)
     template_key = str(template_label or "").strip().lower()
     if value is None and kind == "flow" and template_key in FLOW_TEMPLATE_PORTS:
@@ -199,6 +228,7 @@ def _plugin_template_ports(template_label: object, kind: str) -> dict[str, Any] 
 
 
 def ports_json_for_template(value: Any, step_type: object, template_label: object = "") -> str:
+    """Return :func:`ports_for_template` as JSON text with sorted keys."""
     return json.dumps(
         ports_for_template(value, step_type, template_label),
         ensure_ascii=False,
@@ -207,10 +237,12 @@ def ports_json_for_template(value: Any, step_type: object, template_label: objec
 
 
 def default_input_port_id(step_type: object, template_label: object = "") -> str:
+    """Id of the first default input port for this kind and template, or ``""`` when there is none."""
     inputs = ports_for_template(None, step_type, template_label)["inputs"]
     return inputs[0]["id"] if inputs else ""
 
 
 def default_output_port_id(step_type: object, template_label: object = "") -> str:
+    """Id of the first default output port for this kind and template, or ``""`` when there is none."""
     outputs = ports_for_template(None, step_type, template_label)["outputs"]
     return outputs[0]["id"] if outputs else ""

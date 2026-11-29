@@ -109,6 +109,13 @@ class FastEdit:
         self._snapshot: dict | None = None
 
     def applies_to(self, user_message: str, canvas: dict | None) -> bool:
+        """Whether the request may be tried as a fast edit at all (no model call).
+
+        False when fast edits are turned off, when the canvas is empty or has
+        more than ``MAX_CANVAS_STEPS`` steps, when the request is empty or
+        longer than ``MAX_REQUEST_CHARS`` characters, and for a read-only
+        request.
+        """
         nodes = canvas.get("nodes") if isinstance(canvas, dict) else None
         text = str(user_message or "").strip()
         return (

@@ -64,7 +64,11 @@ def _is_model_artifact(item: dict[str, Any]) -> bool:
 
 
 def with_declared_outputs(resolved: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
-    """The resolved plan, keeping the output contract the candidate declared."""
+    """The resolved plan, keeping the output contract the candidate declared.
+
+    Copies each key of ``DECLARED_OUTPUT_KEYS`` that the candidate has and the
+    resolved plan lacks. ``resolved`` is changed in place and returned.
+    """
     for key in DECLARED_OUTPUT_KEYS:
         if key in candidate and key not in resolved:
             resolved[key] = candidate[key]

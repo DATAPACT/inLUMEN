@@ -34,6 +34,7 @@ class Catalog:
         return cls()
 
     def plugin_source(self) -> StaticPluginSource:
+        """A plugin source that serves ``plugins``, for ``use_plugin_source``."""
         return StaticPluginSource(self.plugins)
 
     def fingerprint(self) -> str:

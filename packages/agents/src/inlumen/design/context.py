@@ -1,4 +1,11 @@
-"""Context shaping and presentation helpers for pipeline-agent turns."""
+"""Context shaping and presentation helpers for pipeline-agent turns.
+
+Builds the task text the design agent receives (the request plus compact
+snapshots of the canvas and the stored graph), compares graphs by content
+(``_graph_signature``), picks the agent's reply out of an autogen result and
+recognizes read-only requests. Used by ``turn``, ``guardrails`` and
+``fast_edit``; the inLUMEN backend also imports some of these helpers.
+"""
 
 import json
 import re
@@ -187,6 +194,13 @@ def _node_payload(node: dict) -> dict:
 
 
 def _graph_signature(graph: dict | None) -> str:
+    """A JSON text that is equal for two graphs with the same design.
+
+    It holds the settings, the nodes and the connections, sorted. Positions,
+    ``updated_at``, ``file_buckets`` and empty optional fields are left out,
+    and ``template`` is dropped when ``template_label`` is set, so the compact
+    canvas form and the stored form of one graph give the same text.
+    """
     if not isinstance(graph, dict):
         return json.dumps({"nodes": [], "edges": []}, sort_keys=True)
 
@@ -248,6 +262,15 @@ def _json_safe_copy(value: object, depth: int = 0) -> object:
 
 
 def _clean_client_graph(value: object) -> dict | None:
+    """A bounded copy of a canvas or stored graph; None when it is not a dict.
+
+    Each node keeps its id, type, label, description and a few text fields
+    (clipped), its position and the design fields named in the loop below. Nodes without
+    an id and repeated ids are dropped. Edges keep source, target and the two
+    port ids (from ``sourceHandle``/``targetHandle`` or ``source_port``/
+    ``target_port``); self-loops, edges to unknown nodes and repeats are
+    dropped.
+    """
     if not isinstance(value, dict):
         return None
 
@@ -328,6 +351,12 @@ def _clean_client_graph(value: object) -> dict | None:
 
 
 def _graph_for_agent_context(graph: dict | None) -> dict:
+    """The compact graph snapshot that the agent sees in its task text.
+
+    Nodes keep id, type, label, description, position, ``template`` and
+    ``configuration_status``; runtime fields (content, endpoint, database,
+    parameters, implementation) are left out.
+    """
     if not isinstance(graph, dict):
         return {"node_count": 0, "edge_count": 0, "nodes": [], "edges": []}
     cleaned = _clean_client_graph(graph) or graph
@@ -410,6 +439,11 @@ def _build_agent_task(
     canvas_graph: dict | None,
     backend_graph: dict | None,
 ) -> str:
+    """The task text for one agent run: the request, then the graph context.
+
+    After ``user_message`` come the pipeline metadata, the canvas snapshot and,
+    only when it shows a different design, the stored graph snapshot.
+    """
     pipeline_metadata = (
         _pipeline_metadata_for_agent_context(backend_graph)
         or _pipeline_metadata_for_agent_context(canvas_graph)

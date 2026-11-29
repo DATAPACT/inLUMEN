@@ -77,6 +77,10 @@ class PluginManifestError(ValueError):
 
 @lru_cache(maxsize=1)
 def manifest_schema() -> dict[str, Any]:
+    """Return the JSON schema in ``plugin-manifest.schema.json``, read once and cached.
+
+    The same dict is returned on every call; do not change it.
+    """
     return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
@@ -95,6 +99,7 @@ def plugin_id_from_template(template: object) -> str | None:
 
 
 def is_plugin_template(template: object) -> bool:
+    """Whether a STEP template label has the form ``plugin:<id>`` (prefix case ignored)."""
     return plugin_id_from_template(template) is not None
 
 
@@ -122,6 +127,14 @@ def validate_plugin_manifest(data: Any) -> dict[str, Any]:
 
     Raises :class:`PluginManifestError` listing every schema and semantic
     problem so whoever writes a plugin definition gets actionable feedback at once.
+
+    ``data`` may be a dict or JSON text. The schema check runs first and stops
+    on its own errors. The copy then gets the defaults the rest of inLUMEN
+    relies on: request body and response format, filename and representation
+    per operation, polling settings for asynchronous operations, parameter
+    type and location, secret labels, auth header for ``api_key`` and
+    ``bearer``, and default ports for the step type. The input is not changed.
+    Needs the ``jsonschema`` package.
     """
     if isinstance(data, (str, bytes)):
         try:
@@ -295,6 +308,10 @@ def supports_enrich(operation: dict[str, Any]) -> bool:
 
 
 def parameters_for_operation(manifest: dict[str, Any], operation_id: str) -> list[dict[str, Any]]:
+    """Return the parameters that apply to one operation.
+
+    A parameter without an ``operations`` list applies to every operation.
+    """
     return [
         parameter
         for parameter in manifest.get("parameters") or []
@@ -303,10 +320,16 @@ def parameters_for_operation(manifest: dict[str, Any], operation_id: str) -> lis
 
 
 def default_operation(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Return the manifest's first operation, used when a step names none."""
     return manifest["operations"][0]
 
 
 def resolve_operation(manifest: dict[str, Any], operation_id: object = None) -> dict[str, Any]:
+    """Return the operation with this id, or the default operation when the id is empty.
+
+    Raises :class:`PluginManifestError`, listing the available ids, when no
+    operation has that id.
+    """
     wanted = str(operation_id or "").strip()
     if not wanted:
         return default_operation(manifest)
@@ -320,7 +343,11 @@ def resolve_operation(manifest: dict[str, Any], operation_id: object = None) -> 
 
 
 def plugin_ports(manifest: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    """Ports in the shape used by STEP.ports_json."""
+    """Ports in the shape used by STEP.ports_json.
+
+    Port ids are derived from the port names (lower-cased, path safe). Every
+    port is marked required, and the type defaults to ``any``.
+    """
     def convert(port: dict[str, Any]) -> dict[str, Any]:
         port_id = re.sub(r"[^a-z0-9_.-]+", "-", port["name"].lower()).strip("-") or "port"
         return {
@@ -339,7 +366,12 @@ def plugin_ports(manifest: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
 
 
 def required_parameter_names(manifest: dict[str, Any], operation_id: object = None) -> list[str]:
-    """Non-secret parameters the user must set for the chosen operation."""
+    """Non-secret parameters the user must set for the chosen operation.
+
+    A parameter counts when it is required and has no default. An empty
+    ``operation_id`` means the default operation; an unknown one raises
+    :class:`PluginManifestError`.
+    """
     operation = resolve_operation(manifest, operation_id)
     return [
         parameter["name"]
@@ -349,6 +381,7 @@ def required_parameter_names(manifest: dict[str, Any], operation_id: object = No
 
 
 def secret_parameter_names(manifest: dict[str, Any]) -> list[str]:
+    """Return the names of the secrets the manifest declares, required or not."""
     return [secret["name"] for secret in manifest.get("secrets") or []]
 
 

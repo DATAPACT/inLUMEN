@@ -46,8 +46,10 @@ CODEGEN_RUNTIME_FILENAMES = {
 DEFAULT_SAMPLE_BINARY_MAX_BYTES = 16 * 1024 * 1024
 SAMPLE_TEXT_MAX_CHARS = 12000
 
-# (bucket, filename, entry) -> fields to merge into the file entry.
+# (bucket, filename, entry) -> fields to merge into the file entry
+# (directory_sampler returns {} for a missing file).
 Sampler = Callable[[str, str, dict[str, Any]], dict[str, Any]]
+# flow_id -> the bucket that holds the step's attached files.
 BucketNamer = Callable[[str], str]
 
 
@@ -57,6 +59,7 @@ def local_bucket_name(flow_id: str) -> str:
 
 
 def node_data(node: dict[str, Any]) -> dict[str, Any]:
+    """The step's ``data`` dict (canvas form), or the node itself when it has none."""
     data = node.get("data")
     return data if isinstance(data, dict) else node
 
@@ -80,11 +83,15 @@ def sample_from_bytes(
 ) -> dict[str, Any]:
     """Describe a file's contents for the model and the validation sandbox.
 
-    Tables and JSON get columns and up to ten rows, text its first 12000
-    characters; binary files travel whole (base64) up to ``binary_max_bytes``.
-    A table, JSON or text file no larger than ``whole_file_max_bytes`` also
-    carries its full bytes, so the sample run reads the real file while the
-    model still sees only the excerpt.
+    Only the first 12000 bytes of a table, JSON or text file are read. A CSV
+    or TSV table gets its columns and up to ten rows; a JSON list, or an
+    object with a ``records`` or ``items`` list, gets up to ten object rows
+    and their keys as columns; any other such file gets that excerpt as text.
+    Other kinds travel whole (base64) up to ``binary_max_bytes``; a larger
+    file gets no sample, only ``sample_transport_error``. A table, JSON or
+    text file no larger than ``whole_file_max_bytes`` also carries its full
+    bytes, so the sample run reads the real file while the model still sees
+    only the excerpt. Returns the fields to merge into the file entry.
     """
     described = _excerpt(content, descriptor, binary_max_bytes)
     sample = described.get("sample")
@@ -99,8 +106,11 @@ def sample_from_bytes(
 
 
 def _excerpt(content: bytes, descriptor: dict[str, Any], binary_max_bytes: int) -> dict[str, Any]:
+    """The file fields of :func:`sample_from_bytes`, before whole text files are added."""
     kind = descriptor.get("kind")
     file_format = descriptor.get("format")
+    # Binary kinds (image, audio, ...): the whole file or, above the limit,
+    # only an error message.
     if kind not in {"table", "json", "text"}:
         if len(content) > binary_max_bytes:
             return {
@@ -118,6 +128,7 @@ def _excerpt(content: bytes, descriptor: dict[str, Any], binary_max_bytes: int) 
                 "omitted_bytes": 0,
             },
         }
+    # SAMPLE_TEXT_MAX_CHARS is applied to bytes, before decoding.
     text = content[:SAMPLE_TEXT_MAX_CHARS].decode("utf-8", errors="replace")
     omitted = max(0, len(content) - len(content[:SAMPLE_TEXT_MAX_CHARS]))
     if kind == "table" and file_format in {"csv", "tsv"}:
@@ -136,6 +147,7 @@ def _excerpt(content: bytes, descriptor: dict[str, Any], binary_max_bytes: int) 
             },
             "size_bytes": len(content),
         }
+    # JSON cut off at the byte limit does not parse; it is then sent as text.
     if kind == "json":
         try:
             parsed = json.loads(text)
@@ -174,8 +186,9 @@ def directory_sampler(
     """Sample attached files from a local folder.
 
     With ``whole_files`` the sample run reads each real file (up to
-    ``binary_max_bytes``), as it does in the app; without it a table is cut to
-    its first ten rows and text to its first 12000 characters.
+    ``binary_max_bytes``), as it does in the app; without it a table, JSON
+    or text file reaches the sample run only as its excerpt (see
+    :func:`sample_from_bytes`), while binary files travel whole either way.
 
     A file attached to a step is looked up as ``root/<flow_id>/<filename>``
     (bucket ``files-step-id-<flow_id>``), then as ``root/<filename>``. Missing
@@ -208,7 +221,14 @@ def node_file_entries(
     sample: Sampler | None = None,
     include_runtime_artifacts: bool = False,
 ) -> list[dict[str, Any]]:
-    """The data files attached to a step, sampled when ``sample`` is given."""
+    """The data files attached to a step, sampled when ``sample`` is given.
+
+    Reads ``file_buckets`` or, without it, ``files`` from the step's data;
+    each item is a filename or a dict. Generated code files (see
+    :func:`is_codegen_runtime_file`) are left out unless
+    ``include_runtime_artifacts`` is set. A file with a stored snapshot is
+    sampled from ``snapshot_bucket``/``snapshot_object`` instead of its bucket.
+    """
     data = node_data(node)
     raw_files = (
         data.get("file_buckets")
@@ -259,7 +279,12 @@ def node_descriptor(
     bucket_for: BucketNamer = local_bucket_name,
     sample: Sampler | None = None,
 ) -> dict[str, Any]:
-    """One canvas step as the generator's ``NodeDescriptor`` (secrets left out)."""
+    """One canvas step as the generator's ``NodeDescriptor`` (secrets left out).
+
+    The values of the parameters named in ``secret_params`` are dropped; only
+    their names remain, in ``secret_parameters``. A non-empty ``content`` text
+    becomes the parameter ``content``.
+    """
     data = node_data(node)
     parameters = (
         dict(data.get("param"))
@@ -320,7 +345,13 @@ def pipeline_context(
     bucket_for: BucketNamer = local_bucket_name,
     sample: Sampler | None = None,
 ) -> dict[str, Any]:
-    """A canvas graph as a ``PipelineGenerationContext`` payload."""
+    """A canvas graph as a ``PipelineGenerationContext`` payload.
+
+    Edges without a source or a target are dropped; the canvas handle names
+    (``sourceHandle``, ``targetHandle``) become port names. The runtime
+    constraints are :func:`default_runtime_constraints`; callers may change
+    them in the returned dict.
+    """
     nodes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
     edges = graph.get("edges") if isinstance(graph.get("edges"), list) else []
     descriptors = [

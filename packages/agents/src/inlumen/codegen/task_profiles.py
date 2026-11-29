@@ -1,3 +1,14 @@
+"""Task classes for pipeline nodes, and static checks that generated code does the task.
+
+Each node is put in one task class (``classify_node_task``), such as
+``speech_to_text`` or ``document_chunking``. The class selects a ``TaskProfile``: the
+packages the node needs and the implementation rules that are sent to the code model
+in the generation prompt. ``source_semantic_errors`` then checks generated source
+against the class and the node's implementation plan, without running it (for
+example, it rejects placeholder results, model downloads at run time and a missing
+reviewed model ID). All public functions are used by ``generator.py``.
+"""
+
 from __future__ import annotations
 
 import ast
@@ -27,11 +38,18 @@ IMAGE_FORMATS = {"png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"}
 
 @dataclass(frozen=True)
 class TaskProfile:
+    """Packages and prompt rules for one task class.
+
+    ``packages`` are requirement strings added to the node's requirements;
+    ``guidance`` lines are sent to the code model as ``implementation_rules``.
+    """
+
     name: str
     packages: tuple[str, ...] = ()
     guidance: tuple[str, ...] = ()
 
 
+# The guidance strings below are part of the code-generation prompt.
 TASK_PROFILES = {
     "generic": TaskProfile(
         name="generic",
@@ -158,6 +176,13 @@ def implementation_plan_for_node(
     node: NodeDescriptor,
     inputs: list[FileDescriptor] | None = None,
 ) -> dict[str, Any]:
+    """Return the node's resolved implementation plan.
+
+    The raw plan is ``node.implementation``, or else the first dict found in
+    ``node.parameters["model_plan"]`` or ``node.parameters["implementation"]``. It is
+    resolved by ``model_plans.resolve_implementation_plan``, which is told whether the
+    node is classified as ``model_training``.
+    """
     plan: dict[str, Any] = {}
     if node.implementation:
         plan = dict(node.implementation)
@@ -180,6 +205,13 @@ def classify_node_task(
     node: NodeDescriptor,
     inputs: list[FileDescriptor],
 ) -> str:
+    """Return the task class of a node: a key of ``TASK_PROFILES``.
+
+    The class comes from the node type, its declared outputs, its implementation
+    plan, the formats and kinds of ``inputs``, and keywords in the node label (the
+    description is used only when the label is empty). The rules are tried in a
+    fixed order and the first match wins; ``"generic"`` is the fallback.
+    """
     if node.type == "subpipeline":
         return "subpipeline"
     # The label states the node's responsibility. Descriptions frequently
@@ -272,6 +304,12 @@ def task_profile_payload(
     node: NodeDescriptor,
     inputs: list[FileDescriptor],
 ) -> dict[str, Any]:
+    """Return the task profile of a node as the dict placed in the generation prompt.
+
+    Keys: ``name``, ``required_packages``, ``implementation_rules`` and
+    ``selected_implementation_plan``. A ``document_chunking`` node with a PDF input
+    also gets ``pypdf`` and two rules on parsing PDF pages.
+    """
     profile = TASK_PROFILES[classify_node_task(node, inputs)]
     packages = list(profile.packages)
     guidance = list(profile.guidance)
@@ -294,6 +332,10 @@ def task_profile_payload(
 
 
 def requirement_name(requirement: str) -> str:
+    """Return the normalised package name of a requirement string, or ``""``.
+
+    Same rule as ``validation.package_name``: lower case, ``_`` replaced by ``-``.
+    """
     match = re.match(r"^\s*([A-Za-z0-9_.-]+)", requirement)
     return match.group(1).lower().replace("_", "-") if match else ""
 
@@ -302,6 +344,12 @@ def required_packages_for_node(
     node: NodeDescriptor,
     inputs: list[FileDescriptor],
 ) -> list[str]:
+    """Return the requirement strings a node needs, without duplicate packages.
+
+    Sources, in order: the task profile packages, ``pypdf`` for a ``document_chunking``
+    node with a PDF input, and the plan's ``required_packages``. When a package
+    appears more than once, the first requirement string for it is kept.
+    """
     profile = TASK_PROFILES[classify_node_task(node, inputs)]
     plan = implementation_plan_for_node(node, inputs)
     planned = plan.get("required_packages")
@@ -332,6 +380,19 @@ def source_semantic_errors(
     expected_outputs: list[ExpectedArtifact] | None = None,
     function_name: str | None = None,
 ) -> list[str]:
+    """Return messages for ways in which ``source`` does not do the node's task.
+
+    The check is static (the source is parsed, not run). It returns an empty list
+    when ``source`` does not parse, so syntax errors must be caught elsewhere. Checks
+    for every node: no model download at run time and no model hub ID passed to
+    ``from_pretrained``, ``transformers.pipeline`` or ``WhisperModel``, the
+    reviewed ``model_id`` appears as a string literal when the plan requires an exact
+    model, no placeholder result text, and literal JSON payloads hold the required
+    fields of ``expected_outputs``. Further checks depend on the task class
+    (speech-to-text, sentiment, audio preprocessing, PDF chunking, classical ML
+    training). ``function_name``, when given, limits the JSON payload check to the
+    top-level function of that name.
+    """
     task = classify_node_task(node, inputs)
     errors: list[str] = []
     try:
@@ -598,6 +659,12 @@ def _trusted_model_adapter_errors(
     forbidden_calls: set[str],
     forbidden_imports: set[str],
 ) -> list[str]:
+    """Check that source follows the shape of a trusted model adapter.
+
+    Reports missing required imports, calls and names, forbidden imports and calls,
+    and a ``model_revision`` that does not appear as a string literal. Calls are
+    matched by their last name only (``x.transcribe`` counts as ``transcribe``).
+    """
     errors: list[str] = []
     imported_roots = _imported_roots(tree)
     missing_imports = sorted(required_imports - imported_roots)
@@ -770,6 +837,12 @@ def _audio_preprocessing_semantic_errors(
     flow_id: str,
     calls: list[ast.Call],
 ) -> list[str]:
+    """Check audio code against the rules in the ``audio_preprocessing`` profile.
+
+    Reports ``resample`` without ``resample_poly``, ``butter`` without ``fs`` or
+    without ``output='sos'``, ``butter`` without ``sosfilt``/``sosfiltfilt``, and
+    ``rfft``/``irfft`` without an explicit ``axis``.
+    """
     errors: list[str] = []
     call_names = {_call_name(call.func) for call in calls}
     unsupported_resamplers = call_names & {"resample"}

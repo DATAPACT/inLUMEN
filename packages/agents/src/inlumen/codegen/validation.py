@@ -1,3 +1,13 @@
+"""Static checks on the files of one generated node script.
+
+``validate_generated_files`` checks a set of generated files (``main.py``,
+``requirements.txt``, ``node-manifest.json`` and, for task packages, the public task
+package files) without running them. The code generator (``generator.py``) calls it
+after each generation attempt, and the codegen service exposes it as
+``POST /v1/validate/node-script``. The helper functions that map import names to
+requirement names are also used by ``generator.py`` to fill in ``requirements.txt``.
+"""
+
 from __future__ import annotations
 
 import ast
@@ -31,6 +41,26 @@ def validate_generated_files(
     files: list[GeneratedFile],
     runtime_constraints: RuntimeConstraints,
 ) -> ValidationReport:
+    """Check generated files statically and return a report; nothing is executed.
+
+    The report has status ``"invalid"`` when any error was found. Errors are reported,
+    never raised. The checks are:
+
+    - ``main.py``, ``requirements.txt`` and ``node-manifest.json`` are present;
+    - when the manifest declares ``node_type`` ``task``, ``action`` or ``custom``, or an
+      ``inlumen.task.json`` file is present, the files pass the public task package
+      contract (``validate_package``); ``public_task_package`` is then added to
+      ``checks``;
+    - ``main.py`` parses, imports none of ``BANNED_IMPORTS``, calls none of ``eval``,
+      ``exec``, ``__import__`` or ``os.system``, and contains the text
+      ``PIPELINE_INPUT_DIR`` and ``PIPELINE_OUTPUT_DIR``;
+    - every requirement is in ``runtime_constraints.allowed_packages`` (``jsonschema``
+      is always allowed), and every allowed third-party package that ``main.py``
+      imports is declared in ``requirements.txt``;
+    - ``node-manifest.json`` is a JSON object with ``schema_version`` 1.
+
+    ``warnings`` is always empty at present.
+    """
     checks = [
         "required_files_present",
         "python_syntax",
@@ -109,6 +139,8 @@ def validate_generated_files(
             declared.add(name)
             if allowed and name not in allowed:
                 errors.append(f"Requirement is not in the allowed package list: {name}")
+        # Imports of packages outside the allowed list are not reported here as
+        # missing requirements.
         for import_root in sorted(imported_roots):
             requirement_name = requirement_name_for_import(import_root)
             if not requirement_name:
@@ -141,6 +173,11 @@ def validate_generated_files(
 
 
 def package_name(requirement: str) -> str:
+    """Return the normalised package name of a requirement line, or ``""``.
+
+    The name is the leading run of letters, digits, ``_``, ``.`` and ``-``, in lower
+    case with ``_`` replaced by ``-``; version specifiers and extras are dropped.
+    """
     match = REQUIREMENT_NAME_RE.match(requirement)
     if not match:
         return ""
@@ -148,6 +185,10 @@ def package_name(requirement: str) -> str:
 
 
 def imported_roots_from_python(source: str) -> set[str]:
+    """Return the top-level module names imported anywhere in ``source``.
+
+    Relative imports are skipped. Returns an empty set when ``source`` does not parse.
+    """
     try:
         tree = ast.parse(source, filename="main.py")
     except SyntaxError:
@@ -163,6 +204,12 @@ def imported_roots_from_python(source: str) -> set[str]:
 
 
 def requirement_name_for_import(import_root: str) -> str:
+    """Map a top-level import name to its normalised requirement name.
+
+    Returns ``""`` for standard-library modules. Known mismatches (for example ``PIL``
+    to ``pillow``) come from ``IMPORT_PACKAGE_ALIASES``; other names are used as they
+    are.
+    """
     if not import_root:
         return ""
     if import_root in sys.stdlib_module_names:
@@ -171,6 +218,11 @@ def requirement_name_for_import(import_root: str) -> str:
 
 
 def unsafe_call_name(function: ast.expr) -> str:
+    """Return the banned name a call target refers to, or ``""``.
+
+    Detects ``eval``, ``exec``, ``__import__`` and ``os.system`` by name only, so an
+    aliased form (for example ``import os as o; o.system(...)``) is not detected.
+    """
     if isinstance(function, ast.Name) and function.id in {
         "eval",
         "exec",

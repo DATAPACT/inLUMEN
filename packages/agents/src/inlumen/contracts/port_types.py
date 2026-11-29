@@ -42,6 +42,11 @@ FILES_AS_SEPARATE = "separate"
 
 
 class PortType(NamedTuple):
+    """A parsed port type: a data kind and whether it is a collection (``[]``).
+
+    ``str()`` gives back the text form, for example ``table[]``.
+    """
+
     kind: str
     many: bool
 
@@ -50,16 +55,24 @@ class PortType(NamedTuple):
 
     @property
     def is_wildcard(self) -> bool:
+        """Whether the kind is ``any`` (wildcards are parsed to ``any``)."""
         return self.kind == "any"
 
 
 class PortIssue(NamedTuple):
+    """The grade of a connection: ``severity`` (``error`` or ``warning``), a stable ``code`` and a message."""
+
     severity: str
     code: str
     message: str
 
 
 def parse_port_type(value: object) -> PortType:
+    """Parse a port type text such as ``Table[]`` (case ignored).
+
+    Any wildcard of ``port_types.json`` (empty, ``any``, ``unknown``, ``*``)
+    becomes the kind ``any``. Unknown kinds are kept as they are.
+    """
     text = str(value or "").strip().lower()
     many = text.endswith("[]")
     kind = text[:-2].strip() if many else text
@@ -67,6 +80,7 @@ def parse_port_type(value: object) -> PortType:
 
 
 def kind_for_filename(filename: object) -> str:
+    """Return the data kind for a file name's extension (``extension_kinds`` in ``port_types.json``), or ``binary``."""
     suffix = PurePosixPath(str(filename or "")).suffix.lstrip(".").lower()
     return EXTENSION_KINDS.get(suffix, "binary")
 
@@ -82,6 +96,11 @@ def _item_kind(item: dict[str, Any]) -> str:
 
 
 def collection_type(kinds: Iterable[str]) -> str:
+    """Return the port type of a directory whose items have these kinds.
+
+    One distinct kind gives ``<kind>[]``, several give ``bundle``, and none
+    gives ``directory``. Empty kinds are ignored.
+    """
     distinct = {kind for kind in kinds if kind}
     if not distinct:
         return "directory"
@@ -125,6 +144,11 @@ def file_port_ids(filenames: Iterable[str]) -> list[str]:
 
 
 def files_as(parameters: dict[str, Any] | None) -> str:
+    """How a file Source publishes its files: ``separate`` (one port per file) or ``collection``.
+
+    Reads the ``files_as`` step parameter; any value other than ``separate``
+    (case ignored), including a missing one, means ``collection``.
+    """
     value = str((parameters or {}).get(FILES_AS_PARAMETER) or "").strip().lower()
     return FILES_AS_SEPARATE if value == FILES_AS_SEPARATE else FILES_AS_COLLECTION
 

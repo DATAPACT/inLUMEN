@@ -316,17 +316,21 @@ class EditWarnings:
 
     @property
     def before(self) -> dict | None:
+        """The graph before the latest flagged edit, or None."""
         return self._edits[-1][0] if self._edits else None
 
     @property
     def after(self) -> dict | None:
+        """The graph after the latest flagged edit, or None."""
         return self._edits[-1][1] if self._edits else None
 
     @property
     def issues(self) -> list[str]:
+        """The validation messages of the latest flagged edit (a copy)."""
         return list(self._edits[-1][2]) if self._edits else []
 
     def note(self, before: dict, after: dict, issues: list[str]) -> None:
+        """Record an edit that took the graph from ``before`` to ``after`` and added ``issues``."""
         self._edits.append((before, after, list(issues)))
 
     def flagged_edits_between(
@@ -411,6 +415,22 @@ def _build_graph_sync_guardrail(
     fetch_error: str | None = None,
     repaired: bool = False,
 ) -> dict:
+    """Judge the graph a turn left behind, compared with the graph it started from.
+
+    Returns the ``sync`` dict of :class:`~inlumen.design.turn.DesignTurn`. Its
+    ``status`` is one of:
+
+    - ``"degraded"``: ``fetch_error`` is set (the graph could not be read
+      back), so nothing was verified;
+    - ``"invalid"``: the graph changed and has a validation error it did not
+      have before, or the request names a branch layout or a list of
+      additions that the graph does not have;
+    - ``"synced"``: the graph changed and passed;
+    - ``"unchanged"``: the graph did not change and passed.
+
+    ``guardrail_passed`` and ``graph_safe_to_apply`` are True only for the last
+    two. Errors that the starting graph already had do not count.
+    """
     before_nodes, before_edges = _graph_counts(before_graph)
     after_nodes, after_edges = _graph_counts(after_graph)
     graph_changed = _graph_signature(before_graph) != _graph_signature(after_graph)

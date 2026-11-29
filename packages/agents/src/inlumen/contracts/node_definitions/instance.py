@@ -1,3 +1,11 @@
+"""Definition and implementation fields of one STEP, between canvas data and stored properties.
+
+The canvas keeps nested objects on a node (``implementation``, ``template``,
+``generated_artifact``, ``subpipeline``); a stored STEP keeps them as JSON
+text properties (``implementation_json`` and so on). ``graph_records`` and the
+backend Neo4j API convert in both directions with these functions.
+"""
+
 from __future__ import annotations
 
 import json
@@ -17,7 +25,15 @@ VALID_CONFIGURATION_STATUSES = {"unconfigured", "valid", "invalid"}
 
 
 def definition_properties_from_data(data: Any) -> dict[str, Any]:
-    """Convert template and implementation metadata to Neo4j-safe properties."""
+    """Convert template and implementation metadata to Neo4j-safe properties.
+
+    Returns only the properties that apply: ``template_json`` (when the
+    template has an id and a name), ``definition_id`` and
+    ``definition_version`` (at least 1), ``implementation_json`` (the resolved
+    plan), a known ``configuration_status``, ``generated_artifact_json`` and
+    ``subpipeline_json`` (reference only, see
+    ``persisted_subpipeline_definition``).
+    """
     if not isinstance(data, dict):
         return {}
 
@@ -92,7 +108,12 @@ def definition_properties_from_data(data: Any) -> dict[str, Any]:
 
 
 def normalize_definition_properties(properties: dict[str, Any]) -> None:
-    """Normalize definition fields in-place before storing a STEP node."""
+    """Normalize definition fields in-place before storing a STEP node.
+
+    The nested and JSON forms of the definition fields are removed and
+    replaced by the output of :func:`definition_properties_from_data`. Without
+    a ``definition_id``, ``definition_version`` is removed too.
+    """
     definition_properties = definition_properties_from_data(properties)
     properties.pop("implementation", None)
     properties.pop("implementation_json", None)
@@ -112,7 +133,14 @@ def normalize_definition_properties(properties: dict[str, Any]) -> None:
 
 
 def definition_data_from_properties(properties: Any) -> dict[str, Any]:
-    """Convert Neo4j STEP properties back to React Flow node data."""
+    """Convert Neo4j STEP properties back to React Flow node data.
+
+    The implementation plan is resolved again on every read. A stored
+    generated artifact gets a fresh ``status``: ``package_validated`` when it
+    was validated as a package with a digest, ``current`` when its
+    configuration hash still matches the node, and ``stale`` otherwise (both
+    of the first two also need the ``inlumen.generic-node@2`` contract).
+    """
     if not isinstance(properties, dict):
         return {}
     definition_id = str(properties.get("definition_id") or "").strip()
@@ -194,6 +222,8 @@ def definition_data_from_properties(properties: Any) -> dict[str, Any]:
             ),
             contract_version=contract_version,
         )
+        # Recompute the status: a validated package stays validated; otherwise
+        # the stored hash must match the current configuration.
         package_validated = generated_artifact.get("status") == "package_validated" and generated_artifact.get("package_digest") and isinstance(contract, dict) and contract.get("contract_id") == "inlumen.generic-node@2"
         generated_artifact["status"] = "package_validated" if package_validated else (
             "current" if artifact_hash and artifact_hash == current_hash and isinstance(contract, dict) and contract.get("contract_id") == "inlumen.generic-node@2" else "stale"

@@ -1,4 +1,12 @@
-"""Authoritative registry for platform-owned pipeline boundary connectors."""
+"""Authoritative registry for platform-owned pipeline boundary connectors.
+
+A connector is the template of a source or destination STEP (``file``,
+``database``, ``rest api`` and so on). ``CONNECTOR_DEFINITIONS`` lists, per step
+type, the parameters each built-in connector needs. A template of the form
+``plugin:<id>`` is looked up in the installed plugins instead (see
+:mod:`inlumen.contracts.plugins`). Graph validation, the design tools and the
+backend deployment export use these functions.
+"""
 
 from __future__ import annotations
 
@@ -33,6 +41,7 @@ CONNECTOR_DEFINITIONS: dict[str, dict[str, dict[str, Any]]] = {
 
 
 def normalize_connector_template(value: object) -> str:
+    """Lower-case a template label and collapse its whitespace; empty means ``custom``."""
     return " ".join(str(value or "custom").strip().lower().split()) or "custom"
 
 
@@ -57,6 +66,14 @@ def _plugin_definition(kind: str, template: object, parameters: Any = None) -> d
 
 
 def connector_definition(step_type: object, template: object) -> dict[str, Any] | None:
+    """Return the connector definition for a ``source`` or ``destination`` template.
+
+    The definition holds ``required`` (parameter names) and, for some sources,
+    ``requires_attached_files``. Plugin definitions also hold the ``plugin``
+    manifest and list the required parameters of the plugin's default
+    operation. Returns None for an unknown template, a plugin that is not
+    installed, or a plugin of another step type.
+    """
     kind = str(step_type or "").strip().lower()
     from .plugins import is_plugin_template
 
@@ -69,6 +86,14 @@ def connector_definition(step_type: object, template: object) -> dict[str, Any] 
 
 
 def require_supported_connector(step_type: object, template: object) -> None:
+    """Raise ``ValueError`` when ``template`` is not a connector for ``step_type``.
+
+    Step types other than ``source`` and ``destination`` are accepted without a
+    check. For a plugin template, raises ``PluginNotInstalled`` (a
+    ``ValueError``) when the plugin is not installed, and ``ValueError`` when it
+    belongs to another step type. Otherwise the message lists the available
+    connectors.
+    """
     kind = str(step_type or "").strip().lower()
     from .plugins import is_plugin_template
 
@@ -95,6 +120,13 @@ def missing_connector_parameters(
     template: object,
     parameters: Any,
 ) -> list[str]:
+    """Return the required connector parameters that are missing or blank in ``parameters``.
+
+    For a plugin, the required names come from the operation named by
+    ``parameters["operation"]`` (the default operation when absent). An unknown
+    template, a plugin that is not installed, or an unknown operation gives an
+    empty list; :func:`require_supported_connector` reports those cases.
+    """
     from .plugins import is_plugin_template
 
     if is_plugin_template(template):
