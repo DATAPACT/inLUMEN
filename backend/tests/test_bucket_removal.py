@@ -71,7 +71,10 @@ def test_a_bucket_that_stays_is_reported(fake):
 
 def _s3_error(code):
     from minio.error import S3Error
-    return S3Error(code, "message", "/inlumen-node-1", "request", "host", None, bucket_name="inlumen-node-1")
+    return S3Error(
+        response=None, code=code, message="message", resource="/inlumen-node-1",
+        request_id="request", host_id="host", bucket_name="inlumen-node-1",
+    )
 
 
 class VanishingMinio(FakeMinio):
