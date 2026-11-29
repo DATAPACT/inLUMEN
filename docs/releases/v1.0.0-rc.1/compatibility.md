@@ -17,7 +17,7 @@ the [upgrade guide](../../upgrade.md).
 |---|---|---|---|---|
 | Project JSON | `inlumen.project@2` | `@2`, and the older canvas export without a version | Refused with "Unsupported Project JSON schema version" | None |
 | Artifact contract | `inlumen.artifact-contract@4` | `@4` with bundle manifest `@3`, `@3` with `@2` | Validation error that names the expected version | None |
-| Bundle manifest | `inlumen.deployment-bundle@3` | `@1` to `@3` (import and validation) | Import: refused with a message that names the supported versions. Validation: error that lists them | Import refused nothing before; it now refuses versions other than `@1` to `@3` |
+| Bundle manifest | `inlumen.deployment-bundle@3` | `@1` to `@3` (import and validation) | Import: refused with a message that names the supported versions. Validation: error that lists them | Bundle import is new since Beta 6 (Beta 6 had no import of bundles); validation is unchanged |
 | Run spec | `inlumen.run-spec@4` | `@1` to `@4` (validation) | Validation error | None |
 | Task package | version 1 | version 1; the older `data_contract` form with `inlumen.generic-node@2` | Validation error on `version` or on an unknown field | None; the rule for changes within v1 is now written down |
 | Plugin manifest | — | `inlumen.plugin@1` | Validation error | None |
@@ -36,7 +36,7 @@ the versions that Beta 6 reads, so Beta 6 can open them; this was not tested.
 | Item | Candidate |
 |---|---|
 | Schema version | 1, recorded in the table `schema_version` (`version`, `description`, `applied_at`) |
-| What the first `migrate.py` run does to a Beta 6 database | Creates `schema_version`; applies step 1 ("Schema as created by inLUMEN 1.0.0"): creates the tables of the 18 that do not exist yet, with `IF NOT EXISTS`, and adds its row. No existing table or row is changed |
+| What the first `migrate.py` run does to a Beta 6 database | Creates `schema_version`; applies step 1 ("Schema as created by inLUMEN 1.0.0"): creates the tables of the 18 and their indexes that do not exist yet, with `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`, and adds its row. No column and no row is changed |
 | Tested in CI | `backend/tests/test_schema_upgrade_integration.py`: a database built from the frozen Beta 6 schema, upgraded, equals a new database |
 | Not covered by the version | The six tables of the runner and the code generation service, and the graphs in Neo4j |
 | Database newer than the code (after a rollback) | `migrate.py` prints a warning, applies nothing and exits with 0 |
@@ -56,8 +56,10 @@ What changes for a Beta 6 installation:
   Packages from Beta 5 or earlier must still be regenerated.
 - Generated code that the code generator checks runs as a user without root
   rights, with a read-only root file system.
-- A bundle manifest newer than `@3` is refused on import.
+- Bundle import is new; it reads manifests `@1` to `@3` and refuses other versions.
 - Server errors carry a fixed message and a request reference.
+- The backend logs to stderr through Python logging, where it printed to
+  stdout before.
 
 ## Result of the upgrade check
 

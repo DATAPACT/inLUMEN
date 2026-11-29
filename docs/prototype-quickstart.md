@@ -14,8 +14,10 @@ Do not run these commands over an existing installation's storage. The default
 Compose file has fixed container/network names and ports, so a second simultaneous
 installation needs explicitly isolated names, ports and storage.
 
-Use the tag of the release you install, for example `v1.0.0-rc.1` once that
-tag exists; its source SHA and checksums are listed on its release page. The
+Use the tag of the release you install, for example `v1.0.0-rc.1`. That tag
+does not exist yet: the project owner creates it, and until then
+`git checkout` below fails with the default value. Its source SHA and
+checksums will be listed on its release page. The
 latest published release is
 [`v1.0.0-beta.6`](https://github.com/DATAPACT/inLUMEN/releases/tag/v1.0.0-beta.6).
 To check a candidate before its tag exists, use the exact commit SHA. Run:

@@ -63,9 +63,9 @@ and 2026-11-28 ([release plan](../../release-plan.md#scope-merged-since-beta-6))
   ([Migrations](../../migrations/README.md)) (#241).
 - **Formats.** Frozen Project JSON files and a frozen OpenAPI document
   (`contracts/openapi-v1.json`), with tests that fail on an incompatible
-  change. Import refuses a bundle manifest newer than
-  `inlumen.deployment-bundle@3` with a message that names the supported
-  versions. The rule for changes within Task package v1 is written down
+  change. The new bundle import refuses a manifest version other than
+  `inlumen.deployment-bundle@1` to `@3` with a message that names the
+  supported versions. The rule for changes within Task package v1 is written down
   ([format reference](../../reference/formats.md)) (#241).
 - **Library API.** `inlumen-agents` declares its public API (`__all__`; a test
   pins the names and the signatures of the entry points), ships `py.typed`,
@@ -124,11 +124,13 @@ which steps were checked.
    [compatibility statement](compatibility.md).
 2. [ ] Back up. On the reference VM the deploy backs up by itself before the
    migration (snapshot tag `pre-migration`): make sure that the user of the
-   GitHub runner has the restic password file
-   (`~/.config/inlumen-backup/restic-password` or
-   `INLUMEN_RESTIC_PASSWORD_FILE`) and can write the restic repository, which
-   must exist (created once with `scripts/backup_vm.sh --init`); otherwise
-   the deploy stops before the migration. Do not set
+   GitHub runner owns the restic repository folder (in practice it is the
+   user of the weekly backup, because `backup_vm.sh` runs `chmod 700` on that
+   folder), reads the password file (`~/.config/inlumen-backup/restic-password`
+   or `INLUMEN_RESTIC_PASSWORD_FILE`) and may run `docker`. The repository
+   must exist (created once with `scripts/backup_vm.sh --init`). Otherwise
+   the deploy stops before the migration. If you set `INLUMEN_BACKUP_TIMEOUT`,
+   keep it from 1 to 1800; another value stops the deploy. Do not set
    `INLUMEN_DEPLOY_WITHOUT_BACKUP` in the environment of the runner. On another installation,
    run `scripts/backup_volumes.py backup` and `verify`. Keep
    `INLUMEN_SECRET_ENCRYPTION_KEY` apart from the backup.
@@ -155,7 +157,9 @@ which steps were checked.
    `schema_version` (one row, version 1).
 9. [ ] Open each saved pipeline and version, check attached files, secrets and
    LLM settings, and run one pipeline before you remove the backup.
-10. [ ] Tell users that server errors now end with a reference, and find
+10. [ ] Collect stderr of the backend as well as stdout: the backend now
+    logs through Python logging to stderr, where it printed to stdout before.
+11. [ ] Tell users that server errors now end with a reference, and find
     reported references in the backend log
     (`docker compose logs backend | grep '"request_id": "<reference>'`).
 
@@ -235,4 +239,4 @@ results. Known to be open before 1.0.0, from the stable plan:
 - user acceptance;
 - one ServiceCraftBench run and the deployment success rate on
   `evals/pipeline-intents` (Decisions 4 and 5);
-- `inlumen-agents` is not on PyPI.
+- `inlumen-agents` 1.0.0rc1 is not on PyPI (only development builds up to 1.0.0b6.dev6 are).
