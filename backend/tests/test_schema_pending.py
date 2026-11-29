@@ -82,7 +82,8 @@ def _run_pending(monkeypatch, result):
 
 def test_pending_flag_exits_0_when_nothing_is_pending(monkeypatch, capsys):
     assert _run_pending(monkeypatch, []) == 0
-    assert "no pending step" in capsys.readouterr().out
+    # scripts/deploy_vm.sh skips the backup only when it sees this line.
+    assert "has no pending step" in capsys.readouterr().out
 
 
 def test_pending_flag_exits_3_and_lists_the_pending_steps(monkeypatch, capsys):
