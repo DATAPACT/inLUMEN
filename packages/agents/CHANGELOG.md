@@ -11,8 +11,8 @@ Nothing yet after 1.0.0.
 
 ## 1.0.0 (29 November 2026)
 
-The first stable version, with inLUMEN `v1.0.0`. It is tagged `v1.0.0`; it is
-not on PyPI (install it from the tag, see the [README](README.md#install)).
+The first stable version, with inLUMEN `v1.0.0`. It is tagged `v1.0.0` and
+published on PyPI (see the [README](README.md#install)).
 The classifier is now "Development Status :: 5 - Production/Stable". The
 public API declared in the Stability section of the README is kept for all of
 1.x. No change to the code since 1.0.0rc1.
