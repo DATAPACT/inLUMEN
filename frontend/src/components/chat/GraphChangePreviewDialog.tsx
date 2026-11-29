@@ -218,7 +218,7 @@ export const GraphChangePreviewDialog = ({
             Your saved pipeline is unchanged. Review the proposal, then apply it or discard it.
           </DialogDescription>
           {stale && (
-            <p role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">
+            <p role="alert" className="mt-2 flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-700">
               <CircleAlert className="mt-0.5 h-4 w-4 shrink-0" />
               This proposal is out of date because the saved graph changed. Ask the assistant for a fresh proposal before applying it.
             </p>
