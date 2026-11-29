@@ -44,7 +44,7 @@ the versions that Beta 6 reads, so Beta 6 can open them; this was not tested.
 ## Upgrade from Beta 6
 
 An in-place upgrade from Beta 6 is the supported path for this candidate
-(Decision 3 of the [stable plan](../../stable-release-plan.md#decisions-for-roberto));
+(Decision 3 of the [stable plan](../../stable-release-plan.md#decisions));
 the check below was made once, with the limits it states. Follow the
 [upgrade guide](../../upgrade.md): back up, review the settings
 (`CORS_ALLOWED_ORIGINS` with authentication, `INLUMEN_RUN_TOOL_NETWORK`),

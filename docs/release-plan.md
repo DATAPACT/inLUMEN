@@ -25,7 +25,7 @@ Earlier plans are kept for history: [Beta 6](releases/beta6/plan.md),
 | `main` today | `705dc35` (merge of #235). Test suite, container images and deployment succeeded for each of the five merges of 2026-11-28: #233 (`36c336b`), #231 (`4ac75a6`), #232 (`605fa20`), #234 (`0d75bec`) and #235 (`705dc35`) |
 | Deployed instance | follows `main`: every merge is deployed after its tests pass |
 | Agents library | `inlumen-agents` 1.0.0b6 is built from the release commit but not on PyPI; the latest version there is 1.0.0b6.dev6 (checked 2026-11-28) |
-| Next release | `v1.0.0-rc.1` (Decision 1 of the [stable plan](stable-release-plan.md#decisions-for-roberto)); `v1.0.0-beta.7` will not be made. Both `v1.0.0-rc.1` and `v1.0.0` were tagged on 2026-11-29 |
+| Next release | `v1.0.0-rc.1` (Decision 1 of the [stable plan](stable-release-plan.md#decisions)); `v1.0.0-beta.7` will not be made. Both `v1.0.0-rc.1` and `v1.0.0` were tagged on 2026-11-29 |
 
 ## Proposed milestone
 
@@ -153,7 +153,7 @@ deployed instance; **Roberto** needs his account, his data or his decision.
 ## Decisions to take
 
 The owner delegated the open decisions of the
-[stable plan](stable-release-plan.md#decisions-for-roberto). The column
+[stable plan](stable-release-plan.md#decisions). The column
 "State" says which of its decisions answers each question. The questions that
 it does not answer are still open; they are not answered here.
 
@@ -249,7 +249,7 @@ No issue is open for the items below; they are listed so that they are not lost.
 
 The compatibility and support scope of 1.x is now defined in the
 [support and versioning policy](support-policy.md). Which KPIs are measured
-before 1.0.0 is Decision 4 of the [stable plan](stable-release-plan.md#decisions-for-roberto)
+before 1.0.0 is Decision 4 of the [stable plan](stable-release-plan.md#decisions)
 (the deployment success rate only, on `evals/pipeline-intents`, one
 repetition). The README lists four expected KPIs. No measurement
 of them is recorded against a release so far:

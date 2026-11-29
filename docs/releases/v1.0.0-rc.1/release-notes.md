@@ -9,7 +9,7 @@
 inLUMEN, 1.0.0. It is a pre-release: it is published so that the upgrade from
 Beta 6, the full stack and the deployed instance can be checked on one fixed
 version before 1.0.0. It replaces the planned `v1.0.0-beta.7` (Decision 1 of
-the [plan for the first stable release](../../stable-release-plan.md#decisions-for-roberto)).
+the [plan for the first stable release](../../stable-release-plan.md#decisions)).
 
 What 1.x keeps stable, and which releases get security fixes, is in the
 [support and versioning policy](../../support-policy.md). How to upgrade from
