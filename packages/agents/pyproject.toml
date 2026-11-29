@@ -1,14 +1,14 @@
 [project]
 name = "inlumen-agents"
-# Versioned with inLUMEN releases (v1.0.0-rc.1 -> 1.0.0rc1, PEP 440), see docs/adr/0005.
-version = "1.0.0rc1"
+# Versioned with inLUMEN releases (v1.0.0 -> 1.0.0, v1.0.0-rc.1 -> 1.0.0rc1, PEP 440), see docs/adr/0005.
+version = "1.0.0"
 description = "inLUMEN's pipeline design and code generation agents, as a library."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 keywords = ["inlumen", "data pipelines", "code generation", "llm agents", "dagster"]
 classifiers = [
-  "Development Status :: 4 - Beta",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Science/Research",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
