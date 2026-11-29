@@ -7,6 +7,8 @@ GitHub.
 
 ## Unreleased
 
+- The backend uses the MinIO client `minio` 7.2.20 (was 7.1.17), the same
+  version as the code generation service (#296).
 - **Code generation.** When the sandbox base image is missing and its pull
   fails, the validation report names the image and the registry's error,
   instead of "No such image". A failed pull is tried once more (#294).
