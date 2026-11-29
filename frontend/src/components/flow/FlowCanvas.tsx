@@ -73,7 +73,7 @@ import {
   type NormalizedGraph,
 } from '@/features/flow/flowGraph';
 import { createProjectDocument, projectDocumentToGraph } from '@/features/flow/projectIr';
-import { artifactKindLabel, designFromArtifact, isArtifactFile, isArtifactJson, needsModelConsent, type ArtifactDesign, type CodeZipConsentRequest } from '@/features/flow/designFromArtifact';
+import { artifactKindLabel, designFromArtifact, isArtifactFile, isArtifactJson, needsModelConsent, secretsToEnterMessage, withSecretsToEnter, type ArtifactDesign, type CodeZipConsentRequest } from '@/features/flow/designFromArtifact';
 import { CodeImportConsentDialog, ImportSummaryDialog } from './ArtifactImportDialogs';
 import { attachBundleFiles, attachSourceFiles } from '@/features/flow/bundleAttachments';
 import {
@@ -1753,7 +1753,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     afterSave?: () => Promise<string[]>,
   ) => {
     const normalizedImport = projectDocumentToGraph(flowData);
-    const importedNodes = normalizedImport.nodes;
+    const importedNodes = withSecretsToEnter(normalizedImport.nodes, artifact?.secrets_to_enter);
     const importedEdges = normalizedImport.edges;
     // The import replaces the canvas at once; the toast offers the way back.
     const replacedSteps = nodes.length;
@@ -1800,7 +1800,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
       toast.success(`Design imported from ${artifactKindLabel(artifact.kind)}`, {
         description: `${artifact.step_count} steps and ${artifact.connection_count} connections.`
           + (artifact.kind === 'code-zip' ? ' Inferred by the model: check each step.' : '') + attached
-          + replaced,
+          + secretsToEnterMessage(artifact.secrets_to_enter) + replaced,
         action: { label: 'Details', onClick: () => setImportSummary(summary) },
         cancel: undoImport,
         duration: 12000,

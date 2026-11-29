@@ -22,6 +22,7 @@ from sqlalchemy import create_engine, text
 
 from auth.auth_middleware import current_workspace_id
 from inlumen.contracts.node_parameters import normalize_secret_param_keys
+from inlumen.contracts.plugin_manifest import is_plugin_template
 
 
 _PARAMETER_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
@@ -265,18 +266,15 @@ def _node_secret_value(node_id: str, parameter_name: str) -> str | None:
         ) from exc
 
 
-def runtime_secret_environment(graph: Any) -> dict[str, str]:
-    """Return decrypted secrets of all nodes in a pipeline graph, keyed by ``runtime_secret_name``.
+def _graph_secret_parameters(graph: Any):
+    """Yield (node_id, data, secret names) for each node of a pipeline graph.
 
     Reads nodes from ``graph["nodes"]`` and ``graph["step_rows"][*]["step"]``;
     a node's secret parameter names come from ``secret_params`` or
-    ``secret_params_json``. Secrets that were never set are left out. Raises
-    RuntimeError when a stored value cannot be decrypted (for example after a
-    key change).
+    ``secret_params_json``.
     """
     if not isinstance(graph, dict):
-        return {}
-    environment: dict[str, str] = {}
+        return
     raw_nodes = list(graph.get("nodes") or [])
     raw_nodes.extend(
         row.get("step")
@@ -300,8 +298,41 @@ def runtime_secret_environment(graph: Any) -> dict[str, str]:
         secret_names = normalize_secret_param_keys(
             data.get("secret_params") or data.get("secret_params_json"), parameters
         )
+        yield node_id, data, secret_names
+
+
+def runtime_secret_environment(graph: Any) -> dict[str, str]:
+    """Return decrypted secrets of all nodes in a pipeline graph, keyed by ``runtime_secret_name``.
+
+    Nodes and secret names are read as in :func:`_graph_secret_parameters`.
+    Secrets that were never set are left out (:func:`missing_node_secrets`
+    lists them). Raises RuntimeError when a stored value cannot be decrypted
+    (for example after a key change).
+    """
+    environment: dict[str, str] = {}
+    for node_id, _data, secret_names in _graph_secret_parameters(graph):
         for name in secret_names:
             value = _node_secret_value(node_id, name)
             if value is not None:
                 environment[runtime_secret_name(node_id, name)] = value
     return environment
+
+
+def missing_node_secrets(graph: Any) -> list[dict[str, Any]]:
+    """The declared secret parameters of a graph that have no stored value.
+
+    Returns ``[{"node_id", "label", "names"}]`` in graph order. A step that
+    declares a secret parameter needs its value to run; a step imported from
+    a bundle is in this state, because a bundle never holds secret values.
+    Plugin steps are left out: their adapter checks which of the plugin's
+    secrets are required when the step runs. No value is decrypted.
+    """
+    missing = []
+    for node_id, data, secret_names in _graph_secret_parameters(graph):
+        if not node_id or not secret_names or is_plugin_template(data.get("template_label")):
+            continue
+        stored = set(configured_node_secrets(node_id))
+        names = [name for name in secret_names if name not in stored]
+        if names:
+            missing.append({"node_id": node_id, "label": str(data.get("label") or node_id), "names": names})
+    return missing

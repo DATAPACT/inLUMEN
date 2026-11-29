@@ -95,6 +95,7 @@ from auth.node_secrets import (
     clear_node_secrets,
     configured_node_secrets,
     delete_node_secret,
+    missing_node_secrets,
     normalize_parameter_name,
     set_node_secret,
 )
@@ -2539,6 +2540,18 @@ def pipeline_runs():
         node_ids = {str(node.get("id")) for node in graph.get("nodes") or [] if isinstance(node, dict)}
         if rerun_from and rerun_from not in node_ids:
             return _json_error(400, f"rerun_from names no step of this pipeline: {rerun_from}")
+        # A step that declares a secret parameter does not run without its
+        # value. A step imported from a bundle is in this state, since a
+        # bundle never holds secret values.
+        missing_secrets = missing_node_secrets(graph)
+        if missing_secrets:
+            steps = "; ".join(f"{item['label']} ({', '.join(item['names'])})" for item in missing_secrets)
+            return _json_error(
+                422,
+                f"Enter the secret parameters of these steps before the run: {steps}. "
+                "Select the step and enter the value in its parameters.",
+                {"missing_secrets": missing_secrets},
+            )
         executable = prepare_dagster_execution_bundle(graph)
         runner_payload = {
             "workspace_id": current_principal().workspace_id,

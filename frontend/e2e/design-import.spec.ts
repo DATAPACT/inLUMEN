@@ -136,3 +136,41 @@ test('a ZIP of code asks first, lists the files, and Undo brings the earlier can
   await expect(canvasLabels(page)).toHaveCount(3);
   await undoAndExpectEarlierCanvas(page, state);
 });
+
+const bundleZip = async () => {
+  const bundle = new JSZip();
+  bundle.file('bundle-manifest.json', JSON.stringify({ schema_version: 'inlumen.deployment-bundle@3', nodes: [] }));
+  return { name: 'pipeline-bundle.zip', mimeType: 'application/zip', buffer: await bundle.generateAsync({ type: 'nodebuffer' }) };
+};
+
+test('a bundle with a secret parameter names the step to complete and shows the secret as not entered', async ({ page }) => {
+  const state = await installStandinApi(page, {
+    graph: before(),
+    extra: async (route, path) => {
+      if (path === '/api/nodes/11/secrets') {
+        await route.fulfill({ json: { configured: [] } });
+        return true;
+      }
+      if (path !== '/api/pipeline/design-from-artifact') return false;
+      const project = design('Bundle');
+      project.nodes[1].data = { ...project.nodes[1].data, param: { threshold: 2 } };
+      await route.fulfill({ json: {
+        kind: 'inlumen-bundle', project, notes: [], step_count: 3, connection_count: 2,
+        secrets_to_enter: [{ node_id: '11', label: 'Bundle step', names: ['api_token'] }],
+      } });
+      return true;
+    },
+  });
+  await installConversationFixture(page);
+  await page.goto('/');
+  await expect(canvasLabels(page)).toHaveCount(2);
+  await importFile(page, await bundleZip());
+  await expect(page.getByText(/Enter the secret parameters again before a run: Bundle step \(api_token\)\./)).toBeVisible();
+  // The saved step declares the secret, without a value.
+  const saved = state.writes.find((write) => write.path === '/api/pipeline/graph') as { body: { graph: StandinGraph } } | undefined;
+  const task = saved?.body.graph.nodes.find((node) => node.id === '11');
+  expect(task?.data.secret_params).toEqual(['api_token']);
+  expect(task?.data.param).toEqual({ threshold: 2, api_token: '' });
+  await canvasLabels(page).filter({ hasText: 'Bundle step' }).click();
+  await expect(page.getByText('Required, not entered', { exact: true })).toBeVisible();
+});
