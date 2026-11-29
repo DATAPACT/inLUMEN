@@ -1,0 +1,5242 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "inLUMEN Gateway API",
+    "version": "1.0.0",
+    "description": "Gateway API for UI-equivalent pipeline editing, workflow discovery, and deployment artifact access."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Pipelines",
+      "description": "Pipeline creation, lookup, listing, and versions."
+    },
+    {
+      "name": "Artifacts",
+      "description": "Generated Dockerfiles and Argo Workflow YAML for pipelines."
+    },
+    {
+      "name": "Workflows",
+      "description": "Argo Workflow metadata and version discovery."
+    },
+    {
+      "name": "Health",
+      "description": "Public service health and readiness checks."
+    },
+    {
+      "name": "Canvas Graph",
+      "description": "Node and edge operations used by the inLUMEN canvas."
+    },
+    {
+      "name": "Pipeline State",
+      "description": "Current graph, overview metadata, and saved design versions."
+    },
+    {
+      "name": "Pipeline Runs",
+      "description": "Durable background pipeline execution lifecycle."
+    },
+    {
+      "name": "Files",
+      "description": "Node file upload, deletion, reading, and text updates."
+    },
+    {
+      "name": "Agentic",
+      "description": "Agent-assisted chat and deployment artifact generation used by the UI."
+    },
+    {
+      "name": "Settings",
+      "description": "LLM configuration metadata used by the UI."
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Health check",
+        "operationId": "health",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The service is alive.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Readiness check",
+        "operationId": "readiness",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The service is ready.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadinessResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The service is not ready."
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "OpenAPI JSON schema",
+        "operationId": "openapiJson",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3 schema.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/pipelines": {
+      "get": {
+        "tags": [
+          "Pipelines"
+        ],
+        "summary": "List pipelines",
+        "operationId": "listPipelines",
+        "responses": {
+          "200": {
+            "description": "Pipeline list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Pipelines"
+        ],
+        "summary": "Create the design pipeline",
+        "operationId": "createPipeline",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Pipeline created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/pipelines/{pipeline_id}": {
+      "get": {
+        "tags": [
+          "Pipelines"
+        ],
+        "summary": "Fetch a pipeline",
+        "operationId": "getPipeline",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PipelineId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pipeline and graph.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineGraphResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/pipelines/{pipeline_id}/versions": {
+      "get": {
+        "tags": [
+          "Pipelines"
+        ],
+        "summary": "List pipeline versions",
+        "operationId": "listPipelineVersions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PipelineId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pipeline versions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineVersionListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/pipelines/{pipeline_id}/artifacts/dockerfiles": {
+      "get": {
+        "tags": [
+          "Artifacts"
+        ],
+        "summary": "Generate Dockerfiles for a pipeline",
+        "operationId": "getPipelineDockerfiles",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PipelineId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Generated Dockerfiles for the active pipeline graph.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DockerfileArtifactsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/pipelines/{pipeline_id}/artifacts/argo-workflow.yaml": {
+      "get": {
+        "tags": [
+          "Artifacts"
+        ],
+        "summary": "Generate Argo Workflow YAML for a pipeline",
+        "operationId": "getPipelineArgoWorkflowYaml",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PipelineId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Generated Argo Workflow YAML for the active pipeline graph.",
+            "content": {
+              "application/x-yaml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/pipelines/{pipeline_id}/artifacts/argo-bundle.zip": {
+      "get": {
+        "tags": [
+          "Artifacts"
+        ],
+        "summary": "Export a self-contained Argo Workflows bundle for a pipeline",
+        "description": "ZIP with the workflow, the shared image build context, step code, inputs, scripts and cluster setup templates. Building the image and running the workflow happen outside inLUMEN.",
+        "operationId": "getPipelineArgoBundleZip",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PipelineId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Argo bundle ZIP for the active pipeline graph.",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/pipelines/{pipeline_id}/versions/{version_id}/artifacts/dockerfiles": {
+      "get": {
+        "tags": [
+          "Artifacts"
+        ],
+        "summary": "Generate Dockerfiles for a pipeline version",
+        "operationId": "getPipelineVersionDockerfiles",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PipelineId"
+          },
+          {
+            "$ref": "#/components/parameters/VersionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Generated Dockerfiles for the selected pipeline version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DockerfileArtifactsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/pipelines/{pipeline_id}/versions/{version_id}/artifacts/argo-workflow.yaml": {
+      "get": {
+        "tags": [
+          "Artifacts"
+        ],
+        "summary": "Generate Argo Workflow YAML for a pipeline version",
+        "operationId": "getPipelineVersionArgoWorkflowYaml",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PipelineId"
+          },
+          {
+            "$ref": "#/components/parameters/VersionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Generated Argo Workflow YAML for the selected pipeline version.",
+            "content": {
+              "application/x-yaml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/pipelines/{pipeline_id}/versions/{version_id}/artifacts/argo-bundle.zip": {
+      "get": {
+        "tags": [
+          "Artifacts"
+        ],
+        "summary": "Export a self-contained Argo Workflows bundle for a pipeline version",
+        "description": "ZIP with the workflow, the shared image build context, step code, inputs, scripts and cluster setup templates. Building the image and running the workflow happen outside inLUMEN.",
+        "operationId": "getPipelineVersionArgoBundleZip",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PipelineId"
+          },
+          {
+            "$ref": "#/components/parameters/VersionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Argo bundle ZIP for the selected pipeline version.",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/workflows": {
+      "get": {
+        "tags": [
+          "Workflows"
+        ],
+        "summary": "List available Argo Workflows",
+        "operationId": "listWorkflows",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IncludeDownloadUrls"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Available workflow metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/workflows/versions": {
+      "get": {
+        "tags": [
+          "Workflows"
+        ],
+        "summary": "List workflow versions derived from modification dates",
+        "operationId": "listWorkflowVersions",
+        "responses": {
+          "200": {
+            "description": "Workflow versions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowVersionListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/graph/nodes": {
+      "post": {
+        "tags": [
+          "Canvas Graph"
+        ],
+        "summary": "Create a canvas node",
+        "operationId": "createCanvasNode",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeCreateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnyObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Canvas Graph"
+        ],
+        "summary": "Clear all canvas nodes and associated node file buckets",
+        "operationId": "clearCanvasGraph",
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnyObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/graph/nodes/{node_id}": {
+      "delete": {
+        "tags": [
+          "Canvas Graph"
+        ],
+        "summary": "Delete a canvas node and its file bucket",
+        "operationId": "deleteCanvasNode",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeId"
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/graph/nodes/properties": {
+      "post": {
+        "tags": [
+          "Canvas Graph"
+        ],
+        "summary": "Update canvas node properties",
+        "operationId": "updateCanvasNodeProperties",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnyObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/graph/nodes/position": {
+      "post": {
+        "tags": [
+          "Canvas Graph"
+        ],
+        "summary": "Update canvas node position",
+        "operationId": "updateCanvasNodePosition",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodePositionUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnyObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/graph/edges": {
+      "post": {
+        "tags": [
+          "Canvas Graph"
+        ],
+        "summary": "Create a canvas edge",
+        "operationId": "createCanvasEdge",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EdgeMutationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnyObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Canvas Graph"
+        ],
+        "summary": "Delete a canvas edge",
+        "operationId": "deleteCanvasEdge",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EdgeMutationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnyObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/pipeline/graph": {
+      "get": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Fetch the current UI graph",
+        "operationId": "getCurrentPipelineGraph",
+        "responses": {
+          "200": {
+            "description": "Current pipeline graph.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReactFlowGraph"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/pipeline-runs/capabilities": {
+      "get": {
+        "tags": [
+          "Pipeline Runs"
+        ],
+        "summary": "Inspect the configured background execution adapter",
+        "operationId": "getPipelineRunCapabilities",
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerCapabilities"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/pipeline-runs/workload": {
+      "get": {
+        "tags": [
+          "Pipeline Runs"
+        ],
+        "summary": "Observe anonymous global execution and queue counts",
+        "operationId": "getExecutionWorkload",
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExecutionWorkload"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/pipeline-runs": {
+      "get": {
+        "tags": [
+          "Pipeline Runs"
+        ],
+        "summary": "List recent background pipeline runs",
+        "operationId": "listPipelineRuns",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRunListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Pipeline Runs"
+        ],
+        "summary": "Submit the current pipeline as a durable background run",
+        "operationId": "createPipelineRun",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineRunStartRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Background run accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRunRecord"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The bounded background-run capacity is full.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Pipeline Runs"
+        ],
+        "summary": "Cancel active runs and delete all run history and outputs",
+        "operationId": "clearPipelineRuns",
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnyObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/pipeline-runs/{run_id}": {
+      "get": {
+        "tags": [
+          "Pipeline Runs"
+        ],
+        "summary": "Fetch current background run state",
+        "operationId": "getPipelineRun",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRunRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Pipeline Runs"
+        ],
+        "summary": "Idempotently request background run cancellation",
+        "operationId": "cancelPipelineRun",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRunRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/pipeline-runs/{run_id}/events": {
+      "get": {
+        "tags": [
+          "Pipeline Runs"
+        ],
+        "summary": "Fetch incremental background run events",
+        "operationId": "getPipelineRunEvents",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineRunEventsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/pipeline-runs/{run_id}/bundle": {
+      "get": {
+        "tags": [
+          "Pipeline Runs"
+        ],
+        "summary": "Download the exact Dagster snapshot used by a run",
+        "operationId": "downloadPipelineRunBundle",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tested Dagster bundle ZIP.",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/pipeline-runs/{run_id}/outputs/{output_path}": {
+      "get": {
+        "tags": [
+          "Pipeline Runs"
+        ],
+        "summary": "Download a produced pipeline artifact",
+        "operationId": "downloadPipelineRunOutput",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "name": "output_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "disposition",
+            "in": "query",
+            "required": false,
+            "description": "Use inline to display the artifact in the browser instead of saving it.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "attachment",
+                "inline"
+              ],
+              "default": "attachment"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Pipeline output artifact.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/pipeline-runs/{run_id}/preview/{output_path}": {
+      "get": {
+        "tags": [
+          "Pipeline Runs"
+        ],
+        "summary": "Preview a produced pipeline artifact without downloading it",
+        "description": "Returns a bounded preview: table rows (CSV, TSV, JSON Lines), a parsed JSON value, a text window, or metadata for media and binary files. Tables and text are paged by byte offset; pass next_offset from the previous response as offset to continue.",
+        "operationId": "previewPipelineRunOutput",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "name": "output_path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Bounded preview of the artifact.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/pipeline/updated-at": {
+      "get": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Fetch the current pipeline update timestamp",
+        "operationId": "getPipelineUpdatedAt",
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineUpdatedAtResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/pipeline/history/restore": {
+      "post": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Restore an Undo or Redo snapshot and record one provenance event",
+        "operationId": "restorePipelineGraphHistory",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineHistoryRestoreRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnyObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/pipeline/overview": {
+      "get": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Fetch pipeline overview metadata",
+        "operationId": "getPipelineOverview",
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineOverviewMetadata"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Update pipeline overview metadata",
+        "operationId": "updatePipelineOverview",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineOverviewUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineOverviewMetadata"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/pipeline/versions": {
+      "get": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "List saved UI pipeline versions",
+        "operationId": "listUiPipelineVersions",
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiPipelineVersionListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Save a new UI pipeline version",
+        "operationId": "saveUiPipelineVersion",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineVersionSaveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineVersionMutationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Delete a UI pipeline version",
+        "operationId": "deleteUiPipelineVersion",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineVersionUidRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineVersionDeleteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/pipeline/versions/main": {
+      "post": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Save the Main UI pipeline version",
+        "operationId": "saveMainPipelineVersion",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineGraphSaveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineVersionMutationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/pipeline/versions/active": {
+      "post": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Save the active UI pipeline version",
+        "operationId": "saveActivePipelineVersion",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineActiveVersionSaveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineVersionMutationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/pipeline/versions/restore": {
+      "post": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Restore a saved UI pipeline version",
+        "operationId": "restorePipelineVersion",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineVersionUidRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineVersionRestoreResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/pipeline/versions/set-main": {
+      "post": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Promote a saved UI pipeline version to Main",
+        "operationId": "setPipelineVersionAsMain",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineVersionUidRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineVersionRestoreResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/workspace/clear-all": {
+      "post": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Clear Main, delete non-main versions, reset the chat session, and clean provenance",
+        "operationId": "clearPipelineWorkspace",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceClearAllRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceClearAllResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/provenance/report": {
+      "get": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Download a PDF provenance report for a pipeline version",
+        "operationId": "downloadProvenanceReport",
+        "parameters": [
+          {
+            "name": "version_uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Pipeline version uid. Defaults to the active version."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PDF provenance report.",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/provenance/prov-o": {
+      "get": {
+        "tags": [
+          "Pipeline State"
+        ],
+        "summary": "Download PROV-O provenance as JSON-LD for a pipeline version or run",
+        "operationId": "downloadProvOProvenance",
+        "parameters": [
+          {
+            "name": "version_uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Pipeline version uid. Defaults to the active version."
+          },
+          {
+            "name": "run_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Pipeline run id. Returns the run's lineage instead: each step, the artifacts it used and generated, linked by content digest."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PROV-O JSON-LD provenance document.",
+            "content": {
+              "application/ld+json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/files": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "List files attached to graph nodes",
+        "operationId": "listNodeFiles",
+        "responses": {
+          "200": {
+            "description": "Attached node files.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BackendFileReference"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/files/content": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Read a node file",
+        "operationId": "readNodeFile",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ContainerId"
+          },
+          {
+            "$ref": "#/components/parameters/Filename"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File content.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/nodes/{node_id}/files": {
+      "post": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Upload a file to a node",
+        "operationId": "uploadNodeFile",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "code",
+                      "data"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnyObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Remove a file from a node",
+        "operationId": "deleteNodeFile",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileDeleteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnyObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/nodes/{node_id}/files/text": {
+      "put": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Update a text file attached to a node",
+        "operationId": "updateNodeTextFile",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NodeId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextFileUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnyObject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/admin/application-llm": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Read shared LLM settings (inlumen-admin realm role required)",
+        "operationId": "getApplicationLLMSettings",
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationLLMSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Save and enable or disable the shared LLM (inlumen-admin realm role required)",
+        "operationId": "saveApplicationLLMSettings",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplicationLLMUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationLLMSettings"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another administrator changed the settings; reload before saving."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/chatbot-configs": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "List saved LLM configuration metadata",
+        "operationId": "listChatbotConfigs",
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatbotConfigListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Create saved LLM configuration metadata",
+        "operationId": "createChatbotConfig",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatbotConfigUpsertRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Configuration created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatbotConfigResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/chatbot-configs/{config_id}": {
+      "get": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Fetch saved LLM configuration metadata",
+        "operationId": "getChatbotConfig",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConfigId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatbotConfigResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Update saved LLM configuration metadata",
+        "operationId": "updateChatbotConfig",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConfigId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatbotConfigUpsertRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatbotConfigResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Settings"
+        ],
+        "summary": "Delete saved LLM configuration metadata",
+        "operationId": "deleteChatbotConfig",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ConfigId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/agentic_generate_dockerfiles": {
+      "post": {
+        "tags": [
+          "Agentic"
+        ],
+        "summary": "Generate Dockerfiles for the current pipeline",
+        "operationId": "agenticGenerateDockerfiles",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgenticDockerfilesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DockerfileArtifactsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/agentic_generate_yaml": {
+      "post": {
+        "tags": [
+          "Agentic"
+        ],
+        "summary": "Generate Argo Workflow YAML from Dockerfile artifacts",
+        "operationId": "agenticGenerateYaml",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgenticYamlRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Generated Argo Workflow YAML.",
+            "content": {
+              "application/x-yaml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/agentic_generate_version_yamls": {
+      "post": {
+        "tags": [
+          "Agentic"
+        ],
+        "summary": "Generate Argo Workflow YAML for every saved version with LLM settings",
+        "operationId": "agenticGenerateVersionYamlsWithConfig",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LLMConfigEnvelope"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionYamlListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/simple_chat": {
+      "post": {
+        "tags": [
+          "Agentic"
+        ],
+        "summary": "Send a message to the pipeline editing agent",
+        "operationId": "sendSimpleChatMessage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/simple_chat/cancel": {
+      "post": {
+        "tags": [
+          "Agentic"
+        ],
+        "summary": "Cancel an in-flight pipeline editing turn",
+        "operationId": "cancelSimpleChatMessage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatCancelRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatCancelResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatCancelResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/agentic_pipeline_editor": {
+      "post": {
+        "tags": [
+          "Agentic"
+        ],
+        "summary": "Send a message to the pipeline editing agent",
+        "operationId": "sendPipelineEditorMessage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/agentic_pipeline_editor/cancel": {
+      "post": {
+        "tags": [
+          "Agentic"
+        ],
+        "summary": "Cancel an in-flight pipeline editing turn",
+        "operationId": "cancelPipelineEditorMessage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatCancelRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatCancelResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatCancelResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/simple_chat/reset": {
+      "post": {
+        "tags": [
+          "Agentic"
+        ],
+        "summary": "Reset a pipeline editing chat session",
+        "operationId": "resetSimpleChatSession",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatResetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/agentic_pipeline_editor/reset": {
+      "post": {
+        "tags": [
+          "Agentic"
+        ],
+        "summary": "Reset a pipeline editing chat session",
+        "operationId": "resetPipelineEditorSession",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatResetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT or opaque API token",
+        "description": "Use `Authorization: Bearer <token>`. With `AUTH_ENABLED=true`, this must be a Keycloak JWT. Otherwise, use `API_AUTH_TOKEN`."
+      }
+    },
+    "parameters": {
+      "PipelineId": {
+        "name": "pipeline_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "VersionId": {
+        "name": "version_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "IncludeDownloadUrls": {
+        "name": "include_download_urls",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "NodeId": {
+        "name": "node_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "RunId": {
+        "name": "run_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      },
+      "ContainerId": {
+        "name": "container_id",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": "Node file bucket id without the files-step-id- prefix."
+      },
+      "Filename": {
+        "name": "filename",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "ConfigId": {
+        "name": "config_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Bad request.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "Missing bearer token.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "Invalid bearer token.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "Resource not found.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "ValidationError": {
+        "description": "Validation failed.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Internal server error.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "ok"
+          }
+        }
+      },
+      "ReadinessResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "checks"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "checks": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "PipelineCreateRequest": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 80,
+            "default": "Main"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Pipeline": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "node_count",
+          "edge_count"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "active_version_id": {
+            "type": "string"
+          },
+          "active_version_name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "updated_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "node_count": {
+            "type": "integer"
+          },
+          "edge_count": {
+            "type": "integer"
+          },
+          "step_count": {
+            "type": "integer"
+          }
+        }
+      },
+      "PipelineResponse": {
+        "type": "object",
+        "required": [
+          "pipeline"
+        ],
+        "properties": {
+          "pipeline": {
+            "$ref": "#/components/schemas/Pipeline"
+          }
+        }
+      },
+      "PipelineListResponse": {
+        "type": "object",
+        "required": [
+          "pipelines"
+        ],
+        "properties": {
+          "pipelines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Pipeline"
+            }
+          }
+        }
+      },
+      "PipelineGraphResponse": {
+        "type": "object",
+        "required": [
+          "pipeline",
+          "graph"
+        ],
+        "properties": {
+          "pipeline": {
+            "$ref": "#/components/schemas/Pipeline"
+          },
+          "graph": {
+            "type": "object"
+          }
+        }
+      },
+      "PipelineVersion": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "modified_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version_name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "description": "Version derived from modification date."
+          },
+          "is_main": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "modified_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "node_count": {
+            "type": "integer"
+          },
+          "edge_count": {
+            "type": "integer"
+          },
+          "file_count": {
+            "type": "integer"
+          }
+        }
+      },
+      "PipelineVersionListResponse": {
+        "type": "object",
+        "required": [
+          "pipeline_id",
+          "versions"
+        ],
+        "properties": {
+          "pipeline_id": {
+            "type": "string"
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineVersion"
+            }
+          }
+        }
+      },
+      "DockerfileArtifact": {
+        "type": "object",
+        "required": [
+          "dockerfile_filename",
+          "content",
+          "flow_id",
+          "image",
+          "command",
+          "files"
+        ],
+        "properties": {
+          "dockerfile_filename": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "flow_id": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "generator": {
+            "type": "string"
+          },
+          "configuration_hash": {
+            "type": "string"
+          },
+          "build_manifest": {
+            "type": "string"
+          }
+        }
+      },
+      "DockerfileArtifactsResponse": {
+        "type": "object",
+        "required": [
+          "pipeline_id",
+          "version_id",
+          "version_name",
+          "dockerfiles",
+          "guardrails"
+        ],
+        "properties": {
+          "pipeline_id": {
+            "type": "string"
+          },
+          "version_id": {
+            "type": "string"
+          },
+          "version_name": {
+            "type": "string"
+          },
+          "dockerfiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DockerfileArtifact"
+            }
+          },
+          "runtime_artifacts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "deployment_files": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "guardrails": {
+            "type": "object",
+            "properties": {
+              "valid": {
+                "type": "boolean"
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "AccessUrl": {
+        "type": "object",
+        "required": [
+          "name",
+          "url",
+          "expires_in_seconds"
+        ],
+        "properties": {
+          "step_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "expires_in_seconds": {
+            "type": "integer"
+          }
+        }
+      },
+      "Workflow": {
+        "type": "object",
+        "required": [
+          "id",
+          "pipeline_id",
+          "pipeline_ids",
+          "version",
+          "modified_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "workflow_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pipeline_id": {
+            "type": "string"
+          },
+          "pipeline_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version_id": {
+            "type": "string"
+          },
+          "version_name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "modified_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "node_count": {
+            "type": "integer"
+          },
+          "edge_count": {
+            "type": "integer"
+          },
+          "file_count": {
+            "type": "integer"
+          },
+          "download_url": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "access_urls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessUrl"
+            }
+          }
+        }
+      },
+      "WorkflowListResponse": {
+        "type": "object",
+        "required": [
+          "workflows"
+        ],
+        "properties": {
+          "workflows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Workflow"
+            }
+          }
+        }
+      },
+      "WorkflowVersionListResponse": {
+        "type": "object",
+        "required": [
+          "versions"
+        ],
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "workflow_id": {
+                  "type": "string"
+                },
+                "pipeline_id": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "version_id": {
+                  "type": "string"
+                },
+                "version_name": {
+                  "type": "string"
+                },
+                "modified_at": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "AnyObject": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "PipelineRunStartRequest": {
+        "type": "object",
+        "properties": {
+          "idempotency_key": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "cache": {
+            "type": "string",
+            "enum": [
+              "reuse",
+              "refresh"
+            ],
+            "default": "reuse",
+            "description": "reuse takes earlier results of steps whose code, non-secret parameters and input content are unchanged; refresh runs every step again."
+          },
+          "rerun_from": {
+            "type": "string",
+            "description": "Step id to run again together with every step after it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PipelineRunSnapshot": {
+        "type": "object",
+        "required": [
+          "snapshot_id",
+          "graph_sha256",
+          "bundle_sha256",
+          "node_count",
+          "edge_count"
+        ],
+        "properties": {
+          "snapshot_id": {
+            "type": "string"
+          },
+          "graph_sha256": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "bundle_sha256": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "pipeline_version": {
+            "type": "string",
+            "nullable": true
+          },
+          "active_version_uid": {
+            "type": "string",
+            "nullable": true
+          },
+          "node_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "edge_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "PipelineRunRecord": {
+        "type": "object",
+        "required": [
+          "schema_version",
+          "run_id",
+          "status",
+          "engine",
+          "execution_mode",
+          "snapshot",
+          "created_at",
+          "updated_at",
+          "event_cursor"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "enum": [
+              "inlumen.pipeline-run@1"
+            ]
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "preparing",
+              "running",
+              "cancelling",
+              "succeeded",
+              "partial",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "engine": {
+            "type": "string"
+          },
+          "execution_mode": {
+            "type": "string"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/PipelineRunSnapshot"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "cancel_requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "event_cursor": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "progress": {
+            "type": "object",
+            "nullable": true,
+            "properties": {
+              "phase": {
+                "type": "string",
+                "nullable": true
+              },
+              "message": {
+                "type": "string",
+                "nullable": true
+              },
+              "active_node_id": {
+                "type": "string",
+                "nullable": true
+              },
+              "active_node_name": {
+                "type": "string",
+                "nullable": true
+              },
+              "node_elapsed_seconds": {
+                "type": "integer",
+                "minimum": 0,
+                "nullable": true
+              },
+              "heartbeat_at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "resource_profile": {
+                "type": "string",
+                "nullable": true
+              },
+              "resource_cpu": {
+                "type": "integer",
+                "minimum": 1,
+                "nullable": true
+              },
+              "resource_memory_bytes": {
+                "type": "integer",
+                "minimum": 1,
+                "nullable": true
+              },
+              "resource_reason": {
+                "type": "string",
+                "nullable": true
+              },
+              "admitted_at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "observed_at": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "queue_position": {
+                "type": "integer",
+                "minimum": 1,
+                "nullable": true
+              }
+            },
+            "additionalProperties": false
+          },
+          "error": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true
+          },
+          "result": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "PipelineRunListResponse": {
+        "type": "object",
+        "required": [
+          "runs"
+        ],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineRunRecord"
+            }
+          }
+        }
+      },
+      "PipelineRunEvent": {
+        "type": "object",
+        "required": [
+          "id",
+          "timestamp",
+          "type"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "nullable": true
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          },
+          "node_id": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "PipelineRunEventsResponse": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "events",
+          "next_cursor"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineRunEvent"
+            }
+          },
+          "next_cursor": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ExecutionWorkload": {
+        "type": "object",
+        "required": [
+          "outstanding_runs",
+          "max_outstanding_runs",
+          "worker_available"
+        ],
+        "properties": {
+          "outstanding_runs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_outstanding_runs": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "worker_available": {
+            "type": "boolean"
+          },
+          "active_runs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "queued_runs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_active_runs": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RunnerCapabilities": {
+        "type": "object",
+        "required": [
+          "background_runs",
+          "execution_available",
+          "adapter",
+          "execution_mode",
+          "max_outstanding_runs",
+          "outstanding_run_count",
+          "available_run_slots",
+          "summary_persistence"
+        ],
+        "properties": {
+          "background_runs": {
+            "type": "boolean"
+          },
+          "execution_available": {
+            "type": "boolean"
+          },
+          "adapter": {
+            "type": "string"
+          },
+          "execution_mode": {
+            "type": "string"
+          },
+          "max_outstanding_runs": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "outstanding_run_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "available_run_slots": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "summary_persistence": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ApplicationLLMSettings": {
+        "type": "object",
+        "required": [
+          "config",
+          "enabled",
+          "revision"
+        ],
+        "properties": {
+          "config": {
+            "type": "object",
+            "nullable": true,
+            "description": "Shared configuration metadata; never includes the API key."
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ApplicationLLMUpdate": {
+        "type": "object",
+        "required": [
+          "config",
+          "enabled",
+          "revision"
+        ],
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/ChatbotConfigUpsertRequest"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Revision returned by the last read; zero for first setup."
+          }
+        }
+      },
+      "LLMConfig": {
+        "type": "object",
+        "description": "Select application-llm by credential_id for deployment-managed settings, or supply provider settings with a workspace credential or API key.",
+        "anyOf": [
+          {
+            "required": [
+              "credential_id"
+            ],
+            "properties": {
+              "credential_id": {
+                "enum": [
+                  "application-llm"
+                ]
+              }
+            }
+          },
+          {
+            "required": [
+              "config_id"
+            ],
+            "properties": {
+              "config_id": {
+                "enum": [
+                  "application-llm"
+                ]
+              }
+            }
+          },
+          {
+            "required": [
+              "provider",
+              "model",
+              "base_url"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "api_key"
+                ]
+              },
+              {
+                "required": [
+                  "apiKey"
+                ]
+              },
+              {
+                "required": [
+                  "credential_id"
+                ]
+              },
+              {
+                "required": [
+                  "config_id"
+                ]
+              }
+            ]
+          }
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "baseUrl": {
+            "type": "string"
+          },
+          "api_key": {
+            "type": "string"
+          },
+          "apiKey": {
+            "type": "string"
+          },
+          "credential_id": {
+            "type": "string"
+          },
+          "config_id": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        }
+      },
+      "LLMConfigEnvelope": {
+        "type": "object",
+        "required": [
+          "llm_config"
+        ],
+        "properties": {
+          "llm_config": {
+            "$ref": "#/components/schemas/LLMConfig"
+          }
+        },
+        "additionalProperties": true
+      },
+      "ChatbotConfig": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "provider",
+          "model",
+          "codegenModel",
+          "baseUrl"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "has_api_key": {
+            "type": "boolean"
+          },
+          "readOnly": {
+            "type": "boolean"
+          },
+          "applicationProvided": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "codegenModel": {
+            "type": "string"
+          },
+          "codegen_model": {
+            "type": "string"
+          },
+          "baseUrl": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "system_prompt": {
+            "type": "string"
+          },
+          "temperature": {
+            "type": "number"
+          },
+          "created_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "updated_at": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "ChatbotConfigUpsertRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "model",
+          "codegenModel",
+          "baseUrl"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "api_key": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "New provider key. Blank preserves an existing saved key."
+          },
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "codegenModel": {
+            "type": "string"
+          },
+          "codegen_model": {
+            "type": "string"
+          },
+          "baseUrl": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "system_prompt": {
+            "type": "string"
+          },
+          "temperature": {
+            "type": "number"
+          }
+        }
+      },
+      "ChatbotConfigResponse": {
+        "type": "object",
+        "required": [
+          "config"
+        ],
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/ChatbotConfig"
+          }
+        }
+      },
+      "ChatbotConfigListResponse": {
+        "type": "object",
+        "required": [
+          "configs"
+        ],
+        "properties": {
+          "configs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatbotConfig"
+            }
+          }
+        }
+      },
+      "DeleteResponse": {
+        "type": "object",
+        "properties": {
+          "deleted_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "PipelineNodeKind": {
+        "type": "string",
+        "enum": [
+          "source",
+          "task",
+          "destination",
+          "flow",
+          "subpipeline"
+        ]
+      },
+      "NodePort": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type",
+          "required",
+          "description"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "schema": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "NodePorts": {
+        "type": "object",
+        "required": [
+          "inputs",
+          "outputs"
+        ],
+        "properties": {
+          "inputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodePort"
+            }
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodePort"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReactFlowNode": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "position": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": true
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "ReactFlowEdge": {
+        "type": "object",
+        "required": [
+          "source",
+          "target"
+        ],
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "sourceHandle": {
+            "type": "string",
+            "nullable": true
+          },
+          "targetHandle": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ReactFlowGraph": {
+        "type": "object",
+        "properties": {
+          "updated_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "pipeline": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReactFlowNode"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReactFlowEdge"
+            }
+          },
+          "viewport": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "NodeCreateRequest": {
+        "type": "object",
+        "required": [
+          "properties"
+        ],
+        "properties": {
+          "properties": {
+            "type": "object",
+            "required": [
+              "flow_id"
+            ],
+            "properties": {
+              "flow_id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "type": {
+                "$ref": "#/components/schemas/PipelineNodeKind"
+              },
+              "description": {
+                "type": "string"
+              },
+              "template_label": {
+                "type": "string"
+              },
+              "template": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "ports": {
+                "$ref": "#/components/schemas/NodePorts"
+              },
+              "param": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "secret_params": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "implementation": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "subpipeline": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "NodeUpdateRequest": {
+        "type": "object",
+        "required": [
+          "flow_id",
+          "properties"
+        ],
+        "properties": {
+          "flow_id": {
+            "type": "string"
+          },
+          "properties": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "NodePositionUpdateRequest": {
+        "type": "object",
+        "required": [
+          "flow_id",
+          "x",
+          "y"
+        ],
+        "properties": {
+          "flow_id": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          }
+        }
+      },
+      "EdgeMutationRequest": {
+        "type": "object",
+        "required": [
+          "properties"
+        ],
+        "properties": {
+          "properties": {
+            "type": "object",
+            "required": [
+              "flow_id_source",
+              "flow_id_target"
+            ],
+            "properties": {
+              "flow_id_source": {
+                "type": "string"
+              },
+              "flow_id_target": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "PipelineUpdatedAtResponse": {
+        "type": "object",
+        "properties": {
+          "updated_at": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "PipelineOverviewMetadata": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "active_version_uid": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "updated_at": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "PipelineOverviewUpdateRequest": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "active_version_uid": {
+            "type": "string"
+          }
+        }
+      },
+      "PipelineHistoryRestoreRequest": {
+        "type": "object",
+        "required": [
+          "graph",
+          "direction"
+        ],
+        "properties": {
+          "graph": {
+            "$ref": "#/components/schemas/ReactFlowGraph"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "undo",
+              "redo"
+            ]
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "UiPipelineVersionSummary": {
+        "type": "object",
+        "required": [
+          "uid",
+          "name"
+        ],
+        "properties": {
+          "uid": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "nullable": true
+          },
+          "is_main": {
+            "type": "boolean"
+          },
+          "node_count": {
+            "type": "integer"
+          },
+          "edge_count": {
+            "type": "integer"
+          },
+          "file_count": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "updated_at": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "UiPipelineVersionListResponse": {
+        "type": "object",
+        "required": [
+          "versions"
+        ],
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UiPipelineVersionSummary"
+            }
+          }
+        }
+      },
+      "PipelineGraphSaveRequest": {
+        "type": "object",
+        "required": [
+          "graph"
+        ],
+        "properties": {
+          "graph": {
+            "$ref": "#/components/schemas/ReactFlowGraph"
+          }
+        }
+      },
+      "PipelineVersionSaveRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "graph"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/ReactFlowGraph"
+          }
+        }
+      },
+      "PipelineActiveVersionSaveRequest": {
+        "type": "object",
+        "required": [
+          "uid",
+          "graph"
+        ],
+        "properties": {
+          "uid": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/ReactFlowGraph"
+          }
+        }
+      },
+      "PipelineVersionUidRequest": {
+        "type": "object",
+        "required": [
+          "uid"
+        ],
+        "properties": {
+          "uid": {
+            "type": "string"
+          }
+        }
+      },
+      "PipelineVersionMutationResponse": {
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "$ref": "#/components/schemas/UiPipelineVersionSummary"
+          }
+        },
+        "additionalProperties": true
+      },
+      "PipelineVersionRestoreResponse": {
+        "type": "object",
+        "required": [
+          "version",
+          "graph"
+        ],
+        "properties": {
+          "version": {
+            "$ref": "#/components/schemas/UiPipelineVersionSummary"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/ReactFlowGraph"
+          },
+          "file_restore": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        },
+        "additionalProperties": true
+      },
+      "PipelineVersionDeleteResponse": {
+        "type": "object",
+        "properties": {
+          "deleted_uid": {
+            "type": "string"
+          },
+          "remaining_count": {
+            "type": "integer"
+          },
+          "pipeline_updated_at": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "WorkspaceClearAllRequest": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "WorkspaceClearAllResponse": {
+        "type": "object",
+        "required": [
+          "version",
+          "graph"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "deleted_step_flow_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "deleted_version_uids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "deleted_version_count": {
+            "type": "integer"
+          },
+          "deleted_provenance_event_count": {
+            "type": "integer"
+          },
+          "provenance_cleared": {
+            "type": "boolean"
+          },
+          "version": {
+            "$ref": "#/components/schemas/UiPipelineVersionSummary"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/ReactFlowGraph"
+          },
+          "chat_reset": {
+            "type": "boolean"
+          },
+          "storage_cleanup": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "run_cleanup": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true
+      },
+      "BackendFileReference": {
+        "type": "object",
+        "required": [
+          "filename",
+          "bucket"
+        ],
+        "properties": {
+          "filename": {
+            "type": "string"
+          },
+          "bucket": {
+            "type": "string"
+          },
+          "step_id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "code",
+              "data"
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "FileDeleteRequest": {
+        "type": "object",
+        "required": [
+          "filename"
+        ],
+        "properties": {
+          "filename": {
+            "type": "string"
+          }
+        }
+      },
+      "TextFileUpdateRequest": {
+        "type": "object",
+        "required": [
+          "filename",
+          "content"
+        ],
+        "properties": {
+          "container_id": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          }
+        }
+      },
+      "AgenticDockerfilesRequest": {
+        "type": "object",
+        "required": [
+          "llm_config"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackendFileReference"
+            }
+          },
+          "pipeline_graph": {
+            "$ref": "#/components/schemas/ReactFlowGraph"
+          },
+          "llm_config": {
+            "$ref": "#/components/schemas/LLMConfig"
+          }
+        }
+      },
+      "AgenticYamlRequest": {
+        "type": "object",
+        "required": [
+          "dockerfile_json"
+        ],
+        "properties": {
+          "dockerfile_json": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "dockerfiles_json": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "pipeline_graph": {
+            "$ref": "#/components/schemas/ReactFlowGraph"
+          },
+          "llm_config": {
+            "$ref": "#/components/schemas/LLMConfig"
+          }
+        }
+      },
+      "VersionYamlListResponse": {
+        "type": "object",
+        "required": [
+          "versions"
+        ],
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "uid": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "yaml": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "ChatRequest": {
+        "type": "object",
+        "required": [
+          "user_message",
+          "llm_config"
+        ],
+        "properties": {
+          "turn_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "user_message": {
+            "type": "string"
+          },
+          "canvas_graph": {
+            "$ref": "#/components/schemas/ReactFlowGraph"
+          },
+          "active_version_uid": {
+            "type": "string"
+          },
+          "active_version_name": {
+            "type": "string"
+          },
+          "preview_changes": {
+            "type": "boolean",
+            "default": false,
+            "description": "Run the agent against an isolated graph and return a proposal without changing the saved pipeline."
+          },
+          "model": {
+            "type": "string"
+          },
+          "llm_config": {
+            "$ref": "#/components/schemas/LLMConfig"
+          }
+        }
+      },
+      "ChatResponse": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "assistant_message",
+          "graph",
+          "sync"
+        ],
+        "properties": {
+          "turn_id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "assistant_message": {
+            "type": "string"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/ReactFlowGraph"
+          },
+          "sync": {
+            "type": "object",
+            "properties": {
+              "guardrail_passed": {
+                "type": "boolean"
+              },
+              "graph_safe_to_apply": {
+                "type": "boolean"
+              },
+              "preview_pending": {
+                "type": "boolean",
+                "description": "True when the response graph is a validated proposal awaiting user acceptance."
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "ChatResetRequest": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          }
+        }
+      },
+      "ChatCancelRequest": {
+        "type": "object",
+        "required": [
+          "turn_id"
+        ],
+        "properties": {
+          "turn_id": {
+            "type": "string"
+          }
+        }
+      },
+      "ChatCancelResponse": {
+        "type": "object",
+        "required": [
+          "turn_id",
+          "status",
+          "active"
+        ],
+        "properties": {
+          "turn_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "cancelled",
+              "cancelling",
+              "cancel_queued"
+            ]
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "completed": {
+            "type": "boolean"
+          },
+          "rollback_applied": {
+            "type": "boolean"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "OkResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      }
+    }
+  }
+}

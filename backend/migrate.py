@@ -1,28 +1,37 @@
-"""Idempotent PostgreSQL schema bootstrap for a single-VM deployment."""
+"""Bring the PostgreSQL schema to the latest recorded version.
+
+Production runs this once per deployment (the ``migrate`` service). The
+numbered steps and the ``schema_version`` table are in ``schema_migrations.py``;
+``docs/migrations/README.md`` explains how to add a step.
+
+Exit code 0: the schema is ready, or the database is newer than this release
+(a warning is printed; this happens after a rollback). Exit code 1: the
+migration could not run, for example a lock was not granted in time.
+"""
 
 from __future__ import annotations
 
 import os
+import sys
 
-from llm.chatbot_config_store import _engine as chatbot_config_engine
-from chat.chat_state import _engine as chat_state_engine
-from runs.codegen_runs import CodegenRunStore
-from llm.llm_credential_store import _engine as llm_credential_engine
-from llm.application_llm_store import _engine as application_llm_engine
-from auth.node_secrets import _engine as node_secret_engine
-from workspaces.workspace_store import ensure_schema
-from chat.conversations import conversation_store
+from sqlalchemy import create_engine
+
+from schema_migrations import SchemaVersionError, latest_version, migrate
 
 
 def main() -> None:
-    database_url = os.environ["DATABASE_URL"]
-    ensure_schema()
-    conversation_store()
-    CodegenRunStore(database_url)
-    for factory in (chatbot_config_engine, chat_state_engine, node_secret_engine, llm_credential_engine, application_llm_engine):
-        engine = factory()
+    database_url = os.environ["DATABASE_URL"].replace("postgresql://", "postgresql+psycopg://", 1)
+    engine = create_engine(database_url)
+    try:
+        applied = migrate(engine)
+    except SchemaVersionError as exc:
+        print(f"inLUMEN database schema migration failed: {exc}", file=sys.stderr, flush=True)
+        sys.exit(1)
+    finally:
         engine.dispose()
-    print("inLUMEN database schema is ready", flush=True)
+    if applied:
+        print(f"inLUMEN database schema steps applied: {', '.join(map(str, applied))}", flush=True)
+    print(f"inLUMEN database schema is ready (this release knows version {latest_version()})", flush=True)
 
 
 if __name__ == "__main__":

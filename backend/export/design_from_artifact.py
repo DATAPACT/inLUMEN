@@ -34,6 +34,15 @@ MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
 MAX_STEPS = 500
 BUNDLE_MANIFEST = "bundle-manifest.json"
 BUNDLE_SCHEMA_PREFIX = "inlumen.deployment-bundle@"
+# The manifest versions this reader understands. All three keep the fields it
+# reads (node_order, nodes with flow_id, connections with ports) in the same
+# shape; see contracts/v2, v3 and v4. A new version must be added here only
+# after checking those fields.
+SUPPORTED_BUNDLE_VERSIONS = (
+    "inlumen.deployment-bundle@1",
+    "inlumen.deployment-bundle@2",
+    "inlumen.deployment-bundle@3",
+)
 ARGO_KINDS = {"Workflow", "WorkflowTemplate", "ClusterWorkflowTemplate", "CronWorkflow"}
 _STEP_KINDS = {"source", "task", "destination", "flow", "subpipeline"}
 
@@ -138,8 +147,14 @@ def design_from_bundle_manifest(manifest: Any, *, name: str = "", run_spec: Any 
     the parameters of each step. The values of sensitive parameters are never
     in a bundle; their names are reported in a note.
     """
-    if not isinstance(manifest, dict) or not str(manifest.get("schema_version") or "").startswith(BUNDLE_SCHEMA_PREFIX):
+    version = str(manifest.get("schema_version") or "") if isinstance(manifest, dict) else ""
+    if not version.startswith(BUNDLE_SCHEMA_PREFIX):
         raise ArtifactError("This is not an inLUMEN bundle manifest (schema_version inlumen.deployment-bundle).")
+    if version not in SUPPORTED_BUNDLE_VERSIONS:
+        raise ArtifactError(
+            f"The bundle manifest has version {version}, which this inLUMEN release cannot read. "
+            f"Supported versions: {', '.join(SUPPORTED_BUNDLE_VERSIONS)}."
+        )
     raw_nodes = [node for node in manifest.get("nodes") or [] if isinstance(node, dict) and node.get("flow_id")]
     if not raw_nodes:
         raise ArtifactError("The bundle manifest lists no steps.")
