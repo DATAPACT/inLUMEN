@@ -1,0 +1,390 @@
+{
+ "check": "In-place upgrade from v1.0.0-beta.6 to the candidate; development Compose file; local mode",
+ "date": "2026-11-29",
+ "beta6_commit": "f61689b1f753787a21caee6072a9535458b79043",
+ "candidate_commit": "a802f3c52bd7a0ac2362c0e58c366f56adaf3f87",
+ "guide": "docs/upgrade.md at origin/claude/stable-release-candidate-text (PR #268, b4d7e06)",
+ "node_secret": {
+  "name": "api_token",
+  "value": "generated test value, not recorded",
+  "sha256_expected_in_step_output": "c6a235141e273ebb31ac95b7e391f1db103518add912bc9202d58f341dbbb834"
+ },
+ "beta6": {
+  "state_before_upgrade": {
+   "counts": {
+    "steps": 5,
+    "connections": 4,
+    "versions": 2,
+    "reusable_pipelines": 1,
+    "plugins": 3,
+    "llm_configs": 1,
+    "attached_files": 5,
+    "runs": 1
+   },
+   "graph_sha256": "269157de2581abbfb63f73d76c3dbe76c09153d9289862fa082c392e7745f5c8",
+   "files": {
+    "count/inlumen.task.json": {
+     "status": 200,
+     "sha256": "6ec24c086ff13d3c92b0e8e6bcf9d67706e68f03bf02c758383a41d7974cc3e2",
+     "bytes": 69
+    },
+    "count/main.py": {
+     "status": 200,
+     "sha256": "bb0c02acd37942e2030f2459eb8a15a8939607499728540919db42ca72943787",
+     "bytes": 751
+    },
+    "summary/inlumen.task.json": {
+     "status": 200,
+     "sha256": "cb346547b7e9020d21497bc733fbfab86a801dc2dfe2c5addc435cfbd3bcce63",
+     "bytes": 67
+    },
+    "summary/main.py": {
+     "status": 200,
+     "sha256": "3504dab1d7c25f0cd0d9833fcea3a114a7ebc633042594a1edb84d2131dc8c93",
+     "bytes": 1051
+    },
+    "orders/orders.csv": {
+     "status": 200,
+     "sha256": "ac594b9d31f3f05da2c1fa81cbf8c8e374415814fbf27d63652e30f4d6a18196",
+     "bytes": 48
+    }
+   },
+   "secrets_configured": {
+    "configured": [
+     "api_token"
+    ]
+   },
+   "plugins": [
+    {
+     "id": "datapact.moose-dpv",
+     "version": "1.0.0",
+     "enabled": null
+    },
+    {
+     "id": "example.text-anonymizer",
+     "version": "1.0.0",
+     "enabled": null
+    },
+    {
+     "id": "jsi.wikifier",
+     "version": "1.1.0",
+     "enabled": null
+    }
+   ],
+   "llm_configs": [
+    {
+     "id": "f3765dad-786b-4507-979c-e34c8be681e1",
+     "name": "rc1 check fake config",
+     "provider": "openrouter",
+     "model": "openai/gpt-oss-120b",
+     "baseUrl": "https://openrouter.ai/api/v1",
+     "has_api_key": true
+    }
+   ],
+   "versions": [
+    {
+     "uid": "main",
+     "name": "Main",
+     "is_main": true,
+     "node_count": null,
+     "edge_count": null,
+     "file_count": 0
+    },
+    {
+     "uid": "a594643c-79aa-4b47-a26a-9ffd7742577f",
+     "name": "Order summary example",
+     "is_main": false,
+     "node_count": 5,
+     "edge_count": 4,
+     "file_count": 5
+    }
+   ],
+   "reusable": [
+    {
+     "uid": "c2a39c54-6be5-45da-9b14-7f0a0dfde720",
+     "name": "Order summary",
+     "node_count": 5,
+     "edge_count": 4,
+     "unavailable_reason": ""
+    }
+   ],
+   "reusable_definitions": {
+    "c2a39c54-6be5-45da-9b14-7f0a0dfde720": {
+     "status": 200,
+     "steps": 5,
+     "sha256": "2647e459fd909c09750030a9d58136d992df1cc26a4301edc31c7ae5b3b33999"
+    }
+   },
+   "runs": [
+    {
+     "id": "cd781bed214f4efb9bd1d3dfa08afd9c",
+     "status": "succeeded"
+    }
+   ]
+  },
+  "run": {
+   "run_id": "cd781bed214f4efb9bd1d3dfa08afd9c",
+   "status": "succeeded",
+   "seconds": 0,
+   "final_outputs": {
+    "outputs/node-count_result-customers-json/customers.json": {
+     "sha256": "21a38832a6f09ac6fe28f15a29e4f5ed5082bf85a6b28d7b95b81f59707ebeea",
+     "content": {
+      "customer_count": 3,
+      "key": "order_id"
+     }
+    },
+    "outputs/node-result-summary-json/summary.json": {
+     "sha256": "d35c5eb7a2a5e455fe60dedb0ebff900519531812afde0b56cd4f7bc9eecf462",
+     "content": {
+      "order_count": 3,
+      "secret_sha256": "c6a235141e273ebb31ac95b7e391f1db103518add912bc9202d58f341dbbb834",
+      "total_amount": "49.75"
+     }
+    }
+   },
+   "snapshot_bundle": {
+    "status": 200,
+    "bytes": 46284,
+    "sha256": "f7de9a83dd19cb06eaa0d1683f3f0353ac0019914d07aac81d923102dab9c5f3"
+   }
+  },
+  "project_json_sha256": "8c78d781d5ae61c62c4846cf2d2cc4856920ff28479caa80d5c53ccdfb150646"
+ },
+ "upgrade": {
+  "backup": "scripts/backup_volumes.py backup and verify: exit 0, 9 named volumes",
+  "migrate_pending_before": "exit 3, 'steps pending: 1'",
+  "migrate_first": "exit 0, 'steps applied: 1', 'schema is ready (this release knows version 1)'",
+  "migrate_second": "exit 0, nothing applied",
+  "migrate_pending_after": "exit 0",
+  "schema_version_rows": [
+   [
+    1,
+    "Schema as created by inLUMEN 1.0.0"
+   ]
+  ],
+  "tables_before": 18,
+  "tables_after": 25,
+  "tables_added": [
+   "schema_version",
+   "chat_active_conversations",
+   "chat_cancel_requests",
+   "chat_conversations",
+   "chat_messages",
+   "chat_sessions",
+   "chat_turns"
+  ]
+ },
+ "candidate_after_upgrade": {
+  "comparison_with_beta6_state": "all equal: counts, canvas graph, 5 file checksums, secret configured, 3 plugins, LLM configuration, versions, reusable pipeline and its definition, earlier run present with the same status",
+  "after_upgrade_state": {
+   "counts": {
+    "steps": 5,
+    "connections": 4,
+    "versions": 2,
+    "reusable_pipelines": 1,
+    "plugins": 3,
+    "llm_configs": 1,
+    "attached_files": 5,
+    "runs": 1
+   },
+   "graph_sha256": "269157de2581abbfb63f73d76c3dbe76c09153d9289862fa082c392e7745f5c8",
+   "files": {
+    "count/inlumen.task.json": {
+     "status": 200,
+     "sha256": "6ec24c086ff13d3c92b0e8e6bcf9d67706e68f03bf02c758383a41d7974cc3e2",
+     "bytes": 69
+    },
+    "count/main.py": {
+     "status": 200,
+     "sha256": "bb0c02acd37942e2030f2459eb8a15a8939607499728540919db42ca72943787",
+     "bytes": 751
+    },
+    "summary/inlumen.task.json": {
+     "status": 200,
+     "sha256": "cb346547b7e9020d21497bc733fbfab86a801dc2dfe2c5addc435cfbd3bcce63",
+     "bytes": 67
+    },
+    "summary/main.py": {
+     "status": 200,
+     "sha256": "3504dab1d7c25f0cd0d9833fcea3a114a7ebc633042594a1edb84d2131dc8c93",
+     "bytes": 1051
+    },
+    "orders/orders.csv": {
+     "status": 200,
+     "sha256": "ac594b9d31f3f05da2c1fa81cbf8c8e374415814fbf27d63652e30f4d6a18196",
+     "bytes": 48
+    }
+   },
+   "secrets_configured": {
+    "configured": [
+     "api_token"
+    ]
+   },
+   "plugins": [
+    {
+     "id": "datapact.moose-dpv",
+     "version": "1.0.0",
+     "enabled": null
+    },
+    {
+     "id": "example.text-anonymizer",
+     "version": "1.0.0",
+     "enabled": null
+    },
+    {
+     "id": "jsi.wikifier",
+     "version": "1.1.0",
+     "enabled": null
+    }
+   ],
+   "llm_configs": [
+    {
+     "id": "f3765dad-786b-4507-979c-e34c8be681e1",
+     "name": "rc1 check fake config",
+     "provider": "openrouter",
+     "model": "openai/gpt-oss-120b",
+     "baseUrl": "https://openrouter.ai/api/v1",
+     "has_api_key": true
+    }
+   ],
+   "versions": [
+    {
+     "uid": "main",
+     "name": "Main",
+     "is_main": true,
+     "node_count": null,
+     "edge_count": null,
+     "file_count": 0
+    },
+    {
+     "uid": "a594643c-79aa-4b47-a26a-9ffd7742577f",
+     "name": "Order summary example",
+     "is_main": false,
+     "node_count": 5,
+     "edge_count": 4,
+     "file_count": 5
+    }
+   ],
+   "reusable": [
+    {
+     "uid": "c2a39c54-6be5-45da-9b14-7f0a0dfde720",
+     "name": "Order summary",
+     "node_count": 5,
+     "edge_count": 4,
+     "unavailable_reason": ""
+    }
+   ],
+   "reusable_definitions": {
+    "c2a39c54-6be5-45da-9b14-7f0a0dfde720": {
+     "status": 200,
+     "steps": 5,
+     "sha256": "2647e459fd909c09750030a9d58136d992df1cc26a4301edc31c7ae5b3b33999"
+    }
+   },
+   "runs": [
+    {
+     "id": "cd781bed214f4efb9bd1d3dfa08afd9c",
+     "status": "succeeded"
+    }
+   ]
+  },
+  "project_json_sha256": "207af25955d98f9bb104d37c54e03e4deb0640f8bc1b32cd722b835b48e438d9",
+  "project_json_difference": "only project.exported_at",
+  "run": {
+   "run_id": "884cb28752684914a862b8d90ab2b044",
+   "status": "succeeded",
+   "seconds": 20,
+   "final_outputs": {
+    "outputs/node-count_result-customers-json/customers.json": {
+     "sha256": "21a38832a6f09ac6fe28f15a29e4f5ed5082bf85a6b28d7b95b81f59707ebeea",
+     "content": {
+      "customer_count": 3,
+      "key": "order_id"
+     }
+    },
+    "outputs/node-result-summary-json/summary.json": {
+     "sha256": "d35c5eb7a2a5e455fe60dedb0ebff900519531812afde0b56cd4f7bc9eecf462",
+     "content": {
+      "order_count": 3,
+      "secret_sha256": "c6a235141e273ebb31ac95b7e391f1db103518add912bc9202d58f341dbbb834",
+      "total_amount": "49.75"
+     }
+    }
+   },
+   "snapshot_bundle": {
+    "status": 200,
+    "bytes": 46532,
+    "sha256": "9c4123d1f3120773d59f221b68ff031cc85f31940fec00450552764bac70a011"
+   }
+  },
+  "version_restore": "HTTP 200; 5 steps, 4 connections, 5 files with the same checksums",
+  "bundle_import_of_beta6_run_snapshot": {
+   "steps": 5,
+   "connections": 4,
+   "files_attached": 7,
+   "note": "code and data equal by checksum; 2 empty requirements.txt added; secret_params of step 'summary' not restored; the active saved version was overwritten (file_count 5 -> 0)",
+   "run_after_import": {
+    "run_id": "24948102d99d43f1994431316c198c8c",
+    "status": "succeeded",
+    "seconds": 20,
+    "final_outputs": {
+     "outputs/node-count_result-customers-json/customers.json": {
+      "sha256": "21a38832a6f09ac6fe28f15a29e4f5ed5082bf85a6b28d7b95b81f59707ebeea",
+      "content": {
+       "customer_count": 3,
+       "key": "order_id"
+      }
+     },
+     "outputs/node-result-summary-json/summary.json": {
+      "sha256": "ba119b0c25e9d221a9cdaaa95ed5dfe5b3dcd19e2e9eafda7f9148eb51735806",
+      "content": {
+       "order_count": 3,
+       "secret_sha256": null,
+       "total_amount": "49.75"
+      }
+     }
+    },
+    "snapshot_bundle": {
+     "status": 200,
+     "bytes": 46228,
+     "sha256": "a216db254961ef520c53fd794a68e6c72010a24c2f06ee8b4d558d1f7636d368"
+    }
+   }
+  },
+  "log_errors": 0,
+  "log_warnings": "Neo4j UnknownPropertyKeyWarning only"
+ },
+ "rollback_to_beta6": {
+  "state_compared_with_candidate_just_before_rollback": "all equal",
+  "run": {
+   "run_id": "0b68b120bc804627bbc113a857d3fda0",
+   "status": "succeeded",
+   "seconds": 20,
+   "final_outputs": {
+    "outputs/node-count_result-customers-json/customers.json": {
+     "sha256": "21a38832a6f09ac6fe28f15a29e4f5ed5082bf85a6b28d7b95b81f59707ebeea",
+     "content": {
+      "customer_count": 3,
+      "key": "order_id"
+     }
+    },
+    "outputs/node-result-summary-json/summary.json": {
+     "sha256": "d35c5eb7a2a5e455fe60dedb0ebff900519531812afde0b56cd4f7bc9eecf462",
+     "content": {
+      "order_count": 3,
+      "secret_sha256": "c6a235141e273ebb31ac95b7e391f1db103518add912bc9202d58f341dbbb834",
+      "total_amount": "49.75"
+     }
+    }
+   },
+   "snapshot_bundle": {
+    "status": 200,
+    "bytes": 46284,
+    "sha256": "2956a0d9544e95e915acce498ab093c7249045b6f93e4269523f5390319d4e7b"
+   }
+  },
+  "version_restore": "HTTP 200, 5 files",
+  "schema_version_table": "kept; Beta 6 does not read it"
+ }
+}
