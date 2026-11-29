@@ -23,13 +23,18 @@ decisions of the user and of the agents as provenance.
 - Python 3 on the host for the configuration step of the walkthrough.
 - A current browser: Safari 16.4, Chrome 111 or Firefox 128, or newer.
 
+Details: [requirements](docs/requirements.md).
+
 ## More
 
 - [Documentation index](docs/index.md): all guides, the reference and the architecture decisions
+- [User guide](docs/user-guide.md) and [troubleshooting](docs/troubleshooting.md)
+- [Changelog](CHANGELOG.md)
 - [Project description](docs/README.md): the editor, its architecture, installation details and the API
 - [Release records](docs/releases/README.md): release notes and verification records of each beta
+- [Contribution guide](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
-- [Licence: Apache License 2.0](LICENSE)
+- [License: Apache License 2.0](LICENSE)
 
 inLUMEN is in beta. The latest release is
 [1.0.0 Beta 6](https://github.com/DATAPACT/inLUMEN/releases/tag/v1.0.0-beta.6).

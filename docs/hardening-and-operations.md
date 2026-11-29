@@ -64,7 +64,7 @@ recovery checks run every 20 seconds. Keep host clocks synchronized.
 
 Defaults are 4 outstanding generation jobs per workspace and 12 globally,
 configured with `CODEGEN_MAX_OUTSTANDING_RUNS` and
-`CODEGEN_MAX_GLOBAL_OUTSTANDING_RUNS`. Runner defaults are 4 and 20, configured
+`CODEGEN_MAX_GLOBAL_OUTSTANDING_RUNS`. Runner defaults are 4 and 50, configured
 with the equivalent `RUNNER_` variables. Capacity responses use HTTP 429.
 
 After a runner restart, leave the original run attached while its execution
@@ -96,7 +96,10 @@ downloads, and temporary files under `/runtime`, backed by that job's disk
 workspace. These files are removed with the validation workspace and are not
 result artifacts or a shared model cache. The separate `/tmp` tmpfs remains
 limited to 256 MB; model downloads must not use it. Monitor free disk space on
-the host backing `CODEGEN_DEPLOYMENT_VALIDATION_WORKDIR`. An ENOSPC error can
+the host folder mounted at `CODEGEN_VALIDATION_WORKDIR` (set on the host with
+`CODEGEN_VALIDATION_HOST_WORKDIR`; `/var/lib/inlumen/codegen-workspaces` in
+production). `CODEGEN_DEPLOYMENT_VALIDATION_WORKDIR`, when set, takes its place
+for deployment validation only; the Compose files do not set it. An ENOSPC error can
 otherwise be wrapped by model libraries as "Can't load the model"; the run UI
 and runner preserve the storage failure when it appears in the captured trace.
 
