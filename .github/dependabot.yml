@@ -1,6 +1,19 @@
 # Dependabot version updates. Once this file is on main, Dependabot opens
-# pull requests by itself: one grouped pull request per group and directory
-# when there is something to update, at most two open at a time per entry.
+# pull requests by itself, with a low limit of open pull requests per entry.
+#
+# Groups take only minor and patch updates (update-types). A major update
+# matches no group, so Dependabot opens one pull request for each such
+# dependency; each can then be reviewed, fixed or closed alone, and a major
+# update no longer makes the whole group fail.
+#
+# 0.x versions: Dependabot names the level by the position of the number
+# that changed (the documentation does not treat 0.x apart), so
+# 0.3.1 -> 0.4.0 counts as a minor update and goes into the group, although
+# a 0.x minor release may break the API. Only a change of the first number
+# (0.x -> 1.0) is major. When such an update makes a group fail, list the
+# package under exclude-patterns of that group: it then gets its own pull
+# request.
+#
 # Every merge to main deploys, so each of these pull requests needs the same
 # review as any other change to a lock file, Dockerfile or workflow.
 #
@@ -22,30 +35,37 @@ updates:
     schedule:
       interval: weekly
       day: monday
-    open-pull-requests-limit: 2
+    # The group plus up to two major updates.
+    open-pull-requests-limit: 3
     groups:
       service-python:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: npm
     directory: /frontend
     schedule:
       interval: weekly
       day: monday
-    open-pull-requests-limit: 2
+    # The two groups plus up to two major updates.
+    open-pull-requests-limit: 4
     groups:
       frontend-production:
         dependency-type: production
         patterns: ["*"]
+        update-types: ["minor", "patch"]
       frontend-development:
         dependency-type: development
         patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   # Base images of the four application images, including the production
   # stage in frontend/Dockerfile.prod. They are pinned by digest, and a new
   # digest changes what is deployed, so these run monthly. Only digest and
   # patch updates are proposed: moving to a new Python, Node or nginx line
-  # (for example python 3.11 to 3.12) is a decision for a person.
+  # (for example python 3.11 to 3.12) is a decision for a person. The ignore
+  # rule already keeps minor and major updates out, so the group needs no
+  # update-types.
   - package-ecosystem: docker
     directories:
       - /backend
@@ -68,7 +88,9 @@ updates:
     schedule:
       interval: weekly
       day: monday
-    open-pull-requests-limit: 2
+    # The group plus up to two major updates (a new major tag, such as v7 to v8).
+    open-pull-requests-limit: 3
     groups:
       actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
