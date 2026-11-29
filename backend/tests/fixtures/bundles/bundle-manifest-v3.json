@@ -1,0 +1,197 @@
+{
+  "schema_version": "inlumen.deployment-bundle@3",
+  "artifact_contract": {
+    "schema_version": "inlumen.artifact-contract@4",
+    "transport": "filesystem",
+    "artifacts_per_connection": 1,
+    "input_environment": "PIPELINE_INPUT_DIR",
+    "output_environment": "PIPELINE_OUTPUT_DIR",
+    "recursive": true,
+    "input_layout": "<artifact-relative-path>",
+    "output_layout": "<artifact-relative-path>",
+    "port_namespaced": false,
+    "run_isolation": "<run_id>",
+    "source_agnostic": true,
+    "connector_agnostic": true
+  },
+  "run_spec": "run-spec.json",
+  "targets": {
+    "argo": true,
+    "dagster": true
+  },
+  "readme": "README.md",
+  "node_order": [
+    "1",
+    "2"
+  ],
+  "nodes": [
+    {
+      "flow_id": "1",
+      "asset_key": "node_1_ingestion",
+      "label": "Ingestion",
+      "type": "source",
+      "template": "",
+      "ports": {
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "data",
+            "name": "data",
+            "type": "any",
+            "required": true,
+            "description": "Source data."
+          }
+        ]
+      },
+      "implementation": {},
+      "runtime_environment": [],
+      "path": "nodes/node-1-ingestion",
+      "output_path": "outputs/node-1-ingestion",
+      "parents": [],
+      "input_bindings": []
+    },
+    {
+      "flow_id": "2",
+      "asset_key": "node_2_preprocessing",
+      "label": "Preprocessing",
+      "type": "task",
+      "template": "",
+      "ports": {
+        "inputs": [
+          {
+            "id": "input",
+            "name": "input",
+            "type": "any",
+            "required": true,
+            "description": "Task input."
+          }
+        ],
+        "outputs": [
+          {
+            "id": "output",
+            "name": "output",
+            "type": "any",
+            "required": true,
+            "description": "Task output."
+          }
+        ]
+      },
+      "implementation": {},
+      "runtime_environment": [],
+      "path": "nodes/node-2-preprocessing",
+      "output_path": "outputs/node-2-preprocessing",
+      "parents": [
+        "1"
+      ],
+      "input_bindings": [
+        {
+          "source": "1",
+          "source_port": "data",
+          "target": "2",
+          "target_port": "input"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "source": "1",
+      "source_port": "data",
+      "target": "2",
+      "target_port": "input"
+    }
+  ],
+  "runtime_environment": [],
+  "inputs": {
+    "path": "inputs",
+    "file_count": 3,
+    "lifecycle": "source-owned",
+    "transport": "filesystem"
+  },
+  "sensitive_parameters": [
+    {
+      "name": "api_key",
+      "environment": "INLUMEN_SECRET_1_API_KEY",
+      "argo_secret_key": "1.api_key"
+    }
+  ],
+  "outputs": {
+    "path": "outputs",
+    "per_node": [
+      "outputs/node-1-ingestion",
+      "outputs/node-2-preprocessing"
+    ]
+  },
+  "argo": {
+    "workflow": "argo/workflow.yaml",
+    "dockerfile": "argo/Dockerfile",
+    "requirements": "argo/requirements.txt",
+    "image": "inlumen/pipeline:2fb9d4ae7b54",
+    "image_strategy": "shared",
+    "images": [
+      {
+        "group": null,
+        "dockerfile": "argo/Dockerfile",
+        "requirements": "argo/requirements.txt",
+        "image": "inlumen/pipeline:2fb9d4ae7b54",
+        "image_parameter": "pipeline-image",
+        "flow_ids": [
+          "1",
+          "2"
+        ],
+        "conflicts": []
+      }
+    ],
+    "environment_hash": "2fb9d4ae7b5417d7fdbcdbb7a5948d73c3e46cacd53b0dfe0b3aa182deaa8839",
+    "image_tag": "2fb9d4ae7b54",
+    "workflows": [
+      {
+        "path": "argo/workflow.yaml",
+        "accelerator": "cpu",
+        "models": null
+      }
+    ],
+    "plugin_endpoints": [],
+    "makefile": "argo/Makefile",
+    "scripts": {
+      "submit": "argo/submit.sh",
+      "create_secrets": "argo/create-secrets.sh"
+    },
+    "cluster_setup": [
+      "argo/k8s/rbac.yaml",
+      "argo/k8s/artifact-repositories.yaml",
+      "argo/k8s/runtime-secrets.example.yaml"
+    ],
+    "ci_templates": [
+      "ci/github-actions/build-image.yml"
+    ],
+    "artifact_repository": {
+      "config_map": "inlumen-artifact-repositories",
+      "key": "minio"
+    },
+    "service_account": "inlumen-workflow",
+    "model_store": null,
+    "runtime_secret": "inlumen-runtime-secrets",
+    "inputs": {
+      "transport": "image",
+      "path": "inputs",
+      "image_path": "/workspace/inputs"
+    },
+    "secret_keys": [
+      {
+        "flow_id": "1",
+        "key": "1.api_key",
+        "environment": "INLUMEN_SECRET_1_API_KEY",
+        "required": true
+      }
+    ]
+  },
+  "dagster": {
+    "project": "dagster",
+    "dockerfile": "dagster/Dockerfile",
+    "compose": "docker-compose.yml",
+    "project_compose": "dagster/docker-compose.yml",
+    "dagster_version": "1.13.12",
+    "model_artifact_count": 0
+  }
+}

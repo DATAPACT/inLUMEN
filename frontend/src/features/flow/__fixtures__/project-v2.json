@@ -1,0 +1,259 @@
+{
+  "schema_version": "inlumen.project@2",
+  "project": {
+    "name": "Order summary",
+    "description": "Frozen inlumen.project@2 document for compatibility tests.",
+    "exported_at": "2026-11-28T12:00:00.000Z"
+  },
+  "pipeline": {
+    "nodes": [
+      {
+        "id": "orders",
+        "kind": "source",
+        "template": {
+          "id": "source.file",
+          "name": "File"
+        },
+        "label": "Orders CSV",
+        "description": "Orders to summarise.",
+        "position": {
+          "x": 80,
+          "y": 160
+        },
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "data",
+            "name": "orders",
+            "type": "Table",
+            "required": true,
+            "description": "Order rows",
+            "format": "csv"
+          }
+        ],
+        "parameters": {},
+        "sample_data": [
+          {
+            "name": "orders.csv",
+            "size": 120
+          }
+        ]
+      },
+      {
+        "id": "check",
+        "kind": "flow",
+        "template": {
+          "id": "flow.condition",
+          "name": "Condition"
+        },
+        "label": "Has rows",
+        "description": "",
+        "position": {
+          "x": 260,
+          "y": 160
+        },
+        "inputs": [
+          {
+            "id": "value",
+            "name": "value",
+            "type": "any",
+            "required": true,
+            "description": "Value evaluated by the condition."
+          }
+        ],
+        "outputs": [
+          {
+            "id": "when_true",
+            "name": "when_true",
+            "type": "any",
+            "required": true,
+            "description": "Value routed when the condition is true."
+          },
+          {
+            "id": "when_false",
+            "name": "when_false",
+            "type": "any",
+            "required": false,
+            "description": "Value routed when the condition is false."
+          }
+        ],
+        "parameters": {
+          "expression": "rows > 0"
+        }
+      },
+      {
+        "id": "summary",
+        "kind": "task",
+        "template": {
+          "id": "task.blank-task",
+          "name": "Blank Task",
+          "version": 2
+        },
+        "label": "Summarise",
+        "description": "Total per customer.",
+        "position": {
+          "x": 440,
+          "y": 160
+        },
+        "inputs": [
+          {
+            "id": "data",
+            "name": "orders",
+            "type": "Table",
+            "required": true,
+            "description": "Order rows"
+          }
+        ],
+        "outputs": [
+          {
+            "id": "data",
+            "name": "summary",
+            "type": "Table",
+            "required": true,
+            "description": "Totals",
+            "schema": {
+              "type": "object"
+            }
+          }
+        ],
+        "parameters": {
+          "currency": "EUR"
+        },
+        "implementation": {
+          "kind": "python",
+          "entrypoint": "main.py"
+        }
+      },
+      {
+        "id": "conversation",
+        "kind": "subpipeline",
+        "template": {
+          "id": "subpipeline.pipeline",
+          "name": "Subpipeline"
+        },
+        "label": "Conversation Understanding",
+        "description": "",
+        "position": {
+          "x": 440,
+          "y": 360
+        },
+        "inputs": [
+          {
+            "id": "audio",
+            "name": "audio",
+            "type": "Audio",
+            "required": true,
+            "description": "Customer-support call audio."
+          }
+        ],
+        "outputs": [
+          {
+            "id": "conversation_analysis",
+            "name": "conversation_analysis",
+            "type": "Object",
+            "required": true,
+            "description": "Structured conversation analysis."
+          }
+        ],
+        "parameters": {},
+        "subpipeline": {
+          "version": 2,
+          "reference": {
+            "pipeline_uid": "conversation-pipeline",
+            "pipeline_name": "Conversation Understanding",
+            "version_uid": "conversation-v1",
+            "version_name": "Version 1"
+          },
+          "interface": {
+            "inputs": [
+              {
+                "id": "audio",
+                "name": "audio",
+                "type": "Audio",
+                "required": true,
+                "description": "Customer-support call audio.",
+                "internal": {
+                  "node": "conversation-input",
+                  "port": "audio"
+                }
+              }
+            ],
+            "outputs": [
+              {
+                "id": "conversation_analysis",
+                "name": "conversation_analysis",
+                "type": "Object",
+                "required": true,
+                "description": "Structured conversation analysis.",
+                "internal": {
+                  "node": "conversation-output",
+                  "port": "conversation_analysis"
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "report",
+        "kind": "destination",
+        "template": {
+          "id": "destination.custom",
+          "name": "Custom"
+        },
+        "label": "Report",
+        "description": "",
+        "position": {
+          "x": 640,
+          "y": 160
+        },
+        "inputs": [
+          {
+            "id": "data",
+            "name": "data",
+            "type": "any",
+            "required": true,
+            "description": "Data to deliver."
+          }
+        ],
+        "outputs": [],
+        "parameters": {}
+      }
+    ],
+    "connections": [
+      {
+        "id": "e1",
+        "from": {
+          "node": "orders",
+          "port": "data"
+        },
+        "to": {
+          "node": "check",
+          "port": "value"
+        }
+      },
+      {
+        "id": "e2",
+        "from": {
+          "node": "check",
+          "port": "when_true"
+        },
+        "to": {
+          "node": "summary",
+          "port": "data"
+        }
+      },
+      {
+        "id": "e3",
+        "from": {
+          "node": "summary",
+          "port": "data"
+        },
+        "to": {
+          "node": "report",
+          "port": "data"
+        }
+      }
+    ]
+  }
+}

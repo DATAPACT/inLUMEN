@@ -2,10 +2,12 @@
 import io
 import json
 import zipfile
+from pathlib import Path
 
 import pytest
 
 from export.design_from_artifact import (
+    SUPPORTED_BUNDLE_VERSIONS,
     ArtifactError,
     design_from_argo_workflow,
     design_from_artifact,
@@ -727,3 +729,63 @@ def test_a_bundle_zip_gives_back_parameters_and_names_missing_secrets():
     plain = design_from_artifact(_zip({"bundle-manifest.json": json.dumps(_manifest())}), filename="invoices.zip")
     assert all(node["parameters"] == {} for node in _pipeline(plain)["nodes"])
     assert "Sensitive parameters" not in " ".join(plain["notes"])
+
+
+# ------------------------------------------------- bundle manifest versions
+
+FROZEN_BUNDLE = Path(__file__).parent / "fixtures" / "bundles" / "bundle-manifest-v3.json"
+CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
+
+
+def _frozen_bundle(version=None):
+    """A bundle manifest written by 1.0.0, frozen. Do not regenerate it."""
+    manifest = json.loads(FROZEN_BUNDLE.read_text(encoding="utf-8"))
+    if version is not None:
+        manifest["schema_version"] = version
+    return manifest
+
+
+def test_the_frozen_bundle_manifest_matches_its_published_schema():
+    from jsonschema import Draft202012Validator
+
+    schema = json.loads((CONTRACTS / "v4" / "deployment-bundle.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator(schema).validate(_frozen_bundle())
+
+
+def test_the_supported_bundle_versions_are_the_published_ones():
+    published = {
+        json.loads((CONTRACTS / folder / "deployment-bundle.schema.json").read_text())["properties"]["schema_version"]["const"]
+        for folder in ("v2", "v3", "v4")
+    }
+    assert set(SUPPORTED_BUNDLE_VERSIONS) == published
+
+
+@pytest.mark.parametrize("version", SUPPORTED_BUNDLE_VERSIONS)
+def test_every_supported_bundle_version_is_read(version):
+    result = design_from_bundle_manifest(_frozen_bundle(version), name="Frozen")
+    nodes = _pipeline(result)["nodes"]
+    assert [(node["id"], node["kind"], node["label"]) for node in nodes] == [
+        ("1", "source", "Ingestion"), ("2", "task", "Preprocessing"),
+    ]
+    assert _links(result) == [("1", "data", "2", "input")]
+
+
+@pytest.mark.parametrize("version", [
+    "inlumen.deployment-bundle@0",
+    "inlumen.deployment-bundle@4",
+    "inlumen.deployment-bundle@99",
+    "inlumen.deployment-bundle@3.1",
+    "inlumen.deployment-bundle@",
+])
+def test_an_unknown_bundle_version_is_refused_with_the_found_and_supported_versions(version):
+    manifest = _frozen_bundle(version)
+    for call in (
+        lambda: design_from_bundle_manifest(manifest),
+        lambda: design_from_artifact(json.dumps(manifest).encode(), filename="bundle-manifest.json"),
+        lambda: design_from_artifact(_zip({"bundle-manifest.json": json.dumps(manifest)}), filename="bundle.zip"),
+    ):
+        with pytest.raises(ArtifactError) as raised:
+            call()
+        message = str(raised.value)
+        assert f"version {version}," in message
+        assert all(supported in message for supported in SUPPORTED_BUNDLE_VERSIONS)
