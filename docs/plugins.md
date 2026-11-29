@@ -166,7 +166,14 @@ the run fails with "is unreachable".
 To make such a tool reachable from runs, attach it to the Docker network
 `inlumen_tools` as well. Runs join this network when it exists. The name is set
 by `INLUMEN_RUN_TOOL_NETWORK` on the code generation service; when the network
-does not exist, runs use Docker's default network as before.
+does not exist, runs use Docker's default network as before. The development
+Compose file creates the network when its `plugins-demo` profile starts the
+example tool. On the reference VM the automated deploy
+(`scripts/deploy_vm.sh`) creates it when it is missing; on another production
+host, create it once with `docker network create inlumen_tools`.
+
+A tool's own Compose project must not create or remove this network, so it
+declares it as external:
 
 ```yaml
 services:
@@ -174,8 +181,12 @@ services:
     networks: [datapact_network, inlumen_tools]
 networks:
   datapact_network: {external: true}
-  inlumen_tools: {name: inlumen_tools}
+  inlumen_tools: {external: true}
 ```
+
+Without `external: true`, Compose warns or refuses to start, because the
+network was not created by that project, and `docker compose down` of a
+project that did create it removes it.
 
 The example `mock-tool` service is set up this way. Do not attach the
 database, the object storage or the code generation service to `inlumen_tools`:

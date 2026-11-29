@@ -1,13 +1,14 @@
 # Release records
 
-The plans, release notes and verification records of each published release.
+The plans, release notes and verification records of each release.
 These pages describe a release at the time it was made; they are not kept up
 to date. The guides for the current version are listed in the
 [documentation index](../index.md).
 
 ## Layout
 
-One folder per release, named after the version (`beta2`, `beta3`, ...). A
+One folder per release, named after the version (`beta2` to `beta6`, then
+the tag from `v1.0.0-rc.1` on). A
 folder holds only the pages that exist for that release:
 
 | File | Content |
@@ -31,6 +32,7 @@ with the plan for the first stable release.
 
 | Release | Records |
 |---|---|
+| 1.0.0 release candidate 1 (`v1.0.0-rc.1`, not yet tagged) | [Release notes](v1.0.0-rc.1/release-notes.md), [compatibility statement](v1.0.0-rc.1/compatibility.md); the verification record `verification.md` is written by the checks on the candidate |
 | 1.0.0 Beta 6 | [Plan](beta6/plan.md), [release notes](beta6/release-notes.md), [verification](beta6/verification.md), [compatibility statement](beta6/compatibility.md) |
 | 1.0.0 Beta 5 | [Plan](beta5/plan.md), [release notes](beta5/release-notes.md), [verification](beta5/verification.md) |
 | 1.0.0 Beta 4 | [Release notes](beta4/release-notes.md), [verification](beta4/verification.md) |

@@ -1,0 +1,25 @@
+{
+  "source_commit": "a802f3c52bd7a0ac2362c0e58c366f56adaf3f87",
+  "recorded_at": "2026-11-29",
+  "verification": "scripts/verify_quickstart.py --materialize",
+  "host": {
+    "docker_edition": "Docker Desktop 4.92.0",
+    "docker_engine": "29.8.0",
+    "architecture": "arm64"
+  },
+  "bundle": {
+    "deployment_bundle_schema": "inlumen.deployment-bundle@3",
+    "run_spec_schema": "inlumen.run-spec@4"
+  },
+  "execution": {
+    "engine": "Dagster native runner in Docker container",
+    "resource_profile": "lightweight (1 CPU, 1 GiB)",
+    "success": true,
+    "order_count": 3,
+    "total_amount": "49.75",
+    "run_id": "c78ccfb3-78a0-4fab-b228-c021e31f31fd",
+    "result_file": "outputs/node-result-summary-json/c78ccfb3-78a0-4fab-b228-c021e31f31fd/result/summary.json",
+    "result_sha256": "8448e5747c820c396122e490f98f4d887b676fecfa57f70129c0fc658aea0c60"
+  },
+  "scope": "Generated bundle build and sample execution only. This does not verify the live editor, an application deployment, or model-based generation."
+}

@@ -2,10 +2,11 @@
 
 The formats that inLUMEN writes and reads, where each schema is, which field
 holds the version, and what a reader does with a version it does not know.
-Read from the code on `main` at `104c00f`. The rules for changing a format and
-the compatibility tests are proposed in PR #241, which adds
-`docs/migrations/README.md` and `contracts/task-package-v1/COMPATIBILITY.md`;
-the rows below say where that pull request changes the behaviour.
+What 1.x keeps stable is listed in the
+[support and versioning policy](../support-policy.md). The rule for the
+database schema is in [Migrations](../migrations/README.md); the rule for
+changes within Task package v1 is in
+[`contracts/task-package-v1/COMPATIBILITY.md`](../../contracts/task-package-v1/COMPATIBILITY.md).
 
 ## Summary
 
@@ -37,12 +38,17 @@ Older folders are kept unchanged.
   canvas export (a graph with `nodes` and `edges`); if it has neither, it is
   refused as "not an inLUMEN Project JSON document".
 - A Project JSON file holds the design only: no attached files, no secret values.
-- PR #241 adds frozen example files and a test that reads them.
+- **Compatibility test:** two frozen files,
+  `frontend/src/features/flow/__fixtures__/project-v2.json` and
+  `project-legacy.json` (the older form), are read by
+  `projectIr.compatibility.test.ts`; `packages/agents/tests/test_project_json_compatibility.py`
+  validates the `@2` file against the schema. Do not regenerate these files to
+  make a test pass.
 
 ## Artifact contract
 
-- **Written by** the backend when it builds a bundle
-  (`backend/export/deployment_artifacts.py`, `inlumen.artifact-contract@4`).
+- **Written by** the backend when it builds a bundle (`inlumen.artifact-contract@4`,
+  defined in `backend/export/artifact_templates.py`).
   Each step's own declaration uses `inlumen.generic-node@2`
   (`inlumen.contracts.artifact_runtime`).
 - **Read by** the code generation service when it validates a bundle
@@ -58,17 +64,19 @@ Older folders are kept unchanged.
 ## Bundle manifest and run spec
 
 - **Written by** the backend for each Dagster bundle, Argo bundle and tested
-  snapshot (`backend/export/deployment_artifacts.py`).
+  snapshot (the manifest in `backend/export/deployment_artifacts.py`, the run
+  spec in `backend/export/run_spec.py`).
 - **Read by**
   - the code generation service, which validates bundles: it accepts
     `inlumen.deployment-bundle@1` to `@3` and `inlumen.run-spec@1` to `@4`
     and reports any other version as an error that lists the supported ones
     (`SUPPORTED_BUNDLE_MANIFEST_VERSIONS`, `SUPPORTED_RUN_SPEC_VERSIONS`);
   - **Import** of an inLUMEN bundle (`backend/export/design_from_artifact.py`).
-- **Unknown version on import:** on `main`, any `schema_version` that starts
-  with `inlumen.deployment-bundle@` is read with the same rules, also a version
-  newer than `@3`. PR #241 changes this: versions other than `@1` to `@3` are
-  refused with a message that names the supported versions.
+- **Unknown version on import:** a manifest with a version other than
+  `inlumen.deployment-bundle@1` to `@3` is refused with the message "The
+  bundle manifest has version …, which this inLUMEN release cannot read",
+  followed by the supported versions (`SUPPORTED_BUNDLE_VERSIONS` in
+  `backend/export/design_from_artifact.py`).
 - An exported bundle runs outside inLUMEN; it does not check its own version
   when it starts.
 
@@ -82,8 +90,10 @@ Older folders are kept unchanged.
   `version` must be the constant `1`; any other value is a validation error
   on the field `version`. A manifest with the older internal `data_contract`
   form is still accepted when it declares `inlumen.generic-node@2`, version 2.
-- PR #241 adds `contracts/task-package-v1/COMPATIBILITY.md` with the rules for
-  changes to version 1.
+- **Changes within version 1:** a later 1.x release may only add optional
+  fields. Because the schema rejects unknown fields, an older 1.x refuses a
+  package that uses a field added later
+  ([`COMPATIBILITY.md`](../../contracts/task-package-v1/COMPATIBILITY.md)).
 
 ## Plugin manifest
 
@@ -103,8 +113,16 @@ Older folders are kept unchanged.
   a new prefix; there is no version header. The other routes that the frontend
   uses (for example `/api/graph/...`, `/simple_chat`) are internal and have no
   version.
-- PR #241 adds a frozen copy of the OpenAPI document (`contracts/openapi-v1.json`)
-  and a test that fails when a `/api/v1` route or field is removed.
+- **Compatibility test:** `contracts/openapi-v1.json` is a frozen copy of the
+  OpenAPI document. `backend/tests/test_openapi_compatibility.py` compares the
+  public part (`/api/v1/*`, `/health`, `/ready`, `/openapi.json`) with it and
+  fails when a path, a method, a required parameter, a response code or a
+  field disappears or changes type, or when a request gains a required
+  parameter or field. Additions pass.
+- **Errors:** an error under `/api/v1` has the documented form
+  `{"error": {"code", "message"}}`; the request id is in the `X-Request-ID`
+  header. A server error (status 500 or higher) carries a fixed message; the
+  cause is only in the server log ([Troubleshooting](../troubleshooting.md#find-a-failed-request-in-the-log)).
 
 ## Pipeline run record and run result
 

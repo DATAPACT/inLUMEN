@@ -189,7 +189,14 @@ def design_from_bundle_manifest(manifest: Any, *, name: str = "", run_spec: Any 
             continue
         if isinstance(item.get("parameters"), dict) and item["parameters"]:
             parameters[str(item["id"])] = dict(item["parameters"])
-        names = [str(name) for name in item.get("secret_parameters") or [] if isinstance(name, (str, int))]
+        # run-spec.json lists each secret as {"name", "environment",
+        # "argo_secret_key"}; older tests and hand-written files use the name
+        # alone. A bundle never holds the value.
+        names = []
+        for entry in item.get("secret_parameters") or []:
+            name = entry.get("name") if isinstance(entry, dict) else entry
+            if isinstance(name, (str, int)) and str(name).strip() and str(name).strip() not in names:
+                names.append(str(name).strip())
         if names:
             secrets[str(item["id"])] = names
 
@@ -209,8 +216,15 @@ def design_from_bundle_manifest(manifest: Any, *, name: str = "", run_spec: Any 
         }
         if node.get("template"):
             data["template_label"] = str(node["template"])
-        if parameters.get(flow_id):
-            data["param"] = parameters[flow_id]
+        param = dict(parameters.get(flow_id) or {})
+        # The step declares its secret parameters again, with empty values, so
+        # it shows them as not entered and a run asks for them.
+        for secret_name in secrets.get(flow_id, []):
+            param[secret_name] = ""
+        if param:
+            data["param"] = param
+        if secrets.get(flow_id):
+            data["secret_params"] = list(secrets[flow_id])
         nodes.append({"id": flow_id, "type": "custom", "position": positions[flow_id], "data": data})
 
     labels = {str(node["flow_id"]): str(node.get("label") or node["flow_id"]) for node in raw_nodes}
@@ -231,7 +245,14 @@ def design_from_bundle_manifest(manifest: Any, *, name: str = "", run_spec: Any 
         notes.append("Steps of an unknown type were imported as Tasks: " + ", ".join(unknown_kinds) + ".")
     targets = [engine for engine, used in (manifest.get("targets") or {}).items() if used]
     description = "Imported from an inLUMEN deployment bundle" + (f" ({', '.join(sorted(targets))})." if targets else ".")
-    return _result("inlumen-bundle", {"nodes": nodes, "edges": edges}, name or "Imported bundle", description, notes)
+    result = _result("inlumen-bundle", {"nodes": nodes, "edges": edges}, name or "Imported bundle", description, notes)
+    # Project JSON has no field for secret parameters, so the canvas reads
+    # them from here; it shows these steps in the import message.
+    result["secrets_to_enter"] = [
+        {"node_id": node_id, "label": labels[node_id], "names": names}
+        for node_id, names in secrets.items()
+    ]
+    return result
 
 
 def _open_zip(data: bytes) -> zipfile.ZipFile:

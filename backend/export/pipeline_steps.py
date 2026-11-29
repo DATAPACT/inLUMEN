@@ -53,6 +53,17 @@ def _required_output_ports(step: dict, bindings: Sequence[ArtifactBinding]) -> l
     ]
 
 
+def _declared_secret_params(data: dict[str, Any]) -> Any:
+    """The declared secret parameter names of a step: ``secret_params``, else ``secret_params_json``.
+
+    An empty list is a declaration too ("none of the parameters is a secret",
+    after the user marked one "Not sensitive"); only a missing value lets
+    normalize_secret_param_keys guess from the parameter names.
+    """
+    declared = data.get("secret_params")
+    return declared if declared is not None else data.get("secret_params_json")
+
+
 def _step_secret_parameters(step: dict[str, Any]) -> list[str]:
     return normalize_secret_param_keys(
         step.get("secret_params"),
@@ -296,7 +307,7 @@ def extract_pipeline_steps(pipeline_graph: Optional[dict], files: Any = None) ->
             "database": _clean_string(step_data.get("database")),
             "param": step_data.get("param") if isinstance(step_data.get("param"), dict) else {},
             "secret_params": normalize_secret_param_keys(
-                step_data.get("secret_params") or step_data.get("secret_params_json"),
+                _declared_secret_params(step_data),
                 step_data.get("param") if isinstance(step_data.get("param"), dict) else {},
             ),
             "definition_id": _clean_string(step_data.get("definition_id")),
@@ -361,7 +372,7 @@ def extract_pipeline_steps(pipeline_graph: Optional[dict], files: Any = None) ->
             "database": _clean_string(data.get("database")),
             "param": param,
             "secret_params": normalize_secret_param_keys(
-                data.get("secret_params") or data.get("secret_params_json"),
+                _declared_secret_params(data),
                 param,
             ),
             "definition_id": _clean_string(data.get("definition_id")),

@@ -1,0 +1,42 @@
+{
+  "check": "Fresh installation of the candidate from docs/prototype-quickstart.md (PR #268, b4d7e06)",
+  "date": "2026-11-29",
+  "source_commit": "a802f3c52bd7a0ac2362c0e58c366f56adaf3f87",
+  "clone": "git clone https://github.com/DATAPACT/inLUMEN.git; git checkout --detach a802f3c52bd7a0ac2362c0e58c366f56adaf3f87; git rev-parse HEAD = a802f3c52bd7a0ac2362c0e58c366f56adaf3f87",
+  "default_ref": "git checkout --detach v1.0.0-rc.1 fails: 'fatal: git checkout: --detach does not take a path argument'",
+  "configuration": "the quickstart's Python block, unchanged; .env mode 0600; then isolation settings added (ports, validation folder, model store, tool network; INLUMEN_API_PUBLIC_URL to port 5101)",
+  "build": "docker compose build --no-cache, then docker compose up -d --build (project inlumen-rc1check with the isolation override): exit 0, 7 services up, backend, codegen, neo4j, postgres and runner healthy",
+  "readiness": {"checks": {"api_auth_token": "configured", "auth_mode": "static_bearer"}, "status": "ready"},
+  "browser": {
+    "tool": "Playwright 1.63.0, Chromium, 1440x900, against http://localhost:8180",
+    "first_visit_tour": "not opened by itself: the app does not open it in an automated browser (navigator.webdriver); opened from Help, Start the tour; Next and Escape work",
+    "keyboard_step": "library item 'Add Source to the canvas' focused, Enter: steps 0 -> 1",
+    "import_example": "Import with examples/order-summary/pipeline.json: 3 steps; toast 'Project JSON imported ... It replaced 1 step.'",
+    "console_errors": 0
+  },
+  "api_steps": "orders.csv, main.py and inlumen.task.json attached through POST /api/nodes/<id>/files (the endpoint of the inspector); version 'Order summary example' saved; graph read again: 3 steps, 2 connections, files present",
+  "run": {
+    "run_id": "97926c6b36b042a1b8a1cca9eb97a1f2",
+    "status": "succeeded",
+    "seconds": 15,
+    "summary": {"order_count": 3, "total_amount": "49.75"},
+    "summary_sha256": "8448e5747c820c396122e490f98f4d887b676fecfa57f70129c0fc658aea0c60",
+    "expected_summary_sha256": "8448e5747c820c396122e490f98f4d887b676fecfa57f70129c0fc658aea0c60"
+  },
+  "tested_snapshot_download_in_browser": {
+    "file": "inlumen-dagster-run-97926c6b36b042a1b8a1cca9eb97a1f2.zip",
+    "sha256": "a575dc049f93ef77991719bb210eea0b0b06f216103910d2890bc795c396dccd",
+    "schema": "inlumen.deployment-bundle@3"
+  },
+  "bundle_round_trip": {
+    "steps": "canvas emptied; the downloaded snapshot imported with Import; run started without attaching anything",
+    "run_id": "5142e9e67f3c4f2fa87f1ee0f2446ac5",
+    "status": "succeeded",
+    "summary_sha256": "8448e5747c820c396122e490f98f4d887b676fecfa57f70129c0fc658aea0c60"
+  },
+  "undo_after_import": {
+    "clean_project_json": "3 steps -> import of a 5-step Project JSON -> Undo in the toast: saved graph back to the 3 steps (same step ids and connections)",
+    "project_json_from_another_installation": "the save of the active version fails with HTTP 500 'Version was not saved because a file snapshot could not be copied' (bucket files-step-id-count does not exist here); after Undo the editor shows 'Couldn't save' and the saved graph keeps the imported design (defect D4)"
+  },
+  "sandbox_without_model": "packages/agents tests/test_sandbox_containers.py -k real_docker with INLUMEN_SANDBOX_DOCKER_TESTS=1: 4 passed (node run as non-root, large temporary file and many threads, pipeline run as non-root, service running as root hands the workspace to 65532:65532)"
+}

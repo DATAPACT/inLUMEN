@@ -11,9 +11,39 @@ export type ArtifactDesign = {
   connection_count: number;
   /** For a ZIP of code: the input file of the ZIP that belongs to each Source. */
   source_files?: SourceFile[];
+  /** For a bundle: the secret parameters of each step. A bundle holds their names, never their values. */
+  secrets_to_enter?: SecretsToEnter[];
 };
 
 export type SourceFile = { node_id: string; label: string; path: string };
+export type SecretsToEnter = { node_id: string; label: string; names: string[] };
+
+type ImportedNode = { id: string; data?: Record<string, unknown> };
+
+/**
+ * Declares the secret parameters of a bundle on its imported steps, with
+ * empty values. Project JSON has no field for them, so without this a secret
+ * whose name does not look sensitive would become a plain parameter.
+ */
+export function withSecretsToEnter<T extends ImportedNode>(nodes: T[], secrets: SecretsToEnter[] = []): T[] {
+  const byNode = new Map(secrets.map((item) => [String(item.node_id), item.names.map(String)]));
+  return nodes.map((node) => {
+    const names = byNode.get(String(node.id));
+    if (!names || names.length === 0) return node;
+    const data = node.data ?? {};
+    const param = { ...((data.param as Record<string, unknown> | undefined) ?? {}) };
+    for (const name of names) param[name] = '';
+    const declared = Array.isArray(data.secret_params) ? data.secret_params.map(String) : [];
+    return { ...node, data: { ...data, param, secret_params: Array.from(new Set([...declared, ...names])) } };
+  });
+}
+
+/** One sentence for the import message, or '' when no step needs a secret. */
+export function secretsToEnterMessage(secrets: SecretsToEnter[] = []): string {
+  const steps = secrets.filter((item) => item.names.length > 0);
+  if (steps.length === 0) return '';
+  return ` Enter the secret parameters again before a run: ${steps.map((item) => `${item.label} (${item.names.join(', ')})`).join('; ')}.`;
+}
 
 /** A ZIP of code: nothing is built until the user agrees to send these files to the model. */
 export type CodeZipConsentRequest = {

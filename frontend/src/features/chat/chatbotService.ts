@@ -8,6 +8,7 @@
  */
 import { INLUMEN_API_URL } from "@/config/api";
 import { apiFetch } from "@/lib/apiFetch";
+import { randomId } from "@/lib/randomId";
 import { toast } from "sonner";
 import { getWorkspaceStorage, captureWorkspaceGeneration, isWorkspaceGenerationCurrent, type WorkspaceStorage } from '@/lib/workspaceStorage';
 
@@ -255,12 +256,7 @@ const writeCachedRemoteConfigs = (configs: ChatbotConfig[]) => {
   }
 };
 
-const makeLocalConfigId = () => {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return `local:${crypto.randomUUID()}`;
-  }
-  return `local:${Date.now()}-${Math.random().toString(36).slice(2)}`;
-};
+const makeLocalConfigId = () => `local:${randomId()}`;
 
 const isLocalConfigId = (id?: string) => Boolean(id?.startsWith("local:"));
 
