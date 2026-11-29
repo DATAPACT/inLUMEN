@@ -41,14 +41,20 @@ def step_node(
     *,
     resolve_reusable: ReusableLookup | None = None,
 ) -> dict[str, Any] | None:
-    """One canvas node from a STEP's properties, or None without a flow_id."""
+    """One canvas node from a STEP's properties, or None without a flow_id.
+
+    ``files`` are the file references attached to the step. For a subpipeline
+    node that references a reusable pipeline, ``resolve_reusable`` loads that
+    pipeline; the node then gets its interface and its ``resolved_graph``, or a
+    ``resolution_error`` when the pipeline is not found (also when no lookup is
+    given) or nests another reusable pipeline.
+    """
     flow_id = props.get("flow_id")
     if flow_id is None:
         return None
 
     node_id = str(flow_id)
 
-    # position
     try:
         x = float(props.get("x", 0) or 0)
     except Exception:
@@ -61,7 +67,6 @@ def step_node(
     step_kind = normalize_step_type(props.get("type"), default="task")
 
     files_for_step = files or []
-    # filenames list (simple)
     filenames = [
         f.get("filename")
         for f in files_for_step
@@ -172,7 +177,13 @@ def flow_edges(flows: Iterable[dict[str, Any]], nodes: list[dict[str, Any]]) -> 
 
 
 def step_properties(flow_id: str, raw_node: dict[str, Any], data: dict[str, Any], files: list) -> dict[str, Any]:
-    """STEP properties to store for one canvas node (``files``: its file references)."""
+    """STEP properties to store for one canvas node (``files``: its file references).
+
+    An ``implementation`` or a ``param.model_plan`` is resolved into a stored
+    ``model_plan``. The values of secret parameters (declared ones, and for a
+    plugin step its declared secrets) are replaced by empty strings before the
+    parameters are serialized, so they are never stored.
+    """
     position = raw_node.get("position") if isinstance(raw_node.get("position"), dict) else {}
     try:
         x = float(position.get("x", data.get("x", 0)) or 0)

@@ -1,3 +1,26 @@
+"""Run generated code in Docker containers and check what it produced.
+
+The code generator (``inlumen.codegen.generator``) calls this module to try a
+generated step, or a whole compiled pipeline, on sample inputs before it
+accepts the code. The module
+
+- prepares a temporary workspace with the generated files, sample inputs and
+  an input manifest (``write_sample_inputs``);
+- builds or reuses a Docker image with the step's Python requirements
+  installed (``_cached_dependency_image``);
+- runs the code in a container as a non-root user (``sandbox_user``), with a
+  read-only root, no capabilities and no network access (a whole pipeline may
+  get network access when the plan allows it);
+- checks the output files against the declared outputs
+  (``validate_output_manifest``, ``validate_output_shape``).
+
+Docker is used only when ``docker_validation_enabled()`` is true: through
+``use_sandbox(DockerSandbox())`` or the environment variable
+``CODEGEN_DOCKER_VALIDATION_ENABLED``. Otherwise every check returns a report
+with status ``not_run``. The codegen service (``codegen/app/main.py``) calls
+``cancel_sandbox_run`` to stop the containers of a cancelled run.
+"""
+
 from __future__ import annotations
 
 import base64
@@ -60,6 +83,34 @@ _ACTIVE_SANDBOX_CONTAINERS: dict[str, set[str]] = {}
 _CANCELLED_SANDBOX_RUNS: set[str] = set()
 _SANDBOX_LOCK = threading.RLock()
 _STANDARD_SANDBOX_PROFILE = RESOURCE_PROFILES["standard"]
+SANDBOX_USER_ENV = "CODEGEN_SANDBOX_USER"
+# The user of the containers that run generated code when the service runs as
+# root. It is the user of the deployment validation containers
+# (codegen/app/deployment_validation.py).
+FALLBACK_SANDBOX_USER = (65532, 65532)
+
+# Limits and writable locations of the containers that run generated code.
+# They must match the execution container of a deployment run in
+# codegen/app/deployment_validation.py (_isolated_dagster_execution and
+# _isolated_runtime_environment), so that validation is not stricter than
+# execution. Change both places together.
+SANDBOX_PIDS_LIMIT = 256
+SANDBOX_TMPFS = {"/tmp": "rw,noexec,nosuid,size=256m,mode=1777"}
+# A disk-backed writable folder of the run's workspace, mounted at this path.
+# The root is read-only and the user may have no home directory in the image,
+# so the home directory, caches and temporary files live here, not in the
+# memory-backed /tmp.
+SANDBOX_RUNTIME_MOUNT = "/runtime"
+SANDBOX_RUNTIME_DIRECTORIES = ("home", "cache", "tmp", "huggingface")
+SANDBOX_HOME_ENVIRONMENT = {
+    "HOME": "/runtime/home",
+    "XDG_CACHE_HOME": "/runtime/cache",
+    "TMPDIR": "/runtime/tmp",
+    "HF_HOME": "/runtime/huggingface",
+    "HF_HUB_CACHE": "/runtime/huggingface/hub",
+}
+# Host folder, inside the run's workspace, that is mounted at SANDBOX_RUNTIME_MOUNT.
+_SANDBOX_RUNTIME_DIRNAME = ".sandbox-runtime"
 
 
 def log_tail(logs: bytes, limit: int) -> str:
@@ -94,16 +145,118 @@ def thread_limit_environment(cpus: float) -> dict[str, str]:
     }
 
 
+def sandbox_user() -> tuple[int, int]:
+    """The numeric user and group id that run generated code in containers.
+
+    A service that is not root runs the containers as its own user and group,
+    so it owns the files they write in the bind-mounted workspace: it can read
+    them back and remove the workspace afterwards. If that group is 0, the
+    user id is used as group id instead. A service that runs as root uses
+    ``FALLBACK_SANDBOX_USER`` (65532:65532) and hands the workspace to that
+    user before each run (``_hand_workspace_to``).
+
+    ``$CODEGEN_SANDBOX_USER`` (``uid:gid``, numbers, neither 0) sets the
+    user. A service that is not root accepts only its own uid there, because
+    it could not remove files owned by another user. Raises
+    ``SandboxUnavailable`` for any other value; the callers turn this into an
+    invalid validation report before any container starts.
+    """
+    service_uid = os.geteuid() if hasattr(os, "geteuid") else None
+    raw = os.getenv(SANDBOX_USER_ENV, "").strip()
+    if raw:
+        match = re.fullmatch(r"(\d+):(\d+)", raw)
+        if match is None or int(match.group(1)) == 0 or int(match.group(2)) == 0:
+            raise SandboxUnavailable(
+                f"{SANDBOX_USER_ENV} must be 'uid:gid' with numeric ids, neither "
+                f"of them 0; got {raw!r}."
+            )
+        uid, gid = int(match.group(1)), int(match.group(2))
+        if service_uid not in (None, 0, uid):
+            raise SandboxUnavailable(
+                f"{SANDBOX_USER_ENV}={raw} differs from the service user "
+                f"{service_uid}; the service could not remove the files the "
+                "sandbox writes. Leave it unset, or run the service as root."
+            )
+        return uid, gid
+    if service_uid:
+        return service_uid, os.getegid() or service_uid
+    # Root, or a platform without user ids (Windows).
+    return FALLBACK_SANDBOX_USER
+
+
+def _sandbox_user_or_report(checks: list[str]) -> tuple[tuple[int, int] | None, ValidationReport | None]:
+    """``sandbox_user()``, or an invalid report that names the bad setting."""
+    try:
+        return sandbox_user(), None
+    except SandboxUnavailable as exc:
+        return None, ValidationReport(
+            status="invalid",
+            checks=checks,
+            errors=[f"Sandbox configuration error: {exc}"],
+        )
+
+
+def _prepare_sandbox_runtime(workspace: Path) -> Path:
+    """Create the folders mounted at ``SANDBOX_RUNTIME_MOUNT`` and return their root."""
+    root = workspace / _SANDBOX_RUNTIME_DIRNAME
+    for name in SANDBOX_RUNTIME_DIRECTORIES:
+        (root / name).mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _hand_workspace_to(workspace: Path, user: tuple[int, int]) -> None:
+    """Make ``user`` the owner of every entry of ``workspace``, if the service is root.
+
+    The container user must read the mounted inputs and write the mounted
+    output folders. A service that is not root runs containers as itself
+    (``sandbox_user``) and owns the workspace already, so nothing changes.
+    Links are not followed.
+    """
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    uid, gid = user
+    os.chown(workspace, uid, gid, follow_symlinks=False)
+    for parent, directories, files in os.walk(workspace, followlinks=False):
+        for name in directories + files:
+            os.chown(os.path.join(parent, name), uid, gid, follow_symlinks=False)
+
+
+def _execution_container_options(user: tuple[int, int]) -> dict[str, Any]:
+    """Docker options shared by the containers that run generated code.
+
+    Network, memory and CPU limits differ between a single step and a whole
+    pipeline and are set by the callers, as are the mounts.
+    """
+    return {
+        "user": f"{user[0]}:{user[1]}",
+        "read_only": True,
+        "cap_drop": ["ALL"],
+        "security_opt": ["no-new-privileges"],
+        "pids_limit": SANDBOX_PIDS_LIMIT,
+        "tmpfs": dict(SANDBOX_TMPFS),
+    }
+
+
 class SandboxUnavailable(RuntimeError):
+    """Docker could not prepare the sandbox, for example a dependency install failed."""
+
     pass
 
 
 class SandboxCancelled(RuntimeError):
+    """The run was cancelled with ``cancel_sandbox_run`` while sandbox work was pending."""
+
     pass
 
 
 @dataclass
 class SandboxNodeRunResult:
+    """Result of running one step in Docker for the next step.
+
+    ``outputs`` describe copies of the published files in the hand-off folder;
+    it is empty unless the run was valid.
+    """
+
     flow_id: str
     validation_report: ValidationReport
     inputs: list[FileDescriptor]
@@ -116,6 +269,8 @@ class DockerSandbox:
 
     ``workdir`` holds the per-run workspaces (default: $CODEGEN_VALIDATION_WORKDIR
     or /tmp/inlumen-codegen-workspaces); it must be visible to the daemon.
+    Generated code runs as the user given by ``sandbox_user()``: the user of
+    this process when it is not root.
     """
 
     workdir: str | None = None
@@ -146,6 +301,11 @@ def use_sandbox(sandbox: Sandbox | None) -> Iterator[None]:
 
 
 def docker_validation_enabled() -> bool:
+    """Whether generated code is run in Docker in this context.
+
+    A sandbox chosen with ``use_sandbox`` decides. Without one, the environment
+    variable ``CODEGEN_DOCKER_VALIDATION_ENABLED`` must be 1, true, yes or on.
+    """
     sandbox = CURRENT_SANDBOX.get()
     if sandbox is not None:
         return sandbox.enabled
@@ -230,6 +390,12 @@ def validate_node_with_docker(
     run_id: str | None = None,
     stage_callback: Callable[[str], None] | None = None,
 ) -> ValidationReport:
+    """Run one generated step on sample inputs in Docker and check its outputs.
+
+    The workspace is temporary and removed afterwards. When the run is invalid,
+    ``evidence`` lists the files the step received, for the repair prompt.
+    Returns status ``not_run`` when Docker validation is disabled.
+    """
     checks = [
         "docker_validation_enabled",
         "docker_build",
@@ -292,6 +458,13 @@ def execute_node_with_docker_handoff(
     run_id: str | None = None,
     stage_callback: Callable[[str], None] | None = None,
 ) -> SandboxNodeRunResult:
+    """Run one generated step in Docker and keep its outputs for the next step.
+
+    Like ``validate_node_with_docker``, but a valid run's output files are
+    copied to ``handoff_dir``, which outlives the temporary workspace. When
+    Docker validation is disabled, the declared outputs are returned unchanged
+    with a ``not_run`` report.
+    """
     checks = [
         "docker_validation_enabled",
         "docker_build",
@@ -372,6 +545,13 @@ def validate_pipeline_with_docker(
     root_inputs_by_node: dict[str, list[FileDescriptor]],
     timeout_seconds: int,
 ) -> ValidationReport:
+    """Run the generated steps one after another in Docker, passing files along.
+
+    Steps run in the order of ``ordered_flow_ids``; ids without an artifact are
+    skipped. Each step reads the root inputs given for it and the published
+    files of its upstream steps. The loop stops at the first error: once a
+    step has failed or an upstream file is missing, no later step runs.
+    """
     checks = [
         "docker_validation_enabled",
         "docker_build",
@@ -519,6 +699,12 @@ def persist_descriptors_for_handoff(
     descriptors: list[FileDescriptor],
     handoff_dir: Path,
 ) -> list[FileDescriptor]:
+    """Copy published files out of a workspace that is about to be removed.
+
+    Descriptors whose sample does not name an existing file or folder are
+    dropped. The returned descriptors point at the copies in ``handoff_dir``
+    and carry up to three sample rows of CSV/TSV tables and JSON files.
+    """
     persisted: list[FileDescriptor] = []
     for descriptor in descriptors:
         source_path = existing_sample_file(descriptor.sample)
@@ -559,6 +745,11 @@ def sample_rows_for_descriptor(
     *,
     limit: int = 3,
 ) -> list[dict[str, object]]:
+    """The first ``limit`` rows of a CSV/TSV table or JSON file, as dictionaries.
+
+    A JSON object counts as one row. Other kinds and unreadable files give an
+    empty list.
+    """
     if descriptor.kind == "table" and descriptor.format in {"csv", "tsv"}:
         delimiter = "\t" if descriptor.format == "tsv" else ","
         try:
@@ -584,6 +775,7 @@ def sample_rows_for_descriptor(
 
 
 def write_generated_files(workspace: Path, artifact: GeneratedArtifact) -> None:
+    """Write the generated files into ``workspace``, except the validation report."""
     for file_item in artifact.files:
         if file_item.filename == "validation-report.json":
             continue
@@ -593,6 +785,13 @@ def write_generated_files(workspace: Path, artifact: GeneratedArtifact) -> None:
 
 
 def validation_workspace(flow_id: str):
+    """A temporary directory for one run, removed when its ``with`` block ends.
+
+    It is created under the sandbox's ``workdir``, else under
+    ``$CODEGEN_VALIDATION_WORKDIR``, else under /tmp/inlumen-codegen-workspaces.
+    The Docker daemon bind-mounts folders from it, so the path must be the same
+    for this process and for the daemon.
+    """
     sandbox = CURRENT_SANDBOX.get()
     root = Path(
         (sandbox.workdir if sandbox is not None else None)
@@ -635,6 +834,14 @@ def write_sample_inputs(
     inputs_dir: Path,
     input_files: list[FileDescriptor],
 ) -> None:
+    """Put one file per input descriptor in ``inputs_dir`` and write the manifest.
+
+    A file that already exists is kept. Otherwise its bytes come, in this
+    order, from embedded base64 content, from a sample file path, from a data
+    URI, from the configured input URL (``fetch_configured_input``), or from a
+    small synthetic file (``write_sample_file``). Manifest paths are the paths
+    inside the container (/inlumen/inputs/...).
+    """
     entries = []
     for file_item in input_files:
         relative = Path(file_item.filename)
@@ -680,6 +887,12 @@ def write_sample_inputs(
 
 
 def write_embedded_media(path: Path, file_item: FileDescriptor) -> bool:
+    """Write a sample's base64 content or data URI to ``path``.
+
+    Returns False when the sample has neither. Raises ``RuntimeError`` for
+    invalid base64, for content larger than ``$CODEGEN_INPUT_FILE_MAX_BYTES``
+    (default 50 MiB), or when ``content_sha256`` does not match.
+    """
     sample = file_item.sample
     encoded = sample.content_base64 if sample else None
     if encoded is None:
@@ -705,6 +918,16 @@ def write_embedded_media(path: Path, file_item: FileDescriptor) -> bool:
 
 
 def fetch_configured_input(path: Path, file_item: FileDescriptor) -> bool:
+    """Download a real input file from ``$CODEGEN_INPUT_FILE_BASE_URL`` to ``path``.
+
+    Returns False when no URL is configured or the file has no bucket. In an
+    authenticated workspace a file with a bucket must already have been
+    staged, so this raises instead of downloading. The URL must be HTTPS
+    (HTTP only with ``CODEGEN_INPUT_FILE_ALLOW_INSECURE_HTTP``) and must not
+    hold credentials; redirects are not followed. Raises ``RuntimeError`` when
+    the download fails or exceeds the size limit. After a network or file
+    error the partial file is removed; after the size error it is not.
+    """
     from .workspace import EXECUTION_WORKSPACE
     # Authenticated workspaces must receive bytes authorized by the backend.
     # Never substitute a preview or try a shared credential on the user API.
@@ -772,6 +995,12 @@ def fetch_configured_input(path: Path, file_item: FileDescriptor) -> bool:
 
 
 def write_sample_file(path: Path, file_item: FileDescriptor) -> None:
+    """Write a small synthetic input when no real sample is available.
+
+    Tables get a header and the sample rows (or one empty row), JSON and text
+    files get the sample, WAV files one second of a 220 Hz tone, PNG and PDF
+    files a small valid image or page. Anything else gets the sample text.
+    """
     sample = file_item.sample
     rows = sample.rows if sample else []
     text = sample.text if sample else None
@@ -913,6 +1142,9 @@ def validate_pipeline_program_with_docker(
                 f"Docker execution validation skipped; set {DOCKER_VALIDATION_ENV}=true."
             ],
         )
+    user, refused = _sandbox_user_or_report(checks)
+    if refused is not None:
+        return refused
 
     errors: list[str] = []
     warnings: list[str] = []
@@ -954,21 +1186,20 @@ def validate_pipeline_program_with_docker(
             if stage_callback is not None:
                 stage_callback("sandbox_execution")
             _raise_if_sandbox_cancelled(run_id)
+            runtime_dir = _prepare_sandbox_runtime(workspace)
+            _hand_workspace_to(workspace, user)
             run_options = {
                 "command": ["python", "/inlumen/pipeline.py"],
                 "detach": True,
                 "remove": False,
                 "network_disabled": not network_allowed,
-                "read_only": True,
-                "cap_drop": ["ALL"],
-                "security_opt": ["no-new-privileges"],
-                "pids_limit": 128,
+                **_execution_container_options(user),
                 "mem_limit": _STANDARD_SANDBOX_PROFILE.memory_bytes,
                 "nano_cpus": int(
                     _STANDARD_SANDBOX_PROFILE.cpu * 1_000_000_000
                 ),
-                "tmpfs": {"/tmp": "rw,noexec,nosuid,size=128m"},
                 "environment": {
+                    **SANDBOX_HOME_ENVIRONMENT,
                     "INLUMEN_FLOW_ID": "pipeline",
                     "INLUMEN_INPUT_MANIFEST": ("/inlumen/inputs/input_manifest.json"),
                     "INLUMEN_OUTPUT_DIR": "/inlumen/outputs",
@@ -995,6 +1226,10 @@ def validate_pipeline_program_with_docker(
                     str(context_path): {
                         "bind": "/inlumen/context.json",
                         "mode": "ro",
+                    },
+                    str(runtime_dir): {
+                        "bind": SANDBOX_RUNTIME_MOUNT,
+                        "mode": "rw",
                     },
                 },
                 "stdout": True,
@@ -1173,6 +1408,15 @@ def _cached_dependency_image(
     run_id: str | None = None,
     stage_callback: Callable[[str], None] | None = None,
 ):
+    """Return an image with ``requirements`` installed on ``base_image``.
+
+    Without requirements this is the base image itself (pulled if missing).
+    Otherwise the image is tagged with a hash of the base image and the sorted
+    requirements, and built only when no image with that tag exists: a
+    container runs ``pip install`` and is committed as the new image. Raises
+    ``SandboxUnavailable`` when the install fails or exceeds
+    ``$CODEGEN_DEPENDENCY_INSTALL_TIMEOUT_SECONDS`` (default 600).
+    """
     _raise_if_sandbox_cancelled(run_id)
     if not requirements:
         try:
@@ -1234,6 +1478,11 @@ def _cached_dependency_image(
                 _STANDARD_SANDBOX_PROFILE.cpu * 1_000_000_000
             ),
             pids_limit=256,
+            # pip needs the network, and it writes into the image's root
+            # filesystem as root: the container is committed as the new image,
+            # and a commit keeps only changes to that filesystem, so the root
+            # cannot be read-only. No capabilities are needed for this.
+            cap_drop=["ALL"],
             security_opt=["no-new-privileges"],
         )
         _register_sandbox_container(run_id, container)
@@ -1297,6 +1546,21 @@ def run_docker_validation(
     run_id: str | None = None,
     stage_callback: Callable[[str], None] | None = None,
 ) -> ValidationReport:
+    """Run ``/app/main.py`` of a prepared workspace in Docker and check the outputs.
+
+    The base image is ``python:3.11-slim`` unless ``node-manifest.json`` names
+    another. Requirements from ``requirements.txt`` are installed into a cached
+    image first. When the manifest declares the current contract id
+    (``CONTRACT_ID``), the inputs are checked before the run. After the run,
+    the outputs are checked with ``validate_result``, which rewrites the
+    output manifest, when the manifest declares that contract id and the
+    ``expected_outputs`` argument is not empty; in every other case
+    ``validate_output_manifest`` checks them against ``expected_outputs``.
+    ``checks`` is extended in place.
+    """
+    user, refused = _sandbox_user_or_report(checks)
+    if refused is not None:
+        return refused
     errors: list[str] = []
     warnings: list[str] = []
     base_image = "python:3.11-slim"
@@ -1353,6 +1617,7 @@ def run_docker_validation(
             if str(key).strip() and str(key) != "model_plan"
         }
         runtime_environment = {
+            **SANDBOX_HOME_ENVIRONMENT,
             "PIPELINE_INPUT_DIR": "/inlumen/inputs",
             "PIPELINE_OUTPUT_DIR": "/inlumen/outputs",
             "INLUMEN_FLOW_ID": flow_id,
@@ -1386,12 +1651,18 @@ def run_docker_validation(
                 and not key.startswith(("PIPELINE_", "INLUMEN_"))
             ):
                 runtime_environment[key] = str(value)
+        runtime_dir = _prepare_sandbox_runtime(workspace)
+        _hand_workspace_to(workspace, user)
         container = client.containers.run(
             image.id,
             command=["python", "/app/main.py"],
+            # A relative path written by the step lands in its writable work
+            # folder, as in a pipeline run, which changes into its work folder.
+            working_dir="/inlumen/runtime",
             detach=True,
             remove=False,
             network_disabled=True,
+            **_execution_container_options(user),
             mem_limit="512m",
             nano_cpus=1_000_000_000,
             environment=runtime_environment,
@@ -1401,6 +1672,7 @@ def run_docker_validation(
                 str(outputs_dir): {"bind": "/inlumen/outputs", "mode": "rw"},
                 str(context_path): {"bind": "/inlumen/context.json", "mode": "ro"},
                 str(work_dir): {"bind": "/inlumen/runtime", "mode": "rw"},
+                str(runtime_dir): {"bind": SANDBOX_RUNTIME_MOUNT, "mode": "rw"},
             },
             stdout=True,
             stderr=True,
@@ -1488,6 +1760,12 @@ def validate_output_manifest(
     outputs_dir: Path,
     expected_outputs: list[ExpectedArtifact],
 ) -> list[str]:
+    """Check that every declared output exists and has the declared shape.
+
+    Outputs are matched by name, then by file name. Without a manifest, the
+    files found in ``outputs_dir`` are used. Returns error messages; an empty
+    list means the outputs are valid.
+    """
     if not output_manifest_path.exists():
         # The filesystem runtime discovers outputs after the process exits. A
         # manifest is accepted only as a compatibility path for older code.
@@ -1555,6 +1833,10 @@ def validate_output_manifest(
 
 
 def output_path_from_manifest_item(item: dict, outputs_dir: Path) -> Path | None:
+    """Map a manifest entry to a host path under ``outputs_dir``.
+
+    An absolute path (a path inside the container) keeps only its file name.
+    """
     raw_path = item.get("path") or item.get("filename")
     if not raw_path:
         return None
@@ -1565,6 +1847,13 @@ def output_path_from_manifest_item(item: dict, outputs_dir: Path) -> Path | None
 
 
 def validate_output_shape(path: Path, expected: ExpectedArtifact) -> list[str]:
+    """Check one output file against its declaration.
+
+    Tables need a header, at least one row and the required columns; JSON must
+    parse and match the declared schema subset; models and media must not be
+    empty, and PNG, WAV and PDF files must start like such files. Returns error
+    messages.
+    """
     if expected.kind == "table" and expected.format in {"csv", "tsv"}:
         delimiter = "\t" if expected.format == "tsv" else ","
         with path.open("r", encoding="utf-8", newline="") as handle:
@@ -1616,6 +1905,12 @@ def validate_output_shape(path: Path, expected: ExpectedArtifact) -> list[str]:
 def validate_json_payload_shape(
     payload: object, expected: ExpectedArtifact
 ) -> list[str]:
+    """Check a JSON output against a small subset of JSON Schema.
+
+    Only ``type``, ``required``, ``properties`` (with ``enum`` and ``items``
+    below them) are checked, plus fixed keys for the semantic roles
+    ``model_metrics`` and ``alerts``. Returns error messages.
+    """
     schema = expected.schema or {}
     errors: list[str] = []
     schema_type = schema.get("type")
@@ -1668,6 +1963,10 @@ def validate_json_property_shape(
     value: object,
     schema: dict,
 ) -> list[str]:
+    """Check one JSON value, and its children, against a property schema.
+
+    ``key`` is the dotted path used in the messages. Returns error messages.
+    """
     errors: list[str] = []
     expected_type = schema.get("type")
     if expected_type and not json_type_matches(value, str(expected_type)):
@@ -1724,6 +2023,10 @@ def validate_json_property_shape(
 
 
 def json_type_matches(value: object, expected_type: str) -> bool:
+    """Whether ``value`` has the JSON Schema type ``expected_type``.
+
+    Booleans are not numbers. Unknown type names match everything.
+    """
     if expected_type == "object":
         return isinstance(value, dict)
     if expected_type == "array":
@@ -1803,6 +2106,7 @@ def output_descriptors_from_manifest(
 
 
 def table_columns(path: Path, file_format: str) -> list[str]:
+    """The header row of a CSV or TSV file; empty when the file is missing."""
     if not path.exists():
         return []
     delimiter = "\t" if file_format == "tsv" else ","
@@ -1815,5 +2119,9 @@ def table_columns(path: Path, file_format: str) -> list[str]:
 
 
 def safe_image_tag_fragment(value: str) -> str:
+    """Turn ``value`` into text usable in a Docker image tag ("node" when empty).
+
+    Characters other than letters, digits, ``_``, ``.`` and ``-`` become ``-``.
+    """
     text = "".join(char if char.isalnum() or char in "_.-" else "-" for char in value)
     return text.strip(".-") or "node"

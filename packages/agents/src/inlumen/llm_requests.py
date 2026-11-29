@@ -2,6 +2,13 @@
 
 Keep endpoint and parameter decisions here rather than in each caller. Unknown
 models are left to the provider to validate; a model name is not proof of access.
+
+The model rules apply only to direct OpenAI requests (``api.openai.com``, its
+regional hosts, or ``provider="openai"``). Also here: translation of a chat
+history to Responses input, reading a Responses reply, and the redacted
+``ProviderRequestError``. Used by ``inlumen.llm_autogen`` (design agent),
+``inlumen.codegen.llm`` and ``inlumen.codegen.schemas`` (code generator) and
+the inLUMEN backend.
 """
 
 from __future__ import annotations
@@ -23,6 +30,12 @@ _PROVIDER_FAILURE: ContextVar[list | None] = ContextVar(
 
 @contextmanager
 def provider_error_scope():
+    """Raise the provider's own error when a run fails after a provider failure.
+
+    Inside the block, :func:`remember_provider_error` records provider
+    errors. If the block raises an ``Exception`` and an error was recorded,
+    the last recorded one is raised instead, chained to the original.
+    """
     failures: list = []
     token = _PROVIDER_FAILURE.set(failures)
     try:
@@ -37,6 +50,7 @@ def provider_error_scope():
 
 
 def remember_provider_error(error):
+    """Record ``error`` for the enclosing :func:`provider_error_scope`; no-op outside one."""
     failures = _PROVIDER_FAILURE.get()
     if failures is not None:
         failures.append(error)
@@ -44,6 +58,14 @@ def remember_provider_error(error):
 
 @dataclass(frozen=True)
 class RequestPolicy:
+    """How to send one model request; built by :func:`request_policy`.
+
+    ``api_format`` is ``"chat_completions"`` or ``"responses"``.
+    ``modern_tokens`` selects ``max_completion_tokens`` over ``max_tokens`` for
+    Chat Completions. ``reasoning`` marks a reasoning request, which gets no
+    sampling parameters. ``effort`` is the reasoning effort, or None.
+    """
+
     api_format: str
     modern_tokens: bool
     reasoning: bool
@@ -52,6 +74,12 @@ class RequestPolicy:
     def parameters(
         self, max_tokens: int | None = None, *, temperature=None, top_p=None
     ) -> dict[str, Any]:
+        """The request parameters for a token limit, effort and sampling values.
+
+        The token limit goes under the field name the API expects. None
+        values are left out, and so are ``temperature`` and ``top_p`` for a
+        reasoning request unless its effort is ``"none"``.
+        """
         result: dict[str, Any] = {}
         if max_tokens is not None:
             field = (
@@ -86,6 +114,16 @@ def request_policy(
     reasoning_effort: str | None = None,
     tools: bool = False,
 ) -> RequestPolicy:
+    """Choose the API and check ``reasoning_effort`` for one model request.
+
+    ``api_format="auto"`` picks the Responses API for the direct OpenAI
+    models that need it (names starting with ``gpt-6``, or containing
+    ``-codex`` or ``-pro``) and Chat Completions otherwise. ``tools`` tells
+    whether the request offers tools, which some models accept only through
+    the Responses API. Raises ``ValueError`` for an unknown ``api_format`` or
+    effort value, for Chat Completions when the model needs Responses, and
+    for an effort that a direct OpenAI model does not support.
+    """
     if api_format not in {"auto", "chat_completions", "responses"}:
         raise ValueError("api_format must be auto, chat_completions, or responses.")
     hostname = urlsplit(base_url).hostname or ""
@@ -172,6 +210,11 @@ def request_policy(
 
 
 def endpoint_url(base_url: str, api_format: str) -> str:
+    """The full endpoint URL for ``api_format`` under ``base_url``.
+
+    A base URL that already ends in ``/chat/completions`` or ``/responses``
+    has that suffix replaced; otherwise ``/v1`` is added when missing.
+    """
     url = base_url.strip().rstrip("/")
     path = "/responses" if api_format == "responses" else "/chat/completions"
     for suffix in ("/chat/completions", "/responses"):
@@ -254,6 +297,11 @@ def responses_request(
 
 
 def responses_usage(payload: dict, *, include_cost: bool = False) -> dict:
+    """Token counts of a Responses reply under the Chat Completions names.
+
+    Missing counts are 0. ``cost`` is added only with ``include_cost`` and
+    when the reply's usage has one.
+    """
     usage = payload.get("usage")
     if not isinstance(usage, dict):
         usage = {}
@@ -268,6 +316,13 @@ def responses_usage(payload: dict, *, include_cost: bool = False) -> dict:
 
 
 def responses_result(payload: dict, *, secrets=(), include_cost: bool = False) -> tuple[str, list[dict], dict, str]:
+    """Read a Responses reply as (text, function calls, usage, finish reason).
+
+    The text joins every output text and refusal. The finish reason is
+    ``"function_calls"`` when there are calls, else ``"stop"``. Raises
+    ``ProviderRequestError`` (status 502) for a failed reply and for an
+    incomplete or unfinished one, so no partial output is used.
+    """
     if payload.get("status") == "failed" or payload.get("error"):
         raise ProviderRequestError.from_body(502, payload, secrets=secrets)
     output = payload.get("output") or []
@@ -307,6 +362,7 @@ def responses_result(payload: dict, *, secrets=(), include_cost: bool = False) -
 
 
 def redact_message(message: str, secrets=()) -> str:
+    """``message`` without ``secrets``, bearer tokens or ``sk-`` keys, cut to 1000 characters."""
     for secret in secrets:
         if secret:
             message = message.replace(secret, "[redacted]")
@@ -317,6 +373,13 @@ def redact_message(message: str, secrets=()) -> str:
 
 
 class ProviderRequestError(RuntimeError):
+    """A failed model provider request, with an HTTP status code.
+
+    ``code`` and ``param`` are the provider's error code and parameter, or
+    None. The constructor does not redact; :meth:`from_body`,
+    :func:`responses_result` and :func:`provider_error` do.
+    """
+
     def __init__(self, status_code: int, message: str, *, code=None, param=None):
         super().__init__(message)
         self.status_code = status_code
@@ -325,6 +388,12 @@ class ProviderRequestError(RuntimeError):
 
     @classmethod
     def from_body(cls, status: int, body: Any, *, secrets=()):
+        """Build the error from a provider error body, redacted.
+
+        ``body`` is ``{"error": {...}}`` or the error object itself, with
+        optional ``message``, ``code`` and ``param``. Without a message, a
+        generic one with the status is used.
+        """
         error = body.get("error", body) if isinstance(body, dict) else {}
         if not isinstance(error, dict):
             error = {}

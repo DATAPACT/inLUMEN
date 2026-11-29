@@ -1,3 +1,12 @@
+"""The node definition record and its validation.
+
+A node definition describes one palette entry: its namespaced id and version,
+the step kind it creates (``base_type``), how the palette shows it, which
+editor the inspector opens, and which code generator builds it. The checks
+here are written in Python; ``node-definition.schema.json`` is not read by
+this module.
+"""
+
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
@@ -27,6 +36,8 @@ def _optional_mapping(value: Any, field_name: str) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class NodePaletteMetadata:
+    """How the palette shows a definition: label, description, icon, color and sort order."""
+
     label: str
     description: str
     icon: str
@@ -35,6 +46,7 @@ class NodePaletteMetadata:
 
     @classmethod
     def from_dict(cls, value: Any) -> "NodePaletteMetadata":
+        """Build from the ``palette`` object; label, icon and color are required, order defaults to 0."""
         data = _optional_mapping(value, "palette")
         try:
             order = int(data.get("order", 0))
@@ -51,11 +63,14 @@ class NodePaletteMetadata:
 
 @dataclass(frozen=True)
 class NodeEditorDescriptor:
+    """Which inspector editor a definition uses, and optionally which catalog it lists."""
+
     kind: str
     catalog: str | None = None
 
     @classmethod
     def from_dict(cls, value: Any) -> "NodeEditorDescriptor":
+        """Build from the ``editor`` object; ``kind`` defaults to ``default``."""
         data = _optional_mapping(value, "editor")
         catalog = str(data.get("catalog") or "").strip() or None
         return cls(
@@ -66,12 +81,15 @@ class NodeEditorDescriptor:
 
 @dataclass(frozen=True)
 class NodeRuntimeDescriptor:
+    """Which code generator builds the node, with an optional template and base image."""
+
     generator: str
     template: str | None = None
     base_image: str | None = None
 
     @classmethod
     def from_dict(cls, value: Any) -> "NodeRuntimeDescriptor":
+        """Build from the ``runtime`` object; ``generator`` defaults to ``generic``."""
         data = _optional_mapping(value, "runtime")
         template = str(data.get("template") or "").strip() or None
         base_image = str(data.get("base_image") or "").strip() or None
@@ -84,6 +102,8 @@ class NodeRuntimeDescriptor:
 
 @dataclass(frozen=True)
 class NodeDefinition:
+    """One versioned palette component, as loaded from a manifest."""
+
     id: str
     version: int
     base_type: str
@@ -97,6 +117,14 @@ class NodeDefinition:
 
     @classmethod
     def from_dict(cls, value: Any) -> "NodeDefinition":
+        """Validate one manifest entry and build the definition.
+
+        The ``id`` must contain a dot, ``version`` must be an integer of at
+        least 1, ``base_type`` must be a canonical step kind (case ignored),
+        ``family`` is required and ``enabled`` must be a boolean when given.
+        Raises :class:`NodeDefinitionValidationError` naming the first field
+        that fails.
+        """
         data = _optional_mapping(value, "definition")
         definition_id = _required_string(data.get("id"), "id")
         if "." not in definition_id:
@@ -138,4 +166,5 @@ class NodeDefinition:
         )
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the definition as nested plain dicts (the API shape)."""
         return asdict(self)

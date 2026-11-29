@@ -1,8 +1,23 @@
+"""Request, response and context models of the code generator.
+
+The codegen service (``codegen/app/main.py``) uses these pydantic models as
+the bodies of its endpoints and stores them in its job records; the library
+(:mod:`inlumen.codegen.run`, :mod:`inlumen.codegen.generator`) builds and
+reads the same models. This module is not part of the declared public API
+(see "Stability" in the package README).
+
+A class docstring of a pydantic model is copied into the JSON schema and so
+into the service's ``/openapi.json``. The models are therefore described in
+``#`` comments above each class, not in docstrings.
+"""
 import os
 from typing import Any, Literal
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 
+# Step kinds the generator accepts: the legacy names (input, action, output,
+# ...) and the canonical ones (source, task, destination, ...). See
+# is_input_node_kind and is_output_node_kind below.
 NodeKind = Literal[
     "input",
     "action",
@@ -30,6 +45,8 @@ ArtifactKind = Literal[
     "binary",
 ]
 ValidationStatus = Literal["valid", "invalid", "not_run"]
+# "static" checks the code without running it; "unit", "edge" and
+# "pipeline_sample" also run it in the sandbox (generator.py).
 ValidationMode = Literal["static", "unit", "edge", "pipeline_sample"]
 PipelineGenerationStrategy = Literal["pipeline_first", "node_first"]
 GenerationJobStatus = Literal[
@@ -69,6 +86,10 @@ class LLMConfig(BaseModel):
     supports_structured_output: bool = True
     supports_vision: bool = False
 
+    # Rejects, at construction, a combination that request_policy refuses
+    # (for example an unknown reasoning_effort, or a model that
+    # needs the Responses API with api_format="chat_completions"); pydantic
+    # reports the ValueError as a validation error.
     @model_validator(mode="after")
     def validate_request_format(self):
         from inlumen.llm_requests import request_policy
@@ -84,17 +105,23 @@ class LLMConfig(BaseModel):
 
 
 def is_input_node_kind(value: str) -> bool:
-    """Return whether a legacy or canonical inLUMEN kind represents a source."""
+    """Whether a kind is a source: legacy "input" or canonical "source"."""
     return value in {"input", "source"}
 
 
 def is_output_node_kind(value: str) -> bool:
-    """Return whether a legacy or canonical inLUMEN kind represents a destination."""
+    """Whether a kind is a destination: legacy "output" or canonical "destination"."""
     return value in {"output", "destination"}
 
 
+# What is known of a file's contents (see context.sample_from_bytes): up to
+# ten rows of a CSV/TSV table or of a JSON list, or the start of a text file,
+# with omitted_bytes counting what was cut off. data_uri, preview_data_uris
+# and media_url carry images or audio that multimodal.py can attach to a
+# prompt.
 class FileSample(BaseModel):
-    # Full validation bytes are durable job input, not model prompt material.
+    # The whole file for the sample run. llm.without_validation_bytes removes
+    # it from every prompt, so the model sees only the excerpt.
     content_base64: str | None = Field(default=None, repr=False)
     content_sha256: str | None = None
     rows: list[dict[str, Any]] = Field(default_factory=list)
@@ -110,6 +137,10 @@ class FileSample(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+# One file a step reads: a file attached to the step, or an artifact an
+# upstream step publishes (source_node, port) for a consumer port
+# (target_port). representation="directory" is a folder bundle whose files
+# are listed in members.
 class FileDescriptor(BaseModel):
     members: list[dict[str, Any]] = Field(default_factory=list)
     # A collection of per-item results (Collect): what each item holds.
@@ -134,6 +165,9 @@ class FileDescriptor(BaseModel):
     sample: FileSample | None = None
 
 
+# One canvas step as the generator sees it (built by context.node_descriptor,
+# which leaves the values of secret_parameters out of parameters; the
+# generated code reads them from environment variables at run time).
 class NodeDescriptor(BaseModel):
     flow_id: str
     label: str = ""
@@ -148,6 +182,8 @@ class NodeDescriptor(BaseModel):
     files: list[FileDescriptor] = Field(default_factory=list)
 
 
+# A connection from an output port of step `source` to an input port of
+# step `target` (flow ids).
 class GraphEdge(BaseModel):
     id: str = ""
     source: str
@@ -156,6 +192,8 @@ class GraphEdge(BaseModel):
     target_port: str = ""
 
 
+# The pipeline graph. upstream_nodes and downstream_nodes are filled when
+# the context is about one step: the flow ids of its neighbours.
 class GraphContext(BaseModel):
     nodes: list[NodeDescriptor] = Field(default_factory=list)
     edges: list[GraphEdge] = Field(default_factory=list)
@@ -163,6 +201,11 @@ class GraphContext(BaseModel):
     downstream_nodes: list[str] = Field(default_factory=list)
 
 
+# The environment the generated code must run in. These defaults apply only
+# when a request leaves the field out; context.pipeline_context fills in
+# context.default_runtime_constraints() instead (more packages, network on,
+# 900 s). max_runtime_seconds is the sandbox time limit per node; a run of
+# the whole pipeline gets that limit times the number of nodes.
 class RuntimeConstraints(BaseModel):
     language: Literal["python"] = "python"
     python_version: str = "3.11"
@@ -181,6 +224,9 @@ class RuntimeConstraints(BaseModel):
     max_runtime_seconds: int = 60
 
 
+# An artifact a step must write (an expected output) or, in a DataContract,
+# one it reads. The fields match FileDescriptor; name is the artifact's
+# declared name and filename, when set, the file it is written to.
 class ExpectedArtifact(BaseModel):
     members: list[dict[str, Any]] = Field(default_factory=list)
     item: dict[str, Any] = Field(default_factory=dict)
@@ -202,6 +248,10 @@ class ExpectedArtifact(BaseModel):
     semantic_role: str = ""
 
 
+# Everything the model is told when it writes the code of one step
+# (target_node): its inputs, the outputs it must write, the graph around it
+# and the runtime. pipeline holds pipeline-level metadata; the generator adds
+# keys such as upstream_contracts, downstream_contracts and generation_mode.
 class GenerationContext(BaseModel):
     schema_version: str = "inlumen.script-generation-context@1"
     target_node: NodeDescriptor
@@ -224,15 +274,32 @@ class GenerationContext(BaseModel):
         return outputs
 
 
+# How one generation run behaves. run.generate starts from run.APP_DEFAULTS
+# instead of these defaults.
 class GenerationOptions(BaseModel):
+    # Neither the generator nor the codegen service reads this field;
+    # run.generate sets it to False.
     persist: bool = True
+    # Repairs allowed after a failed validation. In pipeline-first
+    # generation only repairs that do not move the pipeline forward count.
     repair_attempts: int = Field(default=2, ge=0, le=6)
+    # The run's budget (generation_budget.budgeted): model requests, USD cost
+    # reported by the provider, and wall-clock seconds for the whole run,
+    # repairs included.
     max_llm_requests: int = Field(default=12, ge=1, le=32)
     max_reported_cost_usd: float = Field(default=5.0, gt=0, le=100)
     max_generation_seconds: int = Field(default=1200, ge=30, le=3600)
+    # The generator does not read this field; the inLUMEN backend uses a
+    # flag of the same name to decide whether it puts file samples into the
+    # context it sends.
     include_sample_data: bool = False
     validation_mode: ValidationMode = "static"
+    # Free text from the user, passed to the model with every request.
     user_instruction: str = ""
+    # Use code the generator writes without a model when no model is
+    # configured, when a model request fails, or when the model's code stays
+    # invalid after the repairs. Off unless the environment variable
+    # CODEGEN_ALLOW_DETERMINISTIC_FALLBACK is 1, true, yes or on.
     allow_deterministic_fallback: bool = Field(
         default_factory=lambda: (
             os.getenv(
@@ -244,6 +311,10 @@ class GenerationOptions(BaseModel):
             in {"1", "true", "yes", "on"}
         )
     )
+    # "pipeline_first" asks for one module with a function per node, then
+    # compiles it into one Task package per node; "node_first" generates and
+    # validates each node on its own. A non-empty target_flow_ids also
+    # selects the node-first path.
     generation_strategy: PipelineGenerationStrategy = "pipeline_first"
     # How the model returns code: "json" wraps it in a JSON string;
     # "code_block" asks for a ```python block next to a small ```json block.
@@ -258,18 +329,25 @@ class GenerationOptions(BaseModel):
     target_flow_ids: list[str] = Field(default_factory=list)
 
 
+# Body of POST /v1/generate/node-script: generate one step. Without
+# llm_config only the deterministic fallback can produce code.
 class GenerateNodeScriptRequest(BaseModel):
     context: GenerationContext
     options: GenerationOptions = Field(default_factory=GenerationOptions)
     llm_config: LLMConfig | None = None
 
 
+# One file of a generated Task package (main.py, requirements.txt, ...),
+# with its full text.
 class GeneratedFile(BaseModel):
     filename: str
     content: str
     content_type: str = "text/plain"
 
 
+# The runtime contract of a generated package: the contract id and version,
+# the names of the environment variables the platform sets, and the
+# artifacts the step reads and writes.
 class DataContract(BaseModel):
     contract_id: str = "inlumen.generic-node@2"
     version: str = "2"
@@ -281,6 +359,9 @@ class DataContract(BaseModel):
     outputs: list[ExpectedArtifact] = Field(default_factory=list)
 
 
+# The result of validating generated code: the checks that ran, and the
+# errors (status "invalid") and warnings they found. Also the response of
+# POST /v1/validate/node-script.
 class ValidationReport(BaseModel):
     status: ValidationStatus
     checks: list[str] = Field(default_factory=list)
@@ -302,6 +383,11 @@ class GenerationUsage(BaseModel):
     cost_usd: float | None = None
 
     def add(self, usage: "GenerationUsage") -> None:
+        """Add another usage record to this one, in place.
+
+        A token or cost field stays ``None`` until a record that reports it is
+        added, so ``None`` means "never reported", not zero.
+        """
         self.request_count += usage.request_count
         self.usage_reported_count += usage.usage_reported_count
         for field_name in ("prompt_tokens", "completion_tokens", "total_tokens"):
@@ -313,6 +399,10 @@ class GenerationUsage(BaseModel):
             self.cost_usd = (self.cost_usd or 0.0) + usage.cost_usd
 
 
+# One step's generated Task package with its contract and validation report.
+# The generator writes status "current"; the inLUMEN backend marks a stored
+# package "stale" when it no longer matches the step (for example after a
+# code upload). generation_usage is None when no usage is recorded for it.
 class GeneratedArtifact(BaseModel):
     status: Literal["current", "stale"] = "current"
     generator: str = "inlumen-codegen-service"
@@ -324,16 +414,22 @@ class GeneratedArtifact(BaseModel):
     generation_usage: GenerationUsage | None = None
 
 
+# Response of POST /v1/generate/node-script.
 class GenerateNodeScriptResponse(BaseModel):
     flow_id: str
     generated_artifact: GeneratedArtifact
 
 
+# Body of POST /v1/validate/node-script: check given files against the
+# step's context without generating anything.
 class ValidateNodeScriptRequest(BaseModel):
     context: GenerationContext
     files: list[GeneratedFile]
 
 
+# The whole pipeline as input to generation (built by
+# context.pipeline_context). design is passed on to the model in the
+# pipeline plan.
 class PipelineGenerationContext(BaseModel):
     schema_version: str = "inlumen.pipeline-script-generation-context@1"
     pipeline: dict[str, Any] = Field(default_factory=dict)
@@ -342,6 +438,8 @@ class PipelineGenerationContext(BaseModel):
     runtime_constraints: RuntimeConstraints = Field(default_factory=RuntimeConstraints)
 
 
+# Body of POST /v1/generate/pipeline-scripts and of .../runs (as a job);
+# also what run.generate builds.
 class GeneratePipelineScriptsRequest(BaseModel):
     context: PipelineGenerationContext
     options: GenerationOptions = Field(default_factory=GenerationOptions)
@@ -352,6 +450,10 @@ class GeneratePipelineScriptsRequest(BaseModel):
     reusable_nodes: list[dict[str, Any]] = Field(default_factory=list)
 
 
+# Body of POST /v1/generate/pipeline-scripts/runs/{run_id}/resume. flow_id
+# is the step to restart from (default: the step that failed). The other
+# fields, when set, replace those of the original request; without
+# repair_attempts the service allows at least 4.
 class ResumePipelineGenerationRunRequest(BaseModel):
     flow_id: str | None = None
     repair_attempts: int | None = Field(default=None, ge=0, le=6)
@@ -359,6 +461,7 @@ class ResumePipelineGenerationRunRequest(BaseModel):
     llm_config: LLMConfig | None = None
 
 
+# The artifacts that travel along one graph edge.
 class EdgeDataContract(BaseModel):
     connection_id: str = ""
     source_port: str = ""
@@ -368,11 +471,14 @@ class EdgeDataContract(BaseModel):
     outputs: list[ExpectedArtifact] = Field(default_factory=list)
 
 
+# One step's package in a pipeline response.
 class PipelineGeneratedNode(BaseModel):
     flow_id: str
     generated_artifact: GeneratedArtifact
 
 
+# Progress of one step in a pipeline run: its stage, how many attempts it
+# took, the files it received and wrote, and its validation report.
 class PipelineGenerationRunStep(BaseModel):
     flow_id: str
     status: Literal["pending", "running", "valid", "invalid", "failed", "skipped"] = (
@@ -385,6 +491,11 @@ class PipelineGenerationRunStep(BaseModel):
     validation_report: ValidationReport | None = None
 
 
+# The live record of one pipeline generation run, which the generator passes
+# to the progress callback (generator.emit_pipeline_progress). mode names the
+# generation path (for example "pipeline_first_single_script");
+# stage_timings_ms holds the durations of some named stages;
+# progress_revision grows by one with every progress report.
 class PipelineGenerationRun(BaseModel):
     run_id: str
     status: Literal["running", "valid", "invalid", "failed", "cancelled"] = "running"
@@ -400,6 +511,9 @@ class PipelineGenerationRun(BaseModel):
     progress_revision: int = 0
 
 
+# The result of a pipeline generation: one package per step, the edge
+# contracts, and the validation of the pipeline as a whole
+# (integration_validation).
 class GeneratePipelineScriptsResponse(BaseModel):
     nodes: list[PipelineGeneratedNode]
     edges: list[EdgeDataContract] = Field(default_factory=list)
@@ -407,6 +521,11 @@ class GeneratePipelineScriptsResponse(BaseModel):
     generation_run: PipelineGenerationRun | None = None
 
 
+# A generation job of the codegen service as its run endpoints return it:
+# status, timestamps (ISO 8601 text), durations in milliseconds, and the
+# result once the job has finished. timing_interrupted is set when a
+# service restart found the job queued or running and marked it failed; its
+# durations are then unknown.
 class PipelineGenerationJobResponse(BaseModel):
     run_id: str
     status: GenerationJobStatus
@@ -424,6 +543,11 @@ class PipelineGenerationJobResponse(BaseModel):
     timing_interrupted: bool = False
 
 
+# Body of POST /v1/validate/deployment-bundle: check, and optionally run, a
+# deployment bundle (Argo and Dagster targets). files are the bundle's files;
+# the service passes them and the other fields on to
+# validate_deployment_bundle_files in codegen/app/deployment_validation.py
+# (see there for mode and targets). runtime_secrets are kept out of repr.
 class DeploymentBundleValidationRequest(BaseModel):
     execution_id: str | None = Field(default=None, min_length=1, max_length=160)
     files: list[dict[str, Any]]
