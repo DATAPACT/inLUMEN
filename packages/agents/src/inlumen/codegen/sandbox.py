@@ -8,7 +8,8 @@ accepts the code. The module
   an input manifest (``write_sample_inputs``);
 - builds or reuses a Docker image with the step's Python requirements
   installed (``_cached_dependency_image``);
-- runs the code in a container without network access (a whole pipeline may
+- runs the code in a container as a non-root user (``sandbox_user``), with a
+  read-only root, no capabilities and no network access (a whole pipeline may
   get network access when the plan allows it);
 - checks the output files against the declared outputs
   (``validate_output_manifest``, ``validate_output_shape``).
@@ -82,6 +83,34 @@ _ACTIVE_SANDBOX_CONTAINERS: dict[str, set[str]] = {}
 _CANCELLED_SANDBOX_RUNS: set[str] = set()
 _SANDBOX_LOCK = threading.RLock()
 _STANDARD_SANDBOX_PROFILE = RESOURCE_PROFILES["standard"]
+SANDBOX_USER_ENV = "CODEGEN_SANDBOX_USER"
+# The user of the containers that run generated code when the service runs as
+# root. It is the user of the deployment validation containers
+# (codegen/app/deployment_validation.py).
+FALLBACK_SANDBOX_USER = (65532, 65532)
+
+# Limits and writable locations of the containers that run generated code.
+# They must match the execution container of a deployment run in
+# codegen/app/deployment_validation.py (_isolated_dagster_execution and
+# _isolated_runtime_environment), so that validation is not stricter than
+# execution. Change both places together.
+SANDBOX_PIDS_LIMIT = 256
+SANDBOX_TMPFS = {"/tmp": "rw,noexec,nosuid,size=256m,mode=1777"}
+# A disk-backed writable folder of the run's workspace, mounted at this path.
+# The root is read-only and the user may have no home directory in the image,
+# so the home directory, caches and temporary files live here, not in the
+# memory-backed /tmp.
+SANDBOX_RUNTIME_MOUNT = "/runtime"
+SANDBOX_RUNTIME_DIRECTORIES = ("home", "cache", "tmp", "huggingface")
+SANDBOX_HOME_ENVIRONMENT = {
+    "HOME": "/runtime/home",
+    "XDG_CACHE_HOME": "/runtime/cache",
+    "TMPDIR": "/runtime/tmp",
+    "HF_HOME": "/runtime/huggingface",
+    "HF_HUB_CACHE": "/runtime/huggingface/hub",
+}
+# Host folder, inside the run's workspace, that is mounted at SANDBOX_RUNTIME_MOUNT.
+_SANDBOX_RUNTIME_DIRNAME = ".sandbox-runtime"
 
 
 def log_tail(logs: bytes, limit: int) -> str:
@@ -113,6 +142,98 @@ def thread_limit_environment(cpus: float) -> dict[str, str]:
             "NUMEXPR_NUM_THREADS",
             "VECLIB_MAXIMUM_THREADS",
         )
+    }
+
+
+def sandbox_user() -> tuple[int, int]:
+    """The numeric user and group id that run generated code in containers.
+
+    A service that is not root runs the containers as its own user and group,
+    so it owns the files they write in the bind-mounted workspace: it can read
+    them back and remove the workspace afterwards. If that group is 0, the
+    user id is used as group id instead. A service that runs as root uses
+    ``FALLBACK_SANDBOX_USER`` (65532:65532) and hands the workspace to that
+    user before each run (``_hand_workspace_to``).
+
+    ``$CODEGEN_SANDBOX_USER`` (``uid:gid``, numbers, neither 0) sets the
+    user. A service that is not root accepts only its own uid there, because
+    it could not remove files owned by another user. Raises
+    ``SandboxUnavailable`` for any other value; the callers turn this into an
+    invalid validation report before any container starts.
+    """
+    service_uid = os.geteuid() if hasattr(os, "geteuid") else None
+    raw = os.getenv(SANDBOX_USER_ENV, "").strip()
+    if raw:
+        match = re.fullmatch(r"(\d+):(\d+)", raw)
+        if match is None or int(match.group(1)) == 0 or int(match.group(2)) == 0:
+            raise SandboxUnavailable(
+                f"{SANDBOX_USER_ENV} must be 'uid:gid' with numeric ids, neither "
+                f"of them 0; got {raw!r}."
+            )
+        uid, gid = int(match.group(1)), int(match.group(2))
+        if service_uid not in (None, 0, uid):
+            raise SandboxUnavailable(
+                f"{SANDBOX_USER_ENV}={raw} differs from the service user "
+                f"{service_uid}; the service could not remove the files the "
+                "sandbox writes. Leave it unset, or run the service as root."
+            )
+        return uid, gid
+    if service_uid:
+        return service_uid, os.getegid() or service_uid
+    # Root, or a platform without user ids (Windows).
+    return FALLBACK_SANDBOX_USER
+
+
+def _sandbox_user_or_report(checks: list[str]) -> tuple[tuple[int, int] | None, ValidationReport | None]:
+    """``sandbox_user()``, or an invalid report that names the bad setting."""
+    try:
+        return sandbox_user(), None
+    except SandboxUnavailable as exc:
+        return None, ValidationReport(
+            status="invalid",
+            checks=checks,
+            errors=[f"Sandbox configuration error: {exc}"],
+        )
+
+
+def _prepare_sandbox_runtime(workspace: Path) -> Path:
+    """Create the folders mounted at ``SANDBOX_RUNTIME_MOUNT`` and return their root."""
+    root = workspace / _SANDBOX_RUNTIME_DIRNAME
+    for name in SANDBOX_RUNTIME_DIRECTORIES:
+        (root / name).mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _hand_workspace_to(workspace: Path, user: tuple[int, int]) -> None:
+    """Make ``user`` the owner of every entry of ``workspace``, if the service is root.
+
+    The container user must read the mounted inputs and write the mounted
+    output folders. A service that is not root runs containers as itself
+    (``sandbox_user``) and owns the workspace already, so nothing changes.
+    Links are not followed.
+    """
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    uid, gid = user
+    os.chown(workspace, uid, gid, follow_symlinks=False)
+    for parent, directories, files in os.walk(workspace, followlinks=False):
+        for name in directories + files:
+            os.chown(os.path.join(parent, name), uid, gid, follow_symlinks=False)
+
+
+def _execution_container_options(user: tuple[int, int]) -> dict[str, Any]:
+    """Docker options shared by the containers that run generated code.
+
+    Network, memory and CPU limits differ between a single step and a whole
+    pipeline and are set by the callers, as are the mounts.
+    """
+    return {
+        "user": f"{user[0]}:{user[1]}",
+        "read_only": True,
+        "cap_drop": ["ALL"],
+        "security_opt": ["no-new-privileges"],
+        "pids_limit": SANDBOX_PIDS_LIMIT,
+        "tmpfs": dict(SANDBOX_TMPFS),
     }
 
 
@@ -148,6 +269,8 @@ class DockerSandbox:
 
     ``workdir`` holds the per-run workspaces (default: $CODEGEN_VALIDATION_WORKDIR
     or /tmp/inlumen-codegen-workspaces); it must be visible to the daemon.
+    Generated code runs as the user given by ``sandbox_user()``: the user of
+    this process when it is not root.
     """
 
     workdir: str | None = None
@@ -1019,6 +1142,9 @@ def validate_pipeline_program_with_docker(
                 f"Docker execution validation skipped; set {DOCKER_VALIDATION_ENV}=true."
             ],
         )
+    user, refused = _sandbox_user_or_report(checks)
+    if refused is not None:
+        return refused
 
     errors: list[str] = []
     warnings: list[str] = []
@@ -1060,21 +1186,20 @@ def validate_pipeline_program_with_docker(
             if stage_callback is not None:
                 stage_callback("sandbox_execution")
             _raise_if_sandbox_cancelled(run_id)
+            runtime_dir = _prepare_sandbox_runtime(workspace)
+            _hand_workspace_to(workspace, user)
             run_options = {
                 "command": ["python", "/inlumen/pipeline.py"],
                 "detach": True,
                 "remove": False,
                 "network_disabled": not network_allowed,
-                "read_only": True,
-                "cap_drop": ["ALL"],
-                "security_opt": ["no-new-privileges"],
-                "pids_limit": 128,
+                **_execution_container_options(user),
                 "mem_limit": _STANDARD_SANDBOX_PROFILE.memory_bytes,
                 "nano_cpus": int(
                     _STANDARD_SANDBOX_PROFILE.cpu * 1_000_000_000
                 ),
-                "tmpfs": {"/tmp": "rw,noexec,nosuid,size=128m"},
                 "environment": {
+                    **SANDBOX_HOME_ENVIRONMENT,
                     "INLUMEN_FLOW_ID": "pipeline",
                     "INLUMEN_INPUT_MANIFEST": ("/inlumen/inputs/input_manifest.json"),
                     "INLUMEN_OUTPUT_DIR": "/inlumen/outputs",
@@ -1101,6 +1226,10 @@ def validate_pipeline_program_with_docker(
                     str(context_path): {
                         "bind": "/inlumen/context.json",
                         "mode": "ro",
+                    },
+                    str(runtime_dir): {
+                        "bind": SANDBOX_RUNTIME_MOUNT,
+                        "mode": "rw",
                     },
                 },
                 "stdout": True,
@@ -1349,6 +1478,11 @@ def _cached_dependency_image(
                 _STANDARD_SANDBOX_PROFILE.cpu * 1_000_000_000
             ),
             pids_limit=256,
+            # pip needs the network, and it writes into the image's root
+            # filesystem as root: the container is committed as the new image,
+            # and a commit keeps only changes to that filesystem, so the root
+            # cannot be read-only. No capabilities are needed for this.
+            cap_drop=["ALL"],
             security_opt=["no-new-privileges"],
         )
         _register_sandbox_container(run_id, container)
@@ -1424,6 +1558,9 @@ def run_docker_validation(
     ``validate_output_manifest`` checks them against ``expected_outputs``.
     ``checks`` is extended in place.
     """
+    user, refused = _sandbox_user_or_report(checks)
+    if refused is not None:
+        return refused
     errors: list[str] = []
     warnings: list[str] = []
     base_image = "python:3.11-slim"
@@ -1480,6 +1617,7 @@ def run_docker_validation(
             if str(key).strip() and str(key) != "model_plan"
         }
         runtime_environment = {
+            **SANDBOX_HOME_ENVIRONMENT,
             "PIPELINE_INPUT_DIR": "/inlumen/inputs",
             "PIPELINE_OUTPUT_DIR": "/inlumen/outputs",
             "INLUMEN_FLOW_ID": flow_id,
@@ -1513,12 +1651,18 @@ def run_docker_validation(
                 and not key.startswith(("PIPELINE_", "INLUMEN_"))
             ):
                 runtime_environment[key] = str(value)
+        runtime_dir = _prepare_sandbox_runtime(workspace)
+        _hand_workspace_to(workspace, user)
         container = client.containers.run(
             image.id,
             command=["python", "/app/main.py"],
+            # A relative path written by the step lands in its writable work
+            # folder, as in a pipeline run, which changes into its work folder.
+            working_dir="/inlumen/runtime",
             detach=True,
             remove=False,
             network_disabled=True,
+            **_execution_container_options(user),
             mem_limit="512m",
             nano_cpus=1_000_000_000,
             environment=runtime_environment,
@@ -1528,6 +1672,7 @@ def run_docker_validation(
                 str(outputs_dir): {"bind": "/inlumen/outputs", "mode": "rw"},
                 str(context_path): {"bind": "/inlumen/context.json", "mode": "ro"},
                 str(work_dir): {"bind": "/inlumen/runtime", "mode": "rw"},
+                str(runtime_dir): {"bind": SANDBOX_RUNTIME_MOUNT, "mode": "rw"},
             },
             stdout=True,
             stderr=True,

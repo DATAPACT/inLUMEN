@@ -26,6 +26,20 @@ Changes since `v1.0.0-beta.6` (27 November 2026).
 
 ### Changed
 
+- `DockerSandbox`: generated code no longer runs as root. The containers that
+  run it use the user and group of the calling process, or 65532:65532 when
+  that process is root (then it hands the workspace to that user first);
+  `CODEGEN_SANDBOX_USER=uid:gid` sets another user (neither id may be 0). A
+  bad value gives an invalid validation report. Both containers that run
+  generated code (one step, or a whole pipeline) now have a read-only root,
+  no capabilities, `no-new-privileges`, at most 256 processes and a 256 MB
+  `/tmp`, as the deployment execution container has. `HOME`,
+  `XDG_CACHE_HOME`, `TMPDIR`, `HF_HOME` and `HF_HUB_CACHE` point into a
+  disk-backed folder of the run's workspace mounted at `/runtime`. A step
+  runs in its work folder `/inlumen/runtime`. The single-step container had
+  none of these limits before; the pipeline container had 128 processes and
+  a 128 MB `/tmp`. The container that installs requirements keeps its
+  network and now drops all capabilities.
 - The design agent answers an edit that is not valid on its own without a
   repair round, and undoes a turn whose changes were all flagged as not valid
   alone (#217, #231). The tool results of such an edit end with a note, which
