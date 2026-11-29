@@ -24,6 +24,7 @@ from flask import Blueprint, g, jsonify, make_response, request
 
 from auth.auth_middleware import is_auth_enabled, validate_keycloak_bearer_token
 from async_runtime import run_async
+from flask_setup import log_exception
 from export.deployment_artifacts import (
     DeploymentArtifactValidationError,
     build_argo_workflow_yaml,
@@ -420,7 +421,8 @@ def api_auth_required(route_handler):
     """Route decorator for the public API; OPTIONS requests pass without checks.
 
     With AUTH_ENABLED it validates the Keycloak token, resolves the workspace
-    from the workspace header (404 if not a member, 503 if the store fails) and
+    from the workspace header (404 if not a member, 503 with fixed text and the
+    request id if the store fails; the cause is logged) and
     checks the role with auth.permissions (403). Without it the Bearer token
     must equal API_AUTH_TOKEN (401 missing, 403 wrong, 500 if unset) and the
     local principal is used. Sets ``g.inlumen_principal``.
@@ -446,7 +448,14 @@ def api_auth_required(route_handler):
             except WorkspaceAccessDenied:
                 return _error_response(404, "not_found", "Workspace was not found")
             except WorkspaceStoreError as exc:
-                return _error_response(503, "workspace_unavailable", str(exc))
+                # As in flask_setup: the exception text goes to the log only.
+                request_id = log_exception(exc, 503)
+                return _error_response(
+                    503,
+                    "workspace_unavailable",
+                    "The workspace database is unavailable",
+                    {"request_id": request_id},
+                )
             except Exception:
                 return _error_response(
                     503,
