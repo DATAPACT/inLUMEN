@@ -69,6 +69,32 @@ def test_a_bucket_that_stays_is_reported(fake):
     assert minio_access.remove_bucket("inlumen-node-1") is False
 
 
+def _s3_error(code):
+    from minio.error import S3Error
+    return S3Error(code, "message", "/inlumen-node-1", "request", "host", None, bucket_name="inlumen-node-1")
+
+
+class VanishingMinio(FakeMinio):
+    """The bucket is removed by someone else after bucket_exists answered True."""
+
+    def __init__(self, code):
+        super().__init__({"inlumen-node-1": ["a.csv"]})
+        self.code = code
+
+    def remove_bucket(self, name):
+        raise _s3_error(self.code)
+
+
+def test_a_bucket_that_disappears_during_the_removal_counts_as_removed(fake):
+    fake(VanishingMinio("NoSuchBucket"))
+    assert minio_access.remove_bucket("inlumen-node-1") is True
+
+
+def test_another_storage_error_during_the_removal_is_reported(fake):
+    fake(VanishingMinio("AccessDenied"))
+    assert minio_access.remove_bucket("inlumen-node-1") is False
+
+
 @pytest.fixture
 def local_mode():
     with patch.dict(os.environ, {"AUTH_ENABLED": "false", "APP_ENV": "development"}):

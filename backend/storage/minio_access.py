@@ -58,8 +58,8 @@ def remove_bucket(bucket_name):
         Remove every object of the bucket, nested ones included, then the bucket.
 
         Returns True when the bucket is gone afterwards (also when it did not
-        exist) and False when it could not be removed. Errors are logged, not
-        raised.
+        exist, or disappeared during the removal: NoSuchBucket) and False when
+        it could not be removed. Errors are logged, not raised.
     '''
     global client
     try:
@@ -77,6 +77,12 @@ def remove_bucket(bucket_name):
         client.remove_bucket(bucket_name)
         LOGGER.info("[minio_access.py] Bucket '%s' has been deleted, along with its content.", bucket_name)
         return True
+    except S3Error as e:
+        if e.code == "NoSuchBucket":
+            # Removed by another request after bucket_exists: the bucket is gone.
+            return True
+        LOGGER.error("[minio_access.py] Bucket '%s' could not be removed: %s", bucket_name, mask_credentials(str(e)))
+        return False
     except Exception as e:
         LOGGER.error("[minio_access.py] Bucket '%s' could not be removed: %s", bucket_name, mask_credentials(str(e)))
         return False
