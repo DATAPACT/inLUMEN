@@ -1,3 +1,9 @@
+/**
+ * React Flow node renderer for pipeline components: header, description, port handles and,
+ * in advanced mode, port lists and validation counts.
+ * Display only: it reads validation results and display mode from PortDisplayContext and
+ * does not validate, call the API or change node data.
+ */
 import React, { useContext } from 'react';
 import { Handle, Position } from 'reactflow';
 import { cn } from '@/lib/utils';
@@ -117,6 +123,10 @@ const PortList = ({
   </div>
 );
 
+/**
+ * Card for one pipeline node, with one handle per input and output port. Untyped output ports
+ * show the type inferred from the node's files or artifact contract.
+ */
 export const CustomNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const display = useContext(PortDisplayContext);
   const validationIssues = display.validationByNode[id] || [];
@@ -267,6 +277,7 @@ export const CustomNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   );
 };
 
+/** Node type map for React Flow; every pipeline node uses type "custom". */
 export const nodeTypes = {
   custom: CustomNode,
 };

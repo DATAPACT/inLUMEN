@@ -6,10 +6,13 @@
  * A port type is a kind, optionally followed by [] for a collection:
  * table, table[], json, any, any[]. "bundle" (mixed members) and "directory"
  * (undeclared members) describe directories that one kind cannot summarise.
+ * Pure functions: no network calls, no storage, no rendering.
  */
 import spec from './portTypes.generated.json';
 
+/** Parsed port type: the kind and whether it is a collection (`[]`). */
 export type PortType = { kind: string; many: boolean };
+/** Result of grading one connection; "error" blocks a run, "warning" only informs. */
 export type PortIssue = {
   severity: 'error' | 'warning';
   code: 'incompatible-port-kinds' | 'collection-into-single' | 'single-into-collection' | 'unchecked-bundle';
@@ -31,15 +34,20 @@ const WILDCARDS = new Set<string>(spec.wildcards);
 const OPAQUE_KINDS = new Set<string>(spec.opaque_kinds);
 const EXTENSION_KINDS: Record<string, string> = spec.extension_kinds;
 
+/** Source parameter that decides how several files are published. */
 export const FILES_AS_PARAMETER = 'files_as';
+/** Default: all files leave the Source as one collection on its first output port. */
 export const FILES_AS_COLLECTION = 'collection';
+/** Each file leaves the Source on its own output port (ids from filePortIds). */
 export const FILES_AS_SEPARATE = 'separate';
+/** Allowed values of the files_as parameter. */
 export type FilesAs = typeof FILES_AS_COLLECTION | typeof FILES_AS_SEPARATE;
 
 const NON_DATA_FILENAMES = new Set([
   'main.py', 'requirements.txt', 'node-manifest.json', 'validation-report.json', 'inlumen.task.json',
 ]);
 
+/** Parses text such as "table[]"; case-insensitive, and wildcards ("", "*", "unknown") become "any". */
 export const parsePortType = (value: unknown): PortType => {
   const text = String(value ?? '').trim().toLowerCase();
   const many = text.endsWith('[]');
@@ -47,10 +55,12 @@ export const parsePortType = (value: unknown): PortType => {
   return { kind: WILDCARDS.has(kind) ? 'any' : kind, many };
 };
 
+/** Inverse of parsePortType: kind, plus "[]" for a collection. */
 export const formatPortType = (type: PortType) => (type.many ? `${type.kind}[]` : type.kind);
 
 const baseName = (path: string) => path.split('/').pop() || '';
 
+/** Kind for a file name, from its extension; "binary" when the extension is unknown or missing. */
 export const kindForFilename = (filename: unknown) => {
   const name = baseName(String(filename ?? ''));
   const dot = name.lastIndexOf('.');
@@ -66,6 +76,7 @@ const itemKind = (item: ArtifactLike) => {
   return guessed;
 };
 
+/** Type of a directory with members of the given kinds: "kind[]" for one kind, "bundle" for several, "directory" for none. */
 export const collectionType = (kinds: Iterable<string>) => {
   const distinct = new Set([...kinds].filter(Boolean));
   if (distinct.size === 0) return 'directory';
@@ -73,6 +84,7 @@ export const collectionType = (kinds: Iterable<string>) => {
   return 'bundle';
 };
 
+/** Port type of one artifact declaration; directories become a collection, bundle or directory type. */
 export const artifactPortType = (artifact: ArtifactLike): string => {
   const isDirectory = artifact.representation === 'directory' || artifact.kind === 'directory';
   if (!isDirectory) return itemKind(artifact);
@@ -106,6 +118,7 @@ export const filePortIds = (filenames: string[]) => {
   });
 };
 
+/** Reads files_as from a node's parameters; anything other than "separate" means "collection". */
 export const filesAs = (parameters: unknown): FilesAs => {
   const value = parameters && typeof parameters === 'object'
     ? String((parameters as Record<string, unknown>)[FILES_AS_PARAMETER] ?? '').trim().toLowerCase()
@@ -113,6 +126,10 @@ export const filesAs = (parameters: unknown): FilesAs => {
   return value === FILES_AS_SEPARATE ? FILES_AS_SEPARATE : FILES_AS_COLLECTION;
 };
 
+/**
+ * Output types of a Source from its data file names. In "separate" mode only ports whose ids
+ * match filePortIds are typed; otherwise the first port carries the single file or the collection.
+ */
 export const sourceOutputTypes = (filenames: string[], mode: FilesAs, portIds: string[]) => {
   const types: Record<string, string> = {};
   if (filenames.length === 0 || portIds.length === 0) return types;
@@ -129,6 +146,10 @@ export const sourceOutputTypes = (filenames: string[], mode: FilesAs, portIds: s
   return types;
 };
 
+/**
+ * Output types from artifact declarations. A single declaration without a port goes to the
+ * first port; otherwise each declaration is matched to a port by its `port` or `name`.
+ */
 export const declaredOutputTypes = (declarations: ArtifactLike[], portIds: string[]) => {
   const types: Record<string, string> = {};
   if (declarations.length === 0 || portIds.length === 0) return types;
@@ -163,6 +184,10 @@ export const dataFilenames = (files: unknown) => (Array.isArray(files) ? files :
   return base && !NON_DATA_FILENAMES.has(base) && !base.endsWith('.py') ? [base] : [];
 });
 
+/**
+ * Output artifact declarations of a node. Looks in the implementation, then the parameters
+ * (JSON strings are parsed), then generated_artifact.data_contract.outputs.
+ */
 export const artifactDeclarations = (data: Record<string, unknown>): ArtifactLike[] => {
   const parameters = record(data.param ?? data.parameters ?? data.param_json);
   const implementation = record(data.implementation);

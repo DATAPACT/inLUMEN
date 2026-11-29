@@ -1,8 +1,8 @@
-import React, { act } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installTestStorage } from '@/test-utils/storage';
-import { Tutorial, TutorialHelpEntry } from './Tutorial';
+import { Tutorial, TutorialHelpEntry } from '@/components/tutorial/Tutorial';
 import { TOUR_STEPS, type TourStep } from './tourSteps';
 import {
   TOUR_SEEN_KEY,

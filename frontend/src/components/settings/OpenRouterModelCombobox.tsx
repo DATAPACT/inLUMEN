@@ -1,3 +1,8 @@
+/**
+ * Combobox for picking an OpenRouter model ID, with price, context length and
+ * tool support of the chosen model. The model list comes from props; this
+ * component does not fetch it.
+ */
 import React from "react";
 import {
   ArrowDownToLine,
@@ -63,6 +68,11 @@ const ModelPrice = ({
   </div>
 );
 
+/**
+ * Searchable model picker. Cerebras models are listed first; a typed ID that
+ * matches no model can be used as is (then `onChange` gets no model object).
+ * Prices shown are OpenRouter list prices per million tokens.
+ */
 export function OpenRouterModelCombobox({
   value,
   models,

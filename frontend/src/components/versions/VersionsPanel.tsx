@@ -1,4 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+/**
+ * Side panel that lists the pipeline versions (Main and saved snapshots) and
+ * offers restore, set-as-Main and delete. It loads and deletes versions through
+ * flowPersistence; restoring and setting Main are left to the parent callbacks.
+ */
+import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, GitBranch, History, RefreshCw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -25,6 +30,11 @@ const formatDate = (value?: string | null) => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 };
 
+/**
+ * Version list. Reloads when `refreshKey` changes. Clicking a card asks the
+ * parent to restore that version. Delete asks with window.confirm, then calls
+ * the API, then `onVersionDeleted`, then reloads the list. Main cannot be deleted.
+ */
 export const VersionsPanel = ({
   className,
   refreshKey = 0,

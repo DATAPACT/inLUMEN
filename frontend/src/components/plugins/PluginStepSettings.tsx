@@ -1,3 +1,9 @@
+/**
+ * Step settings for a pipeline step backed by a plugin, built from the plugin
+ * manifest. Parameter and secret state live in the parent and arrive as props;
+ * this component reports changes through callbacks and does not save them.
+ * Its only API call is the endpoint check.
+ */
 import { useState } from 'react';
 import { Activity, Eye, EyeOff, Puzzle } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -26,6 +32,11 @@ const displayValue = (value: unknown) =>
 
 const fieldId = (name: string) => `plugin-parameter-${name}`;
 
+/**
+ * Settings form for a plugin step: operation, output mode, parameters and secrets.
+ * Shows an alert when the step's plugin is not installed. "Check endpoint" calls
+ * the plugin API; secret values are kept in `secretDrafts` and committed on blur.
+ */
 export function PluginStepSettings({
   manifest,
   missingPluginId,

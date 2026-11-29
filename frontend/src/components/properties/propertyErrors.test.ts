@@ -26,4 +26,12 @@ describe("property panel error messages", () => {
       description: "Could not remove secret API_KEY (500). The value may still be stored for this step.",
     });
   });
+
+  it("keeps a request reference last, without a full stop after the bracket", () => {
+    reportSecretRemovalError(new Error("Could not remove the secret. (Reference: 01234567)"));
+    expect(toast.error).toHaveBeenLastCalledWith("Could not remove a stored secret", {
+      id: "node-secret-removal",
+      description: "Could not remove the secret. (Reference: 01234567) The value may still be stored for this step.",
+    });
+  });
 });

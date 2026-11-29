@@ -1,3 +1,8 @@
+/**
+ * Viewer for a JSON run output: compact and tree views with search, a table view
+ * for arrays of records, and paged raw text. The value comes from props; this
+ * module makes no API calls. It writes only the chosen view mode to localStorage.
+ */
 import {
   createContext,
   useCallback,
@@ -45,6 +50,7 @@ const RAW_PAGE_CHARS = 256 * 1024;
 const DEFAULT_DEPTH = 2;
 const VIEW_MODE_KEY = 'inlumen-run-output-json-view';
 
+/** The JSON view modes. The last chosen mode is kept in localStorage. */
 export type JsonViewMode = 'compact' | 'tree' | 'table' | 'raw';
 const VIEW_MODES: { mode: JsonViewMode; label: string }[] = [
   { mode: 'compact', label: 'Compact' },
@@ -215,6 +221,11 @@ const Row = ({ path, value, children }: { path: JsonSegment[]; value: unknown; c
   </div>
 );
 
+/**
+ * Collapsible tree for one JSON value. Nodes open to the context's default depth
+ * (2 outside a JsonOutputView) and nodes whose subtree matches the query open too.
+ * Shows at most 200 children per node, with a button for more.
+ */
 export const JsonTree = ({
   value,
   name,
@@ -381,6 +392,10 @@ const RawJson = ({
   );
 };
 
+/**
+ * Full JSON output viewer with a mode switch. The table mode is offered only when
+ * the value contains an array of records and shows at most 1000 rows.
+ */
 export const JsonOutputView = ({
   value,
   rawPageChars = RAW_PAGE_CHARS,

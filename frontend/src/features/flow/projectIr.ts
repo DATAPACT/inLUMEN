@@ -1,3 +1,8 @@
+/**
+ * Project JSON (intermediate representation, schema "inlumen.project@2"): conversion between the
+ * editor graph and the portable document used for export and import.
+ * Pure functions: does not read or write files, does not call the API and does not render.
+ */
 import type { Edge, Node } from "reactflow";
 
 import {
@@ -16,20 +21,24 @@ import {
   type SubpipelineReference,
 } from "@/features/flow/subpipeline";
 
+/** Schema version written to and required from Project JSON documents. */
 export const PROJECT_IR_SCHEMA_VERSION = "inlumen.project@2" as const;
 
+/** Template a node was created from. Unknown templates get an id "custom.<slug>". */
 export type TemplateReference = {
   id: string;
   name: string;
   version?: number;
 };
 
+/** Edge between an output port (`from`) and an input port (`to`). */
 export type PipelineIrConnection = {
   id: string;
   from: { node: string; port: string };
   to: { node: string; port: string };
 };
 
+/** One node in the IR. `sample_data` holds the node's file references; `implementation` is set only for Tasks. */
 export type PipelineIrNode = {
   id: string;
   kind: StepType;
@@ -49,11 +58,13 @@ export type PipelineIrNode = {
   };
 };
 
+/** Nodes and connections of one pipeline in IR form. */
 export type PipelineIr = {
   nodes: PipelineIrNode[];
   connections: PipelineIrConnection[];
 };
 
+/** Complete Project JSON document, with project metadata and export time (ISO 8601). */
 export type ProjectDocument = {
   schema_version: typeof PROJECT_IR_SCHEMA_VERSION;
   project: {
@@ -133,6 +144,7 @@ const graphToPipelineIr = (graph: NormalizedGraph): PipelineIr => ({
   })),
 });
 
+/** Builds a Project JSON document from a graph. `exported_at` is the current time; the name defaults to "inLUMEN Project". */
 export const createProjectDocument = (
   graph: NormalizedGraph,
   metadata: { name?: string; description?: string } = {},
@@ -180,6 +192,10 @@ const pipelineIrToGraphData = (pipeline: PipelineIr): { nodes: Node[]; edges: Ed
   return { nodes, edges };
 };
 
+/**
+ * Reads a Project JSON document into an editor graph. Also accepts older documents without a schema
+ * version (raw nodes and edges, or a `graph` object). Throws for an unknown schema version or bad structure.
+ */
 export const projectDocumentToGraph = (value: unknown): NormalizedGraph => {
   const candidate = objectValue(value);
   if (candidate.schema_version === PROJECT_IR_SCHEMA_VERSION) {

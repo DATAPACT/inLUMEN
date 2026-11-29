@@ -1,11 +1,13 @@
 import { toast } from "sonner";
+import { errorSentence } from "@/lib/errorReference";
 
 // A save that ends because the user switched workspace is expected; the new
 // workspace loads its own graph, so there is nothing to tell the user.
 const WORKSPACE_CHANGED_MESSAGE = "The workspace changed.";
 
 // Error texts such as "Failed to fetch" have no full stop; add one before more text follows.
-export const asSentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
+// A request reference at the end stays last: "Failed. (Reference: 01234567)".
+export const asSentence = (text: string) => errorSentence(text);
 
 export const reportNodePropertySaveError = (error: unknown) => {
   const message = error instanceof Error ? error.message : String(error);

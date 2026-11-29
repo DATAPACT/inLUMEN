@@ -1,3 +1,8 @@
+/**
+ * Top bar of the editor: logo, active version name, panel toggles and workspace actions.
+ * Presentational only: it does not call the API or store preferences; every action
+ * is a callback from the parent.
+ */
 import React from 'react';
 import { AccountMenu } from '@/components/AccountMenu';
 import { Button } from "@/components/ui/button";
@@ -58,6 +63,11 @@ interface ToolbarProps {
   isDownloadingProvO?: boolean;
 }
 
+/**
+ * Editor top bar. "Clear all" first opens a confirmation dialog and calls `onClearAll`
+ * only when the user confirms. The provenance menu is disabled while a PDF or PROV-O
+ * export is running.
+ */
 export function Toolbar({
   className,
   isLightMode,
