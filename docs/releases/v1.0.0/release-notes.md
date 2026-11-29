@@ -222,9 +222,9 @@ following was **not** verified, for the candidate or for 1.0.0.
   generated-pipeline check and the tour were not checked there.
 - **x86-64 hosts and Windows** were not checked; the tool network isolation
   was checked on Docker Desktop arm64 only, not on Linux.
-- **`inlumen-agents` 1.0.0 is not on PyPI.** Install it from the tag
+- **`inlumen-agents` 1.0.0 was not on PyPI at the time of the release.** It
+  was published there later on the same day, 2026-11-29, built from the tag
   `v1.0.0` (see the [library README](../../../packages/agents/README.md#install)).
-  PyPI has only development builds up to 1.0.0b6.dev6.
 
 **Code scanning:** the API lists 0 open alerts on `main`; pull request #277
 fixed 29 alerts and gives the reason for each of the 20 judged false
