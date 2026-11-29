@@ -1,3 +1,8 @@
+/**
+ * Maps the icon and color names used in node definitions (palette metadata)
+ * to lucide icons and Tailwind classes. Unknown names fall back to defaults.
+ * Does not load node definitions.
+ */
 import React from "react";
 import {
   Brain,
@@ -62,10 +67,12 @@ const COLOR_CLASSES: Record<string, string> = {
   yellow: "bg-yellow-500/20 text-yellow-300 border-yellow-500/30",
 };
 
+/** The icon element for a definition's icon name; unknown names give the Info icon. */
 export const getNodeDefinitionIcon = (iconName: string, className = "w-4 h-4") => {
   const Icon = ICONS[iconName] ?? Info;
   return <Icon className={className} />;
 };
 
+/** Background, text and border classes for a definition's color name; unknown names give gray. */
 export const getNodeDefinitionColorClasses = (colorName: string) =>
   COLOR_CLASSES[colorName] ?? "bg-gray-500/20 text-gray-300 border-gray-500/30";

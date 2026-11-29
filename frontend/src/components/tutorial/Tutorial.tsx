@@ -1,8 +1,13 @@
+/**
+ * Guided tour overlay: dims the page, frames the element of each step and shows a pop-up.
+ * Rendered in a portal on document.body. Does not decide when the tour opens or
+ * store whether it was seen; the parent controls `open` and handles `onClose`.
+ */
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
-import { TOUR_STEPS, type TourStep } from './tourSteps';
-import { findTargetBox, placePopover, type Box, type PopoverSide, type Size } from './tourState';
+import { TOUR_STEPS, type TourStep } from '@/features/tutorial/tourSteps';
+import { findTargetBox, placePopover, type Box, type PopoverSide, type Size } from '@/features/tutorial/tourState';
 
 type TutorialProps = {
   open: boolean;
@@ -32,6 +37,8 @@ const pointerStyle = (side: PopoverSide, offset: number): React.CSSProperties =>
 /**
  * The tour: a dimmed page, a frame around the element of the current step,
  * and a pop-up with the text and Back, Next and Skip.
+ * While open it re-measures the target every 300 ms and on resize/scroll, keeps
+ * keyboard focus in the pop-up (Escape skips), and returns focus on close.
  */
 export function Tutorial({ open, onClose, steps = TOUR_STEPS }: TutorialProps) {
   const [index, setIndex] = useState(0);

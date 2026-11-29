@@ -1,3 +1,9 @@
+/**
+ * Dialog that compares the current graph with an AI-proposed graph before it is applied.
+ * Shows the proposal on a read-only canvas plus a list of added, updated and removed
+ * steps and connections. Does not call the API or change the canvas; apply and
+ * discard are callbacks.
+ */
 import React, { useMemo } from "react";
 import ReactFlow, {
   Background,
@@ -142,6 +148,12 @@ const ChangeSection = ({
   );
 };
 
+/**
+ * Review dialog for a graph proposal. Nodes are matched by id and compared on their
+ * `data` only, so position and selection changes do not count. Closing the dialog
+ * calls `onDiscard`; clicks outside are ignored. Apply is disabled when the proposal
+ * is stale, has no changes, or is being applied.
+ */
 export const GraphChangePreviewDialog = ({
   open,
   baseline,

@@ -1,3 +1,9 @@
+/**
+ * Dialog that lists the outputs of one run by step and previews the selected
+ * file (table, JSON, text, Markdown, image, audio, video, PDF), with paging,
+ * copy and download. Fetches previews and file bytes from the run API itself;
+ * the output list comes from props and is not reloaded here.
+ */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ClipboardCopy, Download, FileText, Loader2 } from 'lucide-react';
 
@@ -126,6 +132,11 @@ const PreviewBody = ({
   }
 };
 
+/**
+ * Run output dialog. On open it selects `initialPath` or the first output; later
+ * changes to `outputs` do not change the selection. Copy reads the whole file
+ * and shows a toast; Download triggers a browser download.
+ */
 export const RunOutputViewer = ({
   open,
   onOpenChange,

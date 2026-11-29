@@ -1,5 +1,6 @@
 import { INLUMEN_API_URL } from '@/config/api';
 import { apiFetch } from '@/lib/apiFetch';
+import { appendErrorReference, splitErrorReference } from '@/lib/errorReference';
 
 export type PluginStepType = 'source' | 'task' | 'destination';
 
@@ -91,7 +92,9 @@ const readJson = async <T>(response: Response, fallback: string): Promise<T> => 
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const details = Array.isArray(payload?.details) ? ` ${payload.details.join('; ')}` : '';
-    throw new Error(`${payload?.error || fallback}${details}`);
+    // The request reference, when there is one, goes after the details.
+    const { message, reference } = splitErrorReference(String(payload?.error || fallback));
+    throw new Error(reference ? appendErrorReference(`${message}${details}`, reference) : `${message}${details}`);
   }
   return payload as T;
 };

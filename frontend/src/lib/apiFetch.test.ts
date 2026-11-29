@@ -294,3 +294,92 @@ describe('request time limits', () => {
     }
   });
 });
+
+describe("withErrorReference", () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    globalThis.fetch = originalFetch;
+  });
+
+  const jsonError = (body: unknown, status = 500, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), {
+      status,
+      statusText: "Internal Server Error",
+      headers: { "Content-Type": "application/json", ...headers },
+    });
+
+  it("adds the first 8 characters of the request id to the error", async () => {
+    const { withErrorReference } = await import("@/lib/apiFetch");
+    const response = await withErrorReference(jsonError({
+      error: "Could not save the pipeline.",
+      code: "internal_error",
+      request_id: "0123456789abcdef0123456789abcdef",
+    }));
+
+    expect(response.status).toBe(500);
+    expect(response.statusText).toBe("Internal Server Error");
+    expect(await response.json()).toEqual({
+      error: "Could not save the pipeline. (Reference: 01234567)",
+      code: "internal_error",
+      request_id: "0123456789abcdef0123456789abcdef",
+    });
+  });
+
+  it("uses the X-Request-ID header when the body has no request id", async () => {
+    const { withErrorReference } = await import("@/lib/apiFetch");
+    const response = await withErrorReference(jsonError(
+      { error: "Service unavailable" },
+      503,
+      { "X-Request-ID": "fedcba9876543210", "Content-Length": "22" },
+    ));
+
+    expect(await response.json()).toEqual({ error: "Service unavailable. (Reference: fedcba98)" });
+    expect(response.headers.get("X-Request-ID")).toBe("fedcba9876543210");
+    expect(response.headers.get("Content-Length")).toBeNull();
+  });
+
+  it("returns validation answers (status below 500) and other answers unchanged", async () => {
+    const { withErrorReference } = await import("@/lib/apiFetch");
+    const ok = new Response(JSON.stringify({ error: "x", request_id: "abc" }), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
+    const text = new Response("Bad gateway", { status: 502, headers: { "X-Request-ID": "abc123" } });
+    const noId = jsonError({ error: "Failed." });
+    const objectError = jsonError({ error: { message: "Failed." }, request_id: "abc123" });
+    const brokenJson = new Response("{", { status: 500, headers: { "Content-Type": "application/json" } });
+    const validation = [400, 404, 409, 422].map((status) => jsonError(
+      { error: "The name is already used.", code: "conflict", request_id: "0123456789" }, status,
+    ));
+
+    for (const response of [ok, text, noId, objectError, brokenJson, ...validation]) {
+      expect(await withErrorReference(response)).toBe(response);
+    }
+  });
+
+  it("does not add the reference twice", async () => {
+    const { withErrorReference } = await import("@/lib/apiFetch");
+    const first = await withErrorReference(jsonError({ error: "Failed.", request_id: "0123456789" }));
+    const second = await withErrorReference(first);
+
+    expect(second).toBe(first);
+    expect((await second.json()).error).toBe("Failed. (Reference: 01234567)");
+  });
+
+  it("shows the reference in the message of a failed apiFetch call", async () => {
+    vi.stubEnv("VITE_AUTH_ENABLED", "false");
+    globalThis.fetch = vi.fn().mockResolvedValue(jsonError(
+      { error: "Run failed.", code: "internal_error", request_id: "a1b2c3d4e5f6" },
+      500,
+      { "X-Request-ID": "a1b2c3d4e5f6" },
+    ));
+    const { apiFetch } = await import("@/lib/apiFetch");
+
+    const response = await apiFetch("https://example.test/api/pipeline-runs");
+    const payload = await response.json();
+
+    expect(response.ok).toBe(false);
+    expect(payload.error).toBe("Run failed. (Reference: a1b2c3d4)");
+  });
+});
