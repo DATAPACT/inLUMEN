@@ -14,10 +14,12 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import type { CanvasMenuSubject } from '@/features/flow/canvasContextMenu';
+import type { CanvasMenuSubject, CanvasMenuTargets } from '@/features/flow/canvasContextMenu';
 
 export type OpenMenu = {
   subject: CanvasMenuSubject;
+  /** What Delete removed when the menu opened; the menu closes when they change. */
+  targets: CanvasMenuTargets;
   /** Place of the menu, relative to the canvas wrapper. */
   x: number;
   y: number;
@@ -30,9 +32,11 @@ type CanvasContextMenuProps = {
   menu: OpenMenu | null;
   onDelete: () => void;
   onClose: () => void;
+  /** Moves the focus when the menu has closed. */
+  onCloseFocus: (returnFocus: HTMLElement | null) => void;
 };
 
-export function CanvasContextMenu({ menu, onDelete, onClose }: CanvasContextMenuProps) {
+export function CanvasContextMenu({ menu, onDelete, onClose, onCloseFocus }: CanvasContextMenuProps) {
   // The last open menu stays in place while the menu closes (fade-out, and
   // the focus return that runs after `menu` is already null).
   const lastMenu = useRef<OpenMenu | null>(null);
@@ -51,15 +55,14 @@ export function CanvasContextMenu({ menu, onDelete, onClose }: CanvasContextMenu
         />
       </DropdownMenuTrigger>
       <DropdownMenuContent
-        // `nokey` keeps ReactFlow's Delete key handler away from the menu.
+        // `nokey`: Delete and Backspace in the menu do not delete the selection.
         className="nokey min-w-40"
         align="start"
         side="bottom"
         sideOffset={2}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          const target = lastMenu.current?.returnFocus;
-          if (target?.isConnected) target.focus();
+          onCloseFocus(lastMenu.current?.returnFocus ?? null);
         }}
       >
         {shown && (

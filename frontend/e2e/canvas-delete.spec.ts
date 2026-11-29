@@ -132,3 +132,18 @@ test('the menu opens from the keyboard, closes with Escape, and leaves the brows
   await expect(canvasNodes(page)).toHaveCount(2);
   expect(deleted).toEqual([]);
 });
+
+test('Delete and Backspace in an open dialog do not remove the selected step behind it', async ({ page }) => {
+  const { deleted } = await openEditor(page);
+  await canvasNodes(page).first().click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.locator('[role="dialog"][data-state="open"]');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button').first().focus();
+  await page.keyboard.press('Delete');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(canvasNodes(page)).toHaveCount(2);
+  expect(deleted).toEqual([]);
+});

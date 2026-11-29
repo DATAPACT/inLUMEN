@@ -4,6 +4,8 @@ import {
   CANVAS_DELETE_KEYS,
   canvasMenuDeleteLabel,
   canvasMenuTargets,
+  canvasMenuTargetsPresent,
+  isCanvasDeleteKey,
   isContextMenuKey,
 } from './canvasContextMenu';
 
@@ -63,5 +65,57 @@ describe('canvas menu keys', () => {
 
   it('deletes with both Delete and Backspace', () => {
     expect(CANVAS_DELETE_KEYS).toEqual(['Backspace', 'Delete']);
+  });
+});
+
+describe('canvas delete key', () => {
+  const page = () => {
+    document.body.innerHTML = `
+      <div id="canvas"><div class="react-flow__renderer"><div class="react-flow__node" tabindex="0"><input id="inner"></div></div>
+        <button id="toolbar">Save</button></div>
+      <div role="dialog"><button id="ok">OK</button><select id="choice"></select></div>`;
+    return document.getElementById('canvas');
+  };
+  const key = (key: string, target: Element, extra: Partial<KeyboardEvent> = {}) =>
+    ({ key, target, altKey: false, ctrlKey: false, metaKey: false, ...extra });
+  const byId = (id: string) => document.getElementById(id)!;
+
+  it('deletes from a step of the canvas and with nothing focused', () => {
+    const canvas = page();
+    const node = document.querySelector('.react-flow__node')!;
+    expect(isCanvasDeleteKey(key('Delete', node), canvas)).toBe(true);
+    expect(isCanvasDeleteKey(key('Backspace', node), canvas)).toBe(true);
+    expect(isCanvasDeleteKey(key('Delete', document.body), canvas)).toBe(true);
+  });
+
+  it('never deletes from a dialog, a select, the toolbar or a text field', () => {
+    const canvas = page();
+    for (const id of ['ok', 'choice', 'toolbar', 'inner']) {
+      expect(isCanvasDeleteKey(key('Delete', byId(id)), canvas)).toBe(false);
+    }
+  });
+
+  it('ignores other keys and modifier combinations', () => {
+    const canvas = page();
+    const node = document.querySelector('.react-flow__node')!;
+    expect(isCanvasDeleteKey(key('x', node), canvas)).toBe(false);
+    expect(isCanvasDeleteKey(key('Backspace', node, { metaKey: true }), canvas)).toBe(false);
+    expect(isCanvasDeleteKey(key('Delete', node), null)).toBe(false);
+  });
+});
+
+describe('canvas menu targets present', () => {
+  const targets = { nodes: [node('1')], edges: [edge('a', '1', '2')] };
+
+  it('stays true for redrawn objects with the same content', () => {
+    const redrawn = { ...node('1'), data: { validation_issues: ['new'], connected_ports: { inputs: ['x'] } } };
+    expect(canvasMenuTargetsPresent(targets, [redrawn], [edge('a', '1', '2')])).toBe(true);
+  });
+
+  it('turns false when a step changes or goes away, or a connection moves', () => {
+    expect(canvasMenuTargetsPresent(targets, [{ ...node('1'), data: { label: 'Renamed' } }], [edge('a', '1', '2')])).toBe(false);
+    expect(canvasMenuTargetsPresent(targets, [], [edge('a', '1', '2')])).toBe(false);
+    expect(canvasMenuTargetsPresent(targets, [node('1')], [edge('a', '1', '3')])).toBe(false);
+    expect(canvasMenuTargetsPresent(targets, [node('1')], [])).toBe(false);
   });
 });

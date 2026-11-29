@@ -47,3 +47,59 @@ export function canvasMenuDeleteLabel(targets: CanvasMenuTargets): string {
 export function isContextMenuKey(event: Pick<KeyboardEvent, 'key' | 'shiftKey'>): boolean {
   return event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10');
 }
+
+/**
+ * True when a key press deletes the selected steps and connections: Delete or
+ * Backspace with the focus on a step or connection of this canvas, or with
+ * nothing focused (after a selection frame was drawn). Never in a text field,
+ * and never with the focus on a control outside the graph, such as a dialog
+ * button, a select or the canvas toolbar. ReactFlow's own handler listened on
+ * the whole document and deleted behind open dialogs.
+ */
+export function isCanvasDeleteKey(
+  event: Pick<KeyboardEvent, 'key' | 'target' | 'altKey' | 'ctrlKey' | 'metaKey'>,
+  canvas: Element | null,
+): boolean {
+  if (!CANVAS_DELETE_KEYS.includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return false;
+  const target = event.target;
+  if (!canvas || !(target instanceof Element)) return false;
+  const page = target.ownerDocument;
+  if (target === page.body || target === page.documentElement) return true;
+  if (!canvas.contains(target) || !target.closest('.react-flow__renderer')) return false;
+  const editable = ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.nodeName)
+    || (target instanceof HTMLElement && target.isContentEditable)
+    || target.closest('.nokey') !== null;
+  return !editable;
+}
+
+/**
+ * What the user sees of a step: its kind and its name. Other fields are
+ * rebuilt on every change (validation issues, connected ports) or filled in
+ * by a sync with the server, and would close the menu without a reason.
+ */
+function stepSignature(node: Node): string {
+  const data = (node.data ?? {}) as Record<string, unknown>;
+  return JSON.stringify([node.type, data.type ?? null, data.label ?? null]);
+}
+
+/**
+ * True while every step and connection that a menu was opened for is still
+ * on the canvas as the user saw it: a step with the same kind and name, a
+ * connection with the same ends. An agent edit, a version switch or an undo
+ * can remove or replace them.
+ */
+export function canvasMenuTargetsPresent(targets: CanvasMenuTargets, nodes: Node[], edges: Edge[]): boolean {
+  const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const edgesById = new Map(edges.map((edge) => [edge.id, edge]));
+  return targets.nodes.every((saved) => {
+    const node = nodesById.get(saved.id);
+    return node !== undefined && (node.data === saved.data || stepSignature(node) === stepSignature(saved));
+  })
+    && targets.edges.every((saved) => {
+      const edge = edgesById.get(saved.id);
+      return edge !== undefined
+        && edge.source === saved.source && edge.target === saved.target
+        && (edge.sourceHandle ?? null) === (saved.sourceHandle ?? null)
+        && (edge.targetHandle ?? null) === (saved.targetHandle ?? null);
+    });
+}

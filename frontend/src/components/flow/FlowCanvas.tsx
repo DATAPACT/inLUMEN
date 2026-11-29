@@ -39,7 +39,6 @@ import { cn } from "@/lib/utils";
 import { FlowCanvasActionsPanel } from '@/components/flow/FlowCanvasActionsPanel';
 import { CanvasContextMenu } from '@/components/flow/CanvasContextMenu';
 import { useCanvasContextMenu } from '@/components/flow/useCanvasContextMenu';
-import { CANVAS_DELETE_KEYS } from '@/features/flow/canvasContextMenu';
 import {
   addEdgeToBackend,
   addNodeToBackend,
@@ -1480,7 +1479,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     onNodeSelect(null);
   }, [onNodeSelect]);
 
-  const contextMenu = useCanvasContextMenu(reactFlowInstance, reactFlowWrapper);
+  const contextMenu = useCanvasContextMenu(reactFlowWrapper);
 
   const onDragOver = useCallback((event: React.DragEvent) => {
     event.preventDefault();
@@ -2006,7 +2005,8 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
         onNodeContextMenu={contextMenu.onNodeContextMenu}
         onEdgeContextMenu={contextMenu.onEdgeContextMenu}
         onSelectionContextMenu={contextMenu.onSelectionContextMenu}
-        deleteKeyCode={CANVAS_DELETE_KEYS}
+        // Delete and Backspace are handled by useCanvasContextMenu, only on the canvas.
+        deleteKeyCode={null}
         onInit={setReactFlowInstance}
         onDrop={onDrop}
         onDragOver={onDragOver}
