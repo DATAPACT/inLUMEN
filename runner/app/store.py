@@ -19,12 +19,16 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.pool import StaticPool
 
 from .leases import durable_write
 
 LOCAL_WORKSPACE_ID = "local-workspace"
 REVISION_KEY = "_revision"
+# Longest wait for the table lock when the revision column is added on
+# PostgreSQL (see PipelineRunStore._add_revision_column).
+REVISION_MIGRATION_LOCK_TIMEOUT = "5s"
 
 
 class RunRecordConflict(RuntimeError):
@@ -118,26 +122,55 @@ class PipelineRunStore:
         """Add ``revision`` to a ``pipeline_runs`` table made before it existed.
 
         Rows that were there before get revision 0, the same value that a
-        record without ``_revision`` counts as in ``save``.
+        record without ``_revision`` counts as in ``save``. The ALTER runs
+        only when the column is missing: PostgreSQL takes an exclusive lock
+        on the table for any ALTER TABLE, even with IF NOT EXISTS, so running
+        it at every start would wait for, and then hold up, all other users
+        of the table. On PostgreSQL the ALTER waits at most
+        ``REVISION_MIGRATION_LOCK_TIMEOUT`` for that lock; after that the
+        start fails with a clear error instead of stalling the table.
         """
-        if connection.dialect.name == "postgresql":
-            connection.execute(
+        postgresql = connection.dialect.name == "postgresql"
+        if postgresql:
+            present = connection.execute(
                 text(
-                    "ALTER TABLE pipeline_runs ADD COLUMN IF NOT EXISTS "
-                    "revision INTEGER NOT NULL DEFAULT 0"
+                    "SELECT 1 FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() "
+                    "AND table_name = 'pipeline_runs' AND column_name = 'revision'"
                 )
-            )
+            ).first() is not None
+        else:
+            present = "revision" in {
+                column["name"]
+                for column in inspect(connection).get_columns("pipeline_runs")
+            }
+        if present:
             return
-        columns = {
-            column["name"] for column in inspect(connection).get_columns("pipeline_runs")
-        }
-        if "revision" not in columns:
+        if not postgresql:
             connection.execute(
                 text(
                     "ALTER TABLE pipeline_runs ADD COLUMN "
                     "revision INTEGER NOT NULL DEFAULT 0"
                 )
             )
+            return
+        connection.execute(
+            text(f"SET LOCAL lock_timeout = '{REVISION_MIGRATION_LOCK_TIMEOUT}'")
+        )
+        try:
+            connection.execute(
+                text(
+                    "ALTER TABLE pipeline_runs ADD COLUMN IF NOT EXISTS "
+                    "revision INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+        except OperationalError as exc:
+            raise RuntimeError(
+                "Could not add the revision column to pipeline_runs: the table "
+                f"stayed locked by another session for {REVISION_MIGRATION_LOCK_TIMEOUT}. "
+                "End the long transaction on pipeline_runs and start the runner again."
+            ) from exc
+        connection.execute(text("SET LOCAL lock_timeout = DEFAULT"))
 
     def save(self, record: dict[str, Any]) -> None:
         """Insert or update a run record; does nothing for a run that ``clear`` deleted.

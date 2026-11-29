@@ -29,6 +29,46 @@ def check_runner_revisions(store, other, workspace):
     assert stored['status'] == 'cancelling' and 'progress' not in stored, stored
     assert stored['_revision'] == 2, stored
     store.clear(workspace)
+    check_runner_start_beside_open_reader(type(store), store)
+
+
+def check_runner_start_beside_open_reader(Store, store):
+    """A runner start must not wait for an open transaction that read pipeline_runs.
+
+    The revision column exists now, so the start issues no ALTER TABLE, which
+    would wait for the reader's lock and hold up every later user of the table.
+    """
+    import threading
+    from sqlalchemy import event, text
+    from sqlalchemy.engine import Engine
+    statements, started, errors = [], [], []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    def start():
+        try:
+            started.append(Store(store.database_path))
+        except Exception as exc:  # reported below
+            errors.append(exc)
+
+    reader = store._engine.connect()
+    transaction = reader.begin()
+    event.listen(Engine, 'before_cursor_execute', record)
+    try:
+        reader.execute(text('SELECT count(*) FROM pipeline_runs')).first()
+        thread = threading.Thread(target=start, daemon=True)
+        thread.start()
+        thread.join(20)
+        assert not thread.is_alive(), 'the runner start waited for an open reader of pipeline_runs'
+        assert not errors, errors
+        assert not [s for s in statements if 'ALTER' in s.upper()], 'the start issued ALTER TABLE'
+    finally:
+        event.remove(Engine, 'before_cursor_execute', record)
+        transaction.rollback()
+        reader.close()
+        for other in started:
+            other._engine.dispose()
 
 
 def main():

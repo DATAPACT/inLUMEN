@@ -3,6 +3,8 @@ import sqlite3
 import threading
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 
 from app.manager import PipelineRunManager
 from app.store import PipelineRunStore, RunRecordConflict
@@ -90,6 +92,23 @@ def test_table_without_revision_column_is_upgraded(tmp_path):
     old["status"] = "failed"
     with pytest.raises(RunRecordConflict):
         store.save(old)
+
+
+def test_start_with_the_column_present_issues_no_alter(tmp_path):
+    path = str(tmp_path / "runs.sqlite")
+    PipelineRunStore(path)
+    statements = []
+
+    def record_statement(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(Engine, "before_cursor_execute", record_statement)
+    try:
+        PipelineRunStore(path)
+    finally:
+        event.remove(Engine, "before_cursor_execute", record_statement)
+    assert statements, "the start was not observed"
+    assert not [s for s in statements if "ALTER" in s.upper()]
 
 
 def test_two_writers_on_one_record_lose_no_update(tmp_path):

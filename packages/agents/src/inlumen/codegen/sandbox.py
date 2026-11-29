@@ -1511,7 +1511,7 @@ def _cached_dependency_image(
     container = None
     try:
         _ensure_base_image(client, base_image)
-        labels ={SANDBOX_RUN_LABEL: run_id} if run_id else {}
+        labels = {SANDBOX_RUN_LABEL: run_id} if run_id else {}
         container = client.containers.create(
             base_image,
             command=[
