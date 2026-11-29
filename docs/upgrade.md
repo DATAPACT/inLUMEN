@@ -30,9 +30,10 @@ The database gets a schema version. The first run of `migrate.py`:
 - creates the table `schema_version` (columns `version`, `description`,
   `applied_at`; one row per applied step);
 - applies step 1, "Schema as created by inLUMEN 1.0.0". On a database of
-  Beta 6 it only creates the tables of the 18 that do not exist yet (for
-  example `installed_plugins` when no plugin was ever installed) and adds its
-  row. It changes no existing table and no data.
+  Beta 6 it only creates the tables of the 18 and their indexes that do not
+  exist yet (for example `installed_plugins` when no plugin was ever
+  installed), with `CREATE ... IF NOT EXISTS`, and adds its row. It changes no
+  column and no data.
 
 `migrate.py` waits at most 60 seconds for its locks; if it does not get them,
 it stops without a change and exits with code 1. Details and the rule for
@@ -46,9 +47,9 @@ later steps: [Migrations](migrations/README.md).
   itself before a deploy that has pending schema steps, with the snapshot tag
   `pre-migration`; the upgrade from Beta 6 is such a deploy. If the backup
   fails, the deploy stops before the migration. The user of the GitHub runner
-  must be able to read the password file and the repository of the weekly
-  backup, and the repository must exist (created once with
-  `scripts/backup_vm.sh --init`)
+  must own the restic repository folder (in practice it is the user of the
+  weekly backup), read its password file and be allowed to run `docker`; the
+  repository must exist (created once with `scripts/backup_vm.sh --init`)
   ([automated deploys](production-multi-user.md#automated-deploys)). For a
   manual upgrade, run `scripts/backup_vm.sh` by hand first
   ([weekly backups](production-multi-user.md#weekly-backups)).
@@ -64,17 +65,23 @@ A restore from these backups has not been carried out on real data.
 
 ### 2. Review the settings (read from the files, not checked in an upgrade)
 
+Before the start, with authentication on: check that the backend host reaches
+the Keycloak signing keys without a redirect. `curl -sI "$KEYCLOAK_JWKS_URL"`
+must answer `200`. The backend now uses pyjwt 2.15, which does not follow a
+redirect there; with a redirect, every request that checks a token is
+answered with 503 ("The identity provider could not be reached").
+
 Compared with the `v1.0.0-beta.6` tag:
 
 | Setting | Change | What to do |
 |---|---|---|
 | `CORS_ALLOWED_ORIGINS` | With `AUTH_ENABLED=true` the backend now refuses to start when it is not set. Without it and with authentication off, every origin is allowed, as before | Nothing with the shipped Compose files: `docker-compose-prod.yml` sets it from `INLUMEN_PUBLIC_URL`, and `docker-compose.yml` uses `*` when it is not set. Set it yourself (browser origins of the frontend, separated by commas) when you start the backend another way |
-| `INLUMEN_RUN_TOOL_NETWORK` | New, default `inlumen_tools`. A pipeline run joins this Docker network when it exists, so that plugin tools on a private address can be reached | Nothing, unless you use such tools. The automated deploy creates the network; on another installation create it with `docker network create inlumen_tools` ([Plugins](plugins.md#tools-on-a-private-address)) |
+| `INLUMEN_RUN_TOOL_NETWORK` | New, default `inlumen_tools`. A pipeline run joins this Docker network when it exists, so that plugin tools on a private address can be reached | Nothing, unless you use such tools. The automated deploy creates the network, and the development Compose file creates it with its `plugins-demo` profile; on another production host create it with `docker network create inlumen_tools` ([Plugins](plugins.md#tools-on-a-private-address)) |
 | `CODEGEN_SANDBOX_USER` | New, optional, not set in the Compose files. Sets the user (`uid:gid`, neither 0) that runs generated code during code generation | Nothing; see [step 6](#6-what-you-see-differently) |
 | `INLUMEN_DESIGN_FAST_EDITS` | New, read by the design agent, not set in Compose. Default on; `0` turns off the short path for plain edits | Nothing |
-| `INLUMEN_BACKUP_TIMEOUT`, `INLUMEN_PENDING_TIMEOUT`, `INLUMEN_BACKUP_TAG` | New settings of the deploy and backup scripts (defaults 1800 seconds, 120 seconds and `weekly`) | Nothing |
+| `INLUMEN_BACKUP_TIMEOUT`, `INLUMEN_PENDING_TIMEOUT`, `INLUMEN_BACKUP_TAG` | New settings of the deploy and backup scripts (defaults 1800 seconds, 120 seconds and `weekly`) | Nothing. If you set them: `INLUMEN_BACKUP_TIMEOUT` accepts 1 to 1800 and `INLUMEN_PENDING_TIMEOUT` 1 to 120; another value stops the deploy at once with exit code 2 |
 | `INLUMEN_DEPLOY_WITHOUT_BACKUP` | New. `1` skips the backup before a migration for one urgent deploy, with a warning | Never set it in the environment of the runner ([automated deploys](production-multi-user.md#automated-deploys)) |
-| Settings shared by the two Compose files | Moved to `docker-compose.base.yml`; names, defaults and commands are unchanged | Nothing; an existing `.env` keeps working |
+| Settings shared by the two Compose files | Moved to `docker-compose.base.yml`; names, defaults and commands are unchanged | Keep `docker-compose.base.yml` next to `docker-compose-prod.yml`: a copy of the production file alone no longer works. An existing `.env` keeps working |
 
 `.env.example` and `.env.production.example` changed only in their comments.
 
@@ -114,8 +121,9 @@ docker compose exec postgres psql -U inlumen -d inlumen \
   -c 'SELECT version, description, applied_at FROM schema_version'
 ```
 
-`python migrate.py --pending` changes nothing and exits with 0 when no step is
-pending and with 3 when one is.
+`python migrate.py --pending` changes nothing. It exits with 0 when no step is
+pending, with 3 when one is (also when the table `schema_version` does not
+exist yet), and with 1 when the database cannot be read.
 
 ### 4. Regenerate packages (not checked)
 
@@ -138,9 +146,11 @@ files, secrets and the LLM settings before you remove the backup.
   backend log, in a JSON line with `"event": "http_error"` and the full
   request id ([find a failed request](troubleshooting.md#find-a-failed-request-in-the-log)).
   Before, some answers carried the text of the exception.
-- **Logs.** The backend writes its messages through Python logging (level
-  INFO and higher, the message text alone), where it used `print()` before;
-  the text of some messages changed. The log of `migrate` names the schema
+- **Logs.** The backend writes its messages through Python logging to
+  **stderr** (level INFO and higher, the message text alone), where it used
+  `print()` to stdout before; the text of some messages changed. If you
+  collect only the stdout of the backend container, collect stderr as well
+  (`docker compose logs` shows both). The log of `migrate` names the schema
   version. The deploy log on the VM has new lines, for example
   `Checking for pending schema steps`,
   `No pending schema step; no backup needed`,
@@ -152,9 +162,9 @@ files, secrets and the LLM settings before you remove the backup.
   most 256 processes and a 256 MB `/tmp`. Code that wrote outside its work
   folders, or needed root, fails the check now, like any other failed check. `CODEGEN_SANDBOX_USER` sets another user
   ([sandbox user](hardening-and-operations.md#sandbox-user-and-container-limits)).
-- **Import of a bundle** refuses a manifest newer than
-  `inlumen.deployment-bundle@3` with a message that names the supported
-  versions. Beta 6 tried to read it.
+- **Import of a bundle** is new since Beta 6. It reads bundle manifests
+  `inlumen.deployment-bundle@1` to `@3` and refuses any other version with a
+  message that names the supported versions.
 - **The editor** stops a read that gets no answer within 30 seconds (5 minutes
   for downloads and outputs) and says so. Writes are not stopped.
 
