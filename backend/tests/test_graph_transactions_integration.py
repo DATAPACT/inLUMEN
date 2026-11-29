@@ -257,6 +257,60 @@ class GraphTransactionIntegrationTests(unittest.TestCase):
             self.assertEqual(saved.status_code, 200, saved.json)
             self.assertNotEqual(saved.headers['ETag'], initial.headers['ETag'])
 
+    def test_applying_a_preview_on_an_empty_workspace_keeps_the_saved_graph_equal(self):
+        # Issue #299. The editor saves the proposal (POST graph), reads the graph
+        # back, marks the chat message applied (which writes the preview's tool
+        # calls to the history) and then autosaves the active version. Writing
+        # the history advances the revision, so the autosave gets a
+        # graph_conflict; the editor then reads the graph again and retries only
+        # when it is equal to the one it read before. On a new workspace the
+        # Main version did not exist yet, so the history write created it and the
+        # second read differed in "active_version_name" (None, then "Main").
+        from graph.graph_client import dispatch_graph_request
+        from workspaces.workspace_queries import INTERNAL_QUERY_CAPABILITY
+        workspace = f'issue-299-{uuid.uuid4()}'
+
+        def call(path, method='GET', revision=None, **kwargs):
+            headers = {'If-Match': revision} if revision else {}
+            return dispatch_graph_request(path, method=method, headers=headers, internal_workspace_id=workspace, **kwargs)
+
+        def compared(graph):
+            # The parts of the graph that the editor compares (graphSignature).
+            pipeline = {key: value for key, value in (graph.get('pipeline') or {}).items() if key != 'updated_at'}
+            return {'nodes': graph['nodes'], 'edges': graph['edges'], 'settings': graph.get('settings'), 'pipeline': pipeline}
+
+        proposal = {'nodes': [
+            {'id': 'source', 'data': {'type': 'source', 'label': 'Orders'}, 'position': {'x': 0, 'y': 0}},
+            {'id': 'task', 'data': {'type': 'task', 'label': 'Sum'}, 'position': {'x': 300, 'y': 0}},
+        ], 'edges': [{'id': 'source-task', 'source': 'source', 'target': 'task'}]}
+        with patch.dict('os.environ', {'AUTH_ENABLED': 'false'}):
+            initial = call('neo4j_get_graph')
+            self.assertEqual(initial.json()['nodes'], [])
+            applied = call('neo4j_sync_graph', 'POST', initial.headers['ETag'], json_payload={
+                'graph': proposal, 'active_version_uid': 'main', 'version_name': 'Main'})
+            self.assertEqual(applied.status_code, 200, applied.json())
+            before = call('neo4j_get_graph')
+            self.assertEqual(before.headers['ETag'], applied.headers['ETag'])
+            # PATCH /api/chat/messages/<id> (record_applied_preview_tool_calls).
+            history = call('neo4j_run_query', 'POST', query_capability=INTERNAL_QUERY_CAPABILITY, json_payload={
+                'query': 'RETURN 1', 'query_type': 'preview_tool_calls_applied',
+                'tool_calls': {'user_query': 'Sum the orders', 'calls': [{'tool': 'create_steps', 'operations': {'create_steps': 2}}]}})
+            self.assertEqual(history.status_code, 200, history.json())
+            stale = call('neo4j_save_pipeline_active_version', 'POST', before.headers['ETag'],
+                         json_payload={'graph': before.json(), 'uid': 'main', 'name': 'Main'})
+            self.assertEqual(stale.json().get('code'), 'graph_conflict')
+            after = call('neo4j_get_graph')
+            self.assertEqual(compared(after.json()), compared(before.json()))
+            retried = call('neo4j_save_pipeline_active_version', 'POST', after.headers['ETag'],
+                           json_payload={'graph': after.json(), 'uid': 'main', 'name': 'Main'})
+            self.assertEqual(retried.status_code, 200, retried.json())
+            # A real edit by another session still changes what the editor compares.
+            edited = json.loads(json.dumps(proposal))
+            edited['nodes'][1]['data']['label'] = 'Changed in another tab'
+            other = call('neo4j_sync_graph', 'POST', retried.headers['ETag'], json_payload={'graph': edited})
+            self.assertEqual(other.status_code, 200, other.json())
+            self.assertNotEqual(compared(call('neo4j_get_graph').json()), compared(after.json()))
+
     def test_auth_toggle_and_local_clear_preserve_private_graph(self):
         from graph import neo4j_api
         from workspaces.workspace_store import Principal, LOCAL_WORKSPACE_ID

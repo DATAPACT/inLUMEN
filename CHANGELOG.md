@@ -7,7 +7,11 @@ GitHub.
 
 ## Unreleased
 
-Nothing yet after 1.0.0.
+- The editor no longer shows "Couldn't save" after the first chat proposal
+  is applied on a new workspace. The saved graph now always names the Main
+  version "Main", also before that version is stored, so writing the
+  proposal's history no longer looks like an edit by another session
+  (#299).
 
 ## 1.0.0 — 2026-11-29
 
