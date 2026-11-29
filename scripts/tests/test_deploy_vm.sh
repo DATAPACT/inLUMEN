@@ -10,8 +10,8 @@
 # their place and the tests that need the real ones are skipped.
 #
 # Scenarios: a deploy, which takes no backup and runs no schema check; a
-# cancelled job before and after the point of no return; the weekly backup on
-# its own.
+# cancelled job before and after the point of no return; the network for
+# plugin tools; the weekly backup on its own.
 set -uo pipefail
 
 REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -105,7 +105,15 @@ case "$1" in
       *Config.Image*) image_for "${4#id-}" ;;
     esac ;;
   image) exit 0 ;;
-  network) exit 0 ;;
+  network)
+    case "$2" in
+      inspect)
+        [ -f "$STATE/network-${*: -1}" ] || { echo "Error: No such network" >&2; exit 1; }
+        echo "${*: -1}" ;;
+      create)
+        [ "${STUB_NETWORK_CREATE_FAIL:-}" = 1 ] && exit 1
+        touch "$STATE/network-${*: -1}"; echo "network-id" ;;
+    esac ;;
   ps)
     case "$*" in
       *service=postgres*) echo pg-id ;;
@@ -166,7 +174,7 @@ setup() {  # setup <name>
   make_stubs "$CASE/bin"
   export PATH="$CASE/bin:$ORIGINAL_PATH"
   export INLUMEN_HEALTH_TIMEOUT=5
-  unset STUB_PULL STUB_TERM_ON_HEALTH INLUMEN_HEALTH_URL
+  unset STUB_PULL STUB_TERM_ON_HEALTH STUB_NETWORK_CREATE_FAIL INLUMEN_HEALTH_URL
 }
 
 # Runs the deploy script and stores its exit code and output.
@@ -216,6 +224,82 @@ expect_no_backup
 refute_log "^docker compose .* run " "no one-off container is started"
 assert_before "^docker compose .* pull " "^git .*checkout"
 show_output_on_failure "$before"
+
+before=$FAILURES
+setup "tool network missing: created once, before anything else changes"
+deploy
+expect_deployed
+assert_log "^docker network create --driver bridge inlumen_tools$" "the network is created"
+assert_before "^docker network create" "^git fetch"
+[ -f "$STATE/network-inlumen_tools" ] || fail "the network exists afterwards"
+echo "$PREV" >"$STATE/head"
+rm -f "$STATE/up"
+: >"$CALLS"
+deploy
+assert_equal "$STATUS" 0 "exit code of the second deploy"
+assert_log "^docker network inspect --format \{\{.Name\}\} inlumen_tools$" "the second deploy looks for the network"
+refute_log "^docker network create" "an existing network is left as it is"
+show_output_on_failure "$before"
+
+before=$FAILURES
+setup "tool network named in .env.production"
+printf 'POSTGRES_USER=inlumen\nINLUMEN_RUN_TOOL_NETWORK=team_tools\n' >"$INLUMEN_DEPLOY_DIR/.env.production"
+deploy
+expect_deployed
+assert_log "^docker network create --driver bridge team_tools$" "the configured name is used"
+refute_log "inlumen_tools" "the default name is not used"
+show_output_on_failure "$before"
+
+before=$FAILURES
+setup "tool network cannot be created: logged, deploy goes on"
+export STUB_NETWORK_CREATE_FAIL=1
+deploy
+expect_deployed
+grep -q "Could not create the Docker network inlumen_tools" "$CASE/out.log" || fail "the log says the network is missing"
+show_output_on_failure "$before"
+
+for line in 'INLUMEN_RUN_TOOL_NETWORK="team_tools"' "INLUMEN_RUN_TOOL_NETWORK='team_tools'" \
+  'export INLUMEN_RUN_TOOL_NETWORK=team_tools' '  INLUMEN_RUN_TOOL_NETWORK = team_tools  ' \
+  'INLUMEN_RUN_TOOL_NETWORK=team_tools # tools of team A'; do
+  before=$FAILURES
+  setup "tool network written as: $line"
+  printf 'INLUMEN_RUN_TOOL_NETWORK=first_value\n%s\n' "$line" >"$INLUMEN_DEPLOY_DIR/.env.production"
+  deploy
+  expect_deployed
+  assert_log "^docker network create --driver bridge team_tools$" "the name is read as Compose reads it"
+  show_output_on_failure "$before"
+done
+
+before=$FAILURES
+setup "tool network empty in .env.production: the default name"
+printf 'INLUMEN_RUN_TOOL_NETWORK=\n' >"$INLUMEN_DEPLOY_DIR/.env.production"
+deploy
+expect_deployed
+assert_log "^docker network create --driver bridge inlumen_tools$" "an empty value means the default"
+show_output_on_failure "$before"
+
+before=$FAILURES
+setup "tool network from the deploy's environment wins over .env.production"
+export INLUMEN_RUN_TOOL_NETWORK=env_tools
+printf 'INLUMEN_RUN_TOOL_NETWORK=file_tools\n' >"$INLUMEN_DEPLOY_DIR/.env.production"
+deploy
+expect_deployed
+assert_log "^docker network create --driver bridge env_tools$" "the environment value is used"
+unset INLUMEN_RUN_TOOL_NETWORK
+show_output_on_failure "$before"
+
+# shellcheck disable=SC2016  # the dollar sign is part of the sample value
+for line in 'INLUMEN_RUN_TOOL_NETWORK=bad name;x' 'INLUMEN_RUN_TOOL_NETWORK=${OTHER}' 'INLUMEN_RUN_TOOL_NETWORK="a b"'; do
+  before=$FAILURES
+  setup "tool network setting that is not a plain name ($line): deploy stops"
+  printf '%s\n' "$line" >"$INLUMEN_DEPLOY_DIR/.env.production"
+  deploy
+  assert_equal "$STATUS" 1 "exit code"
+  grep -q "Only a plain Docker network name" "$CASE/out.log" || fail "the log explains why"
+  refute_log "^docker " "no docker command runs"
+  refute_log "^git .*checkout" "the checkout is not changed"
+  show_output_on_failure "$before"
+done
 
 for value in 0 abc 601; do
   before=$FAILURES
