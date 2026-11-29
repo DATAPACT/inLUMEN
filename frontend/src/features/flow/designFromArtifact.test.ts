@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiFetch } from "@/lib/apiFetch";
 import {
   artifactKindLabel, designFromArtifact, IMPORT_ACCEPT, isArtifactFile, isArtifactJson,
-  needsModelConsent, type ArtifactDesign, type CodeZipConsentRequest,
+  needsModelConsent, secretsToEnterMessage, withSecretsToEnter, type ArtifactDesign, type CodeZipConsentRequest,
 } from "./designFromArtifact";
 import type { LLMRequestConfig } from "@/features/chat/chatbotService";
 import { projectDocumentToGraph } from "./projectIr";
@@ -100,5 +100,26 @@ describe("design from a deployment artifact", () => {
       error: "This file cannot be turned into a design", details: "The ZIP holds no bundle-manifest.json",
     }));
     await expect(designFromArtifact(new File(["x"], "code.zip"))).rejects.toThrow("no bundle-manifest.json");
+  });
+});
+
+describe("secret parameters of an imported bundle", () => {
+  const secrets = [{ node_id: "3", label: "Summarize orders", names: ["license"] }];
+
+  it("declares them on their steps with empty values, also when the name does not look sensitive", () => {
+    const nodes = [
+      { id: "3", data: { label: "Summarize orders", param: { threshold: 2 } } },
+      { id: "4", data: { label: "Other", param: { license: "kept" } } },
+    ];
+    const [summary, other] = withSecretsToEnter(nodes, secrets);
+    expect(summary.data).toEqual({ label: "Summarize orders", param: { threshold: 2, license: "" }, secret_params: ["license"] });
+    expect(other).toBe(nodes[1]);
+    expect(withSecretsToEnter(nodes)).toEqual(nodes);
+  });
+
+  it("names the steps in the import message", () => {
+    expect(secretsToEnterMessage(secrets)).toBe(" Enter the secret parameters again before a run: Summarize orders (license).");
+    expect(secretsToEnterMessage([])).toBe("");
+    expect(secretsToEnterMessage(undefined)).toBe("");
   });
 });

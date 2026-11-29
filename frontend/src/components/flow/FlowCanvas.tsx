@@ -59,6 +59,7 @@ import {
   type PipelineGenerationPreflight,
   type PipelineScriptGenerationMode,
   type PipelineScriptGenerationScope,
+  MAIN_PIPELINE_VERSION_UID,
   rebuildBackendFromFlow,
   savePipelineVersion,
   updateNodePositionInBackend,
@@ -73,9 +74,10 @@ import {
   type NormalizedGraph,
 } from '@/features/flow/flowGraph';
 import { createProjectDocument, projectDocumentToGraph } from '@/features/flow/projectIr';
-import { artifactKindLabel, designFromArtifact, isArtifactFile, isArtifactJson, needsModelConsent, type ArtifactDesign, type CodeZipConsentRequest } from '@/features/flow/designFromArtifact';
+import { artifactKindLabel, designFromArtifact, isArtifactFile, isArtifactJson, needsModelConsent, secretsToEnterMessage, withSecretsToEnter, type ArtifactDesign, type CodeZipConsentRequest } from '@/features/flow/designFromArtifact';
 import { CodeImportConsentDialog, ImportSummaryDialog } from './ArtifactImportDialogs';
 import { attachBundleFiles, attachSourceFiles } from '@/features/flow/bundleAttachments';
+import { findMissingFiles, missingFilesMessage, withoutMissingFiles } from '@/features/flow/importFileCheck';
 import {
   effectiveGenerationStatus,
   GENERATION_TERMINAL_STATUSES,
@@ -144,6 +146,13 @@ interface FlowCanvasProps {
   pipelinePrompt?: string;
   onVersionSaved?: (version: PipelineVersionSummary) => void;
   onCanvasEdited?: () => void;
+  /**
+   * Runs before an import replaces the canvas: saves pending edits into the
+   * active version and throws when that fails (the import then stops). When a
+   * saved version is open, returns a function that undoes the import: Main
+   * gets back its earlier content and that version is opened again.
+   */
+  onBeforeImport?: () => Promise<(() => Promise<void>) | null>;
   onActiveVersionChange?: (versionUid: string) => void;
   onActiveVersionNameChange?: (versionName: string) => void;
   onPipelineDescriptionChange?: (description: string) => void;
@@ -230,6 +239,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
   pipelinePrompt,
   onVersionSaved,
   onCanvasEdited,
+  onBeforeImport,
   onActiveVersionChange,
   onActiveVersionNameChange,
   onPipelineDescriptionChange,
@@ -1753,20 +1763,51 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     afterSave?: () => Promise<string[]>,
   ) => {
     const normalizedImport = projectDocumentToGraph(flowData);
-    const importedNodes = normalizedImport.nodes;
+    const declaredNodes = withSecretsToEnter(normalizedImport.nodes, artifact?.secrets_to_enter);
+    // Files named by the design that are not in this installation (a Project
+    // JSON of another installation) are left out before anything changes.
+    const missingFiles = await findMissingFiles(declaredNodes);
+    const importedNodes = withoutMissingFiles(declaredNodes, missingFiles);
+    const leftOut = missingFilesMessage(missingFiles);
     const importedEdges = normalizedImport.edges;
-    // The import replaces the canvas at once; the toast offers the way back.
     const replacedSteps = nodes.length;
-    const undoImport = replacedSteps > 0
-      ? { label: 'Undo', onClick: () => { void undoGraphChange(); } }
-      : undefined;
     const replaced = replacedSteps > 0
       ? ` It replaced ${replacedSteps} step${replacedSteps === 1 ? '' : 's'}.`
       : '';
+    // Pending edits still belong to the active version: they are saved first,
+    // and the import stops (nothing changed) when that fails. When a saved
+    // version was open, this also returns how to undo the import truthfully.
+    const restoreBeforeImport = (await onBeforeImport?.()) || null;
     pushHistorySnapshot();
-    onCanvasEdited?.();
+    const importUndoDepth = undoStackRef.current.length;
+    // The import replaces the canvas at once; the toast offers the way back.
+    const undoImport = replacedSteps > 0 || restoreBeforeImport
+      ? {
+        label: 'Undo',
+        onClick: () => {
+          if (!restoreBeforeImport) {
+            // Main was active: the history snapshot is Main's earlier content.
+            void undoGraphChange();
+            return;
+          }
+          // A saved version was open: Main gets back its earlier content and
+          // that version is opened again. The import's history step is used up.
+          if (undoStackRef.current.length === importUndoDepth) undoStackRef.current.pop();
+          syncHistoryAvailability();
+          void restoreBeforeImport().then(
+            () => toast.success('Undo applied', { description: 'The version that was open before the import is open again, and Main has its earlier content.' }),
+            (error: unknown) => toast.error('Undo failed', { description: error instanceof Error ? error.message : 'The state before the import could not be restored.' }),
+          );
+        },
+      }
+      : undefined;
     markLocalWrite(1200); // avoid immediate poll-refresh
     await rebuildBackendFromFlow(importedNodes, importedEdges);
+    // The backend saves a whole graph as the working state and makes Main the
+    // active version. The canvas follows before the next autosave, so the
+    // import is never written into a saved version that was active.
+    onActiveVersionChange?.(MAIN_PIPELINE_VERSION_UID);
+    onCanvasEdited?.();
     setNodes(importedNodes);
     setEdges(importedEdges);
     nodeId = getNextNumericNodeId(importedNodes, 1);
@@ -1782,8 +1823,10 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
           ...artifact,
           notes: artifact.kind === 'code-zip' ? [...artifact.notes, ...notes] : [...notes, ...artifact.notes],
         };
-        // The attachments changed the saved graph; show them on the canvas.
+        // The attachments changed the saved graph; show them on the canvas
+        // and save the working state again, now with the attached files.
         await syncFromBackend();
+        onCanvasEdited?.();
       } catch (error) {
         const reason = error instanceof Error ? error.message : 'unknown error';
         const failed = `The files were not attached (${reason}).`;
@@ -1800,14 +1843,14 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
       toast.success(`Design imported from ${artifactKindLabel(artifact.kind)}`, {
         description: `${artifact.step_count} steps and ${artifact.connection_count} connections.`
           + (artifact.kind === 'code-zip' ? ' Inferred by the model: check each step.' : '') + attached
-          + replaced,
+          + secretsToEnterMessage(artifact.secrets_to_enter) + leftOut + replaced,
         action: { label: 'Details', onClick: () => setImportSummary(summary) },
         cancel: undoImport,
         duration: 12000,
       });
     } else {
       toast.success('Project JSON imported', {
-        description: 'The Pipeline IR was migrated and the design state was reconstructed.' + replaced,
+        description: 'The Pipeline IR was migrated and the design state was reconstructed.' + leftOut + replaced,
         cancel: undoImport,
         duration: undoImport ? 12000 : undefined,
       });
@@ -2804,6 +2847,7 @@ export const WrappedFlowCanvas = ({
   pipelinePrompt,
   onVersionSaved,
   onCanvasEdited,
+  onBeforeImport,
   onActiveVersionChange,
   onActiveVersionNameChange,
   onPipelineDescriptionChange,
@@ -2825,6 +2869,7 @@ export const WrappedFlowCanvas = ({
       pipelinePrompt={pipelinePrompt}
       onVersionSaved={onVersionSaved}
       onCanvasEdited={onCanvasEdited}
+      onBeforeImport={onBeforeImport}
       onActiveVersionChange={onActiveVersionChange}
       onActiveVersionNameChange={onActiveVersionNameChange}
       onPipelineDescriptionChange={onPipelineDescriptionChange}
