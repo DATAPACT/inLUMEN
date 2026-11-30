@@ -5,8 +5,9 @@ const titles = [
   'Welcome to inLUMEN',
   'Component library',
   'Add a step',
-  'Canvas',
+  'Move and connect steps',
   'Delete a step',
+  'Your turn',
   'Chat',
   'Inspector',
   'Save, import and export',
@@ -20,6 +21,13 @@ test('the tour stays closed in browser tests and can be walked through from Help
     headers: { ETag: '"1"' },
   }));
   await installConversationFixture(page);
+  // The hands-on steps use a practice canvas that must never be saved.
+  const graphWrites: string[] = [];
+  page.on('request', request => {
+    if (request.method() !== 'GET' && /\/api\/(graph\/|pipeline\/(graph|versions))/.test(request.url())) {
+      graphWrites.push(`${request.method()} ${request.url()}`);
+    }
+  });
   await page.goto('/');
 
   // A fresh profile under automation: the tour must not open by itself.
@@ -44,6 +52,7 @@ test('the tour stays closed in browser tests and can be walked through from Help
   }
   await expect(page.locator('[data-tour-overlay]')).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('inlumen-tutorial-seen'))).not.toBeNull();
+  expect(graphWrites).toEqual([]);
 
   // Escape skips the tour.
   await help.click();

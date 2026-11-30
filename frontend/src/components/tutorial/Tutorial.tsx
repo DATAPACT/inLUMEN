@@ -205,6 +205,8 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS, practice, demoSpee
       const popover = popoverRef.current;
       if (!popover) return;
       if (event.key === 'Escape') {
+        // Escape in an open menu (the right-click menu of the canvas) closes that menu.
+        if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
         event.preventDefault();
         event.stopPropagation();
         skip();

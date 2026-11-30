@@ -41,7 +41,7 @@ export function TourPointer({ pointer }: { pointer: PointerState }) {
             pressed ? 'scale-100' : 'scale-0',
           )}
         />
-        <svg data-tour-pointer="" width="34" height="42" viewBox="0 0 14 18" className="absolute -left-0.5 -top-0.5 drop-shadow-lg">
+        <svg data-tour-demo-pointer="" width="34" height="42" viewBox="0 0 14 18" className="absolute -left-0.5 -top-0.5 drop-shadow-lg">
           <path
             d="M1 1 L1 14 L4.5 10.5 L7 16.5 L9.2 15.6 L6.8 9.8 L12 9.8 Z"
             fill="white"

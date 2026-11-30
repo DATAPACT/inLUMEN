@@ -262,6 +262,20 @@ async function watchConnect(ctx: DemoContext): Promise<boolean> {
 
 /** Deletes the Task step with the right-click menu; its connections go with it. */
 async function watchDelete(ctx: DemoContext): Promise<boolean> {
+  try {
+    return await deleteWithMenu(ctx);
+  } finally {
+    // Stopped while the menu was open (Next, Replay or closing the tour): close it.
+    closeOpenMenu();
+  }
+}
+
+function closeOpenMenu() {
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+}
+
+async function deleteWithMenu(ctx: DemoContext): Promise<boolean> {
   const steps = await placeExample(ctx, true);
   if (!steps) return false;
   startPointer(ctx);
