@@ -12,6 +12,7 @@ import { readStoredArray, releaseDraftProtection } from '@/lib/workspaceStorage'
 import { getWorkspaceStorage } from '@/lib/workspaceStorage';
 import { startPolling } from '@/lib/polling';
 import { findFreeNodePosition } from '@/features/flow/freePosition';
+import { isPracticeCanvasActive, setPracticeCanvasActive } from '@/features/flow/practiceCanvas';
 import React, { useState, useCallback, useRef, useEffect, forwardRef, useImperativeHandle, useMemo } from 'react';
 import { ChatbotConfig, buildLLMRequestConfig } from '@/features/chat/chatbotService';
 import ReactFlow, {
@@ -195,6 +196,23 @@ export interface FlowCanvasRef {
   openTaskPackageImport: () => void;
   /** Add a component library item at a free place in the visible canvas; returns the new step id. */
   addLibraryNode: (nodeData: LibraryNodeInput) => string;
+  /**
+   * Practice canvas of the guided tour. `beginPractice` puts the user's
+   * pipeline aside and shows an empty canvas whose edits are not saved (see
+   * practiceCanvas.ts); `endPractice` puts the pipeline back as it was.
+   */
+  beginPractice: () => void;
+  endPractice: () => void;
+  /** Empties the practice canvas. Does nothing when practice is off. */
+  clearPractice: () => void;
+  /** Adds a library item with its top left corner at a point of the window, as a drop does; returns the step id. */
+  addLibraryNodeAt: (nodeData: LibraryNodeInput, point: { x: number; y: number }) => string | null;
+  /** Moves a step so its top left corner is at a point of the window. */
+  moveStepTo: (id: string, point: { x: number; y: number }) => void;
+  /** Connects the first output port of one step to the first input port of another, as a drag between ports does. */
+  connectSteps: (sourceId: string, targetId: string) => Promise<boolean>;
+  /** Number of steps and connections on the canvas. */
+  countGraph: () => { nodes: number; edges: number };
 }
 
 /** A component library item to place on the canvas: the ReactFlow node type and its initial data. */
@@ -271,6 +289,10 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     nodeCount: nodes.length,
   });
   const canvasResizeFitTimeoutRef = useRef<number | null>(null);
+  // True while the tour's practice canvas is shown. The tour drops steps at
+  // points of the window, so the view must not move by itself meanwhile.
+  const practicingRef = useRef(false);
+  const [practicing, setPracticing] = useState(false);
   const currentGraphLayoutSignature = useMemo(() => graphLayoutSignature(nodes), [nodes]);
 
   useEffect(() => {
@@ -289,6 +311,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
         window.clearTimeout(canvasResizeFitTimeoutRef.current);
       }
       canvasResizeFitTimeoutRef.current = window.setTimeout(() => {
+        if (practicingRef.current) return;
         requestGraphViewportFit({ duration: RESIZE_GRAPH_FIT_DURATION });
         canvasResizeFitTimeoutRef.current = null;
       }, 120);
@@ -1223,8 +1246,103 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     return insertLibraryNode(nodeData, position);
   }, [insertLibraryNode, nodes, reactFlowInstance]);
 
+  // The user's pipeline while the practice canvas is shown.
+  const practiceStashRef = useRef<{
+    nodes: Node[];
+    edges: Edge[];
+    viewport: ReturnType<ReactFlowInstance['getViewport']> | null;
+    undo: GraphHistorySnapshot[];
+    redo: GraphHistorySnapshot[];
+  } | null>(null);
+
+  const beginPractice = useCallback(() => {
+    if (practiceStashRef.current) return;
+    practiceStashRef.current = {
+      nodes,
+      edges,
+      viewport: reactFlowInstance?.getViewport() ?? null,
+      undo: undoStackRef.current,
+      redo: redoStackRef.current,
+    };
+    setPracticeCanvasActive(true);
+    practicingRef.current = true;
+    setPracticing(true);
+    // The server copy is not read while practising: it would replace the practice canvas.
+    refreshCooldownUntilRef.current = Number.POSITIVE_INFINITY;
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    syncHistoryAvailability();
+    selectedNodeIdRef.current = null;
+    onNodeSelect(null);
+    setNodes([]);
+    setEdges([]);
+    const width = reactFlowWrapper.current?.getBoundingClientRect().width ?? 1000;
+    reactFlowInstance?.setViewport({ x: 0, y: 0, zoom: Math.min(1, Math.max(0.55, width / 1100)) });
+  }, [edges, nodes, onNodeSelect, reactFlowInstance, syncHistoryAvailability]);
+
+  const endPractice = useCallback(() => {
+    const stash = practiceStashRef.current;
+    if (!stash) return;
+    practiceStashRef.current = null;
+    selectedNodeIdRef.current = null;
+    onNodeSelect(null);
+    setNodes(stash.nodes);
+    setEdges(stash.edges);
+    undoStackRef.current = stash.undo;
+    redoStackRef.current = stash.redo;
+    syncHistoryAvailability();
+    if (stash.viewport) reactFlowInstance?.setViewport(stash.viewport);
+    setPracticeCanvasActive(false);
+    practicingRef.current = false;
+    setPracticing(false);
+    // Nothing was written, so the next poll finds the graph unchanged.
+    refreshCooldownUntilRef.current = Date.now() + 800;
+  }, [onNodeSelect, reactFlowInstance, syncHistoryAvailability]);
+
+  // Leaving the page while practising must not keep graph writes switched off.
+  useEffect(() => () => {
+    if (practiceStashRef.current) setPracticeCanvasActive(false);
+  }, []);
+
+  const clearPractice = useCallback(() => {
+    if (!practiceStashRef.current) return;
+    selectedNodeIdRef.current = null;
+    onNodeSelect(null);
+    setNodes([]);
+    setEdges([]);
+  }, [onNodeSelect]);
+
+  const flowPointAt = useCallback((point: { x: number; y: number }) => {
+    const bounds = reactFlowWrapper.current?.getBoundingClientRect();
+    if (!bounds || !reactFlowInstance) return null;
+    return reactFlowInstance.project({ x: point.x - bounds.left, y: point.y - bounds.top });
+  }, [reactFlowInstance]);
+
+  const addLibraryNodeAt = useCallback((nodeData: LibraryNodeInput, point: { x: number; y: number }) => {
+    const position = flowPointAt(point);
+    return position ? insertLibraryNode(nodeData, position) : null;
+  }, [flowPointAt, insertLibraryNode]);
+
+  const moveStepTo = useCallback((id: string, point: { x: number; y: number }) => {
+    const position = flowPointAt(point);
+    if (!position) return;
+    setNodes((current) => current.map((node) => (node.id === id ? { ...node, position } : node)));
+  }, [flowPointAt]);
+
+  const countGraph = useCallback(() => ({ nodes: nodes.length, edges: edges.length }), [edges.length, nodes.length]);
+
+  // Uses onConnect, which is defined further down.
+  const connectStepsRef = useRef<FlowCanvasRef['connectSteps']>(async () => false);
+
   useImperativeHandle(ref, () => ({
     addLibraryNode,
+    beginPractice,
+    endPractice,
+    clearPractice,
+    addLibraryNodeAt,
+    moveStepTo,
+    connectSteps: (sourceId, targetId) => connectStepsRef.current(sourceId, targetId),
+    countGraph,
     updateNode,
     syncFromBackend,
     restoreGraphLocally,
@@ -1236,6 +1354,12 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     openTaskPackageImport,
   }), [
     addLibraryNode,
+    addLibraryNodeAt,
+    beginPractice,
+    clearPractice,
+    countGraph,
+    endPractice,
+    moveStepTo,
     createSerializableFlow,
     getCurrentGraph,
     openCodeGeneration,
@@ -1248,6 +1372,8 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
   ]);
 
   useEffect(() => {
+    // The practice canvas of the tour is not kept.
+    if (isPracticeCanvasActive()) return;
     workspaceStorage.setItem('ai-flow-nodes', JSON.stringify(nodes));
     workspaceStorage.setItem('ai-flow-edges', JSON.stringify(edges));
   }, [workspaceStorage, nodes, edges]);
@@ -1456,6 +1582,17 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
     },
     [edges, nodes, markLocalWrite, onCanvasEdited, pushHistorySnapshot]
   );
+
+  connectStepsRef.current = async (sourceId, targetId) => {
+    const source = nodes.find((node) => node.id === sourceId);
+    const target = nodes.find((node) => node.id === targetId);
+    if (!source || !target) return false;
+    const output = normalizeNodePorts(source.data?.ports, normalizeType(source.data?.type)).outputs[0];
+    const input = normalizeNodePorts(target.data?.ports, normalizeType(target.data?.type)).inputs[0];
+    if (!output || !input) return false;
+    await onConnect({ source: sourceId, target: targetId, sourceHandle: output.id, targetHandle: input.id });
+    return true;
+  };
 
   const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
     selectedNodeIdRef.current = node.id;
@@ -2083,7 +2220,9 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
         }}
         connectionLineType={ConnectionLineType.SmoothStep}
         minZoom={GRAPH_MIN_ZOOM}
-        fitView
+        // React Flow fits the view once, when the first steps appear; on the
+        // practice canvas that would move the view under the tour's pointer.
+        fitView={!practicing}
         fitViewOptions={GRAPH_FIT_VIEW_OPTIONS}
         className={cn(
           "flow-canvas transition-colors duration-300",

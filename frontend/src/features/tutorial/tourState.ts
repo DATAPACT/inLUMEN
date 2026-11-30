@@ -51,17 +51,25 @@ const isOnScreen = (box: Box, viewport: Size) =>
 
 /**
  * The box of the first target of a step that is rendered and on screen,
- * or null when there is none.
+ * or null when there is none. With `union`, the box around all targets on screen.
  */
 export function findTargetBox(step: TourStep, viewport: Size, root: ParentNode = document): Box | null {
+  const boxes: Box[] = [];
   for (const selector of step.targets) {
     const element = root.querySelector(selector);
     if (!element) continue;
     const rect = element.getBoundingClientRect();
     const box = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
-    if (isOnScreen(box, viewport)) return box;
+    if (!isOnScreen(box, viewport)) continue;
+    if (!step.union) return box;
+    boxes.push(box);
   }
-  return null;
+  if (boxes.length === 0) return null;
+  const left = Math.min(...boxes.map(box => box.left));
+  const top = Math.min(...boxes.map(box => box.top));
+  const right = Math.max(...boxes.map(box => box.left + box.width));
+  const bottom = Math.max(...boxes.map(box => box.top + box.height));
+  return { left, top, width: right - left, height: bottom - top };
 }
 
 export type PopoverSide = 'bottom' | 'top' | 'right' | 'left';
@@ -115,6 +123,16 @@ export function placePopover(target: Box | null, popover: Size, viewport: Size, 
   return {
     left: clamp(centerX - popover.width / 2, margin, maxLeft),
     top: clamp(centerY - popover.height / 2, margin, maxTop),
+    side: null,
+    pointerOffset: 0,
+  };
+}
+
+/** The pop-up in the bottom right corner of the window, without a pointer. */
+export function placeInCorner(popover: Size, viewport: Size, margin = 16): PopoverPlacement {
+  return {
+    left: Math.max(margin, viewport.width - popover.width - margin),
+    top: Math.max(margin, viewport.height - popover.height - margin),
     side: null,
     pointerOffset: 0,
   };

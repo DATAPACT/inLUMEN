@@ -17,6 +17,7 @@ const PropertiesPanel = lazy(() => import('@/components/properties/PropertiesPan
 import { Toolbar } from '@/components/Toolbar';
 import { Tutorial, TutorialHelpEntry } from '@/components/tutorial/Tutorial';
 import { useTutorial } from '@/features/tutorial/useTutorial';
+import type { PracticeCanvas } from '@/features/tutorial/practice';
 import { WrappedFlowCanvas, FlowCanvasRef } from '@/components/flow/FlowCanvas';
 import { ChatPanel } from '@/components/chat/ChatPanel';
 const GraphChangePreviewDialog = lazy(() => import('@/components/chat/GraphChangePreviewDialog').then((module) => ({ default: module.GraphChangePreviewDialog })));
@@ -399,7 +400,38 @@ const Index = () => {
     return version;
   }, [applyActiveVersionTimestamps, updateActiveVersion]);
 
+  // The guided tour's practice canvas (see features/flow/practiceCanvas.ts).
+  // While it is shown, its edits are not saved into the active version.
+  const practiceStateRef = useRef<'off' | 'starting' | 'on'>('off');
+  // Read through a ref, so the practice object (and the tour using it) stays the same.
+  const flushActiveVersionSnapshotRef = useRef(flushActiveVersionSnapshot);
+  flushActiveVersionSnapshotRef.current = flushActiveVersionSnapshot;
+  const practiceCanvas = React.useMemo<PracticeCanvas>(() => ({
+    begin: async () => {
+      if (practiceStateRef.current !== 'off') return;
+      practiceStateRef.current = 'starting';
+      // Store edits made just before the tour, before the canvas is swapped.
+      try { await flushActiveVersionSnapshotRef.current(); } catch (error) { console.warn('Failed to save active pipeline version:', error); }
+      if (practiceStateRef.current !== 'starting') return;
+      setActiveTab('lab');
+      setPanelPreferences((current) => (current.libraryOpen ? current : { ...current, libraryOpen: true }));
+      flowCanvasRef.current?.beginPractice();
+      practiceStateRef.current = 'on';
+    },
+    end: () => {
+      const wasOn = practiceStateRef.current === 'on';
+      practiceStateRef.current = 'off';
+      if (wasOn) flowCanvasRef.current?.endPractice();
+    },
+    clear: () => flowCanvasRef.current?.clearPractice(),
+    addFromLibrary: (item, point) => flowCanvasRef.current?.addLibraryNodeAt(item, point) ?? null,
+    moveStep: (id, point) => flowCanvasRef.current?.moveStepTo(id, point),
+    connect: async (sourceId, targetId) => (await flowCanvasRef.current?.connectSteps(sourceId, targetId)) ?? false,
+    count: () => flowCanvasRef.current?.countGraph() ?? { nodes: 0, edges: 0 },
+  }), []);
+
   const scheduleActiveVersionSnapshot = useCallback(() => {
+    if (practiceStateRef.current !== 'off') return;
     activeVersionDirtyRef.current = true;
     if (activeVersionSaveTimeoutRef.current) {
       window.clearTimeout(activeVersionSaveTimeoutRef.current);
@@ -1475,7 +1507,7 @@ const Index = () => {
         )}
       </div>
 
-      <Tutorial open={tutorial.open} onClose={tutorial.close} />
+      <Tutorial open={tutorial.open} onClose={tutorial.close} practice={practiceCanvas} />
 
       <Dialog open={isHelpOpen} onOpenChange={setIsHelpOpen}>
         <DialogContent className="sm:max-w-2xl">
