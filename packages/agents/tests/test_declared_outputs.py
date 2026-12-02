@@ -75,3 +75,13 @@ def test_a_node_that_declares_nothing_is_still_judged_by_its_words():
     assert classify_node_task(bare, TABLE) == "model_training"
     outputs = expected_outputs_for_node(bare, [], TABLE)
     assert len(outputs) == 1 and outputs[0].representation == "directory"
+
+
+def test_several_untyped_ports_without_artifacts_give_one_output_per_port():
+    """Ports with generic names and no type still each carry their own artifact."""
+    fit = node("Group Rows", "Group the rows and keep the fitted grouping.",
+               outputs=[{"id": "out_a"}, {"id": "out_b"}])
+    outputs = expected_outputs_for_node(fit, ["next"], TABLE)
+    assert [o.port for o in outputs] == ["out_a", "out_b"]
+    assert len({o.filename for o in outputs}) == 2
+    assert len({o.name for o in outputs}) == 2

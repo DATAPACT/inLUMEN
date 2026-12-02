@@ -40,7 +40,13 @@ from typing import Any, get_args
 from inlumen.contracts.artifact_runtime import ArtifactContractError, assign_output_ports, validate_declaration
 from inlumen.contracts.declared_outputs import typed_output_ports
 from inlumen.contracts.map_scope import is_collect, is_map
-from inlumen.contracts.port_types import FILES_AS_SEPARATE, file_port_ids, files_as, parse_port_type
+from inlumen.contracts.port_types import (
+    FILES_AS_SEPARATE,
+    file_port_ids,
+    files_as,
+    kind_for_filename,
+    parse_port_type,
+)
 from inlumen.contracts.task_package_contract import public_manifest
 from .generation_budget import budgeted, generation_budget_spent
 from .llm import (
@@ -2443,33 +2449,116 @@ PORT_TYPE_EXTENSIONS = {"table": "csv", "json": "json", "text": "txt", "model": 
                         "image": "png", "audio": "wav", "video": "mp4", "document": "pdf"}
 
 
+def _output_ports(node) -> list[dict[str, Any]]:
+    """The node's output ports that have an id, typed or not."""
+    outputs = (node.ports or {}).get("outputs") if isinstance(node.ports, dict) else None
+    return [port for port in outputs or [] if isinstance(port, dict) and port.get("id")]
+
+
+def _port_artifact(port: dict[str, Any]) -> ExpectedArtifact:
+    """The artifact an output port carries when the node declares none.
+
+    A typed port gives its kind; an untyped port gives the kind of the file
+    extension in its name, or, with no extension, a directory the task fills
+    with whatever the port carries.
+    """
+    port_type = parse_port_type(port.get("type"))
+    port_id = str(port["id"])
+    name = str(port.get("name") or port_id)
+    common = {"port": port_id, "description": str(port.get("description") or "")}
+    suffix = Path(name).suffix.lstrip(".")
+    if port_type.many or (port_type.is_wildcard and not suffix):
+        # A collection, or an untyped port with no extension: one directory.
+        return ExpectedArtifact(
+            name=sanitize_fragment(port_id).replace("-", "_").lower(), kind="directory",
+            representation="directory", filename=port_id, **common)
+    kind = port_type.kind if not port_type.is_wildcard else kind_for_filename(name)
+    kind = kind if kind in get_args(ArtifactKind) else "binary"
+    fmt = str(port.get("format") or suffix or PORT_TYPE_EXTENSIONS.get(kind, "bin"))
+    filename = name if suffix else f"{port_id}.{fmt}"
+    return ExpectedArtifact(
+        name=sanitize_fragment(Path(filename).stem).replace("-", "_").lower() or port_id,
+        kind=kind, format=fmt, filename=filename, schema=port.get("schema") or {}, **common)
+
+
 def _port_output_artifacts(node) -> list[ExpectedArtifact]:
     """One artifact per typed output port, for a node with several typed ports and
     no declared artifacts: each port carries its own artifact, never one bundle."""
     ports = typed_output_ports(node.ports)
     if len(ports) < 2:
         return []
-    artifacts = []
+    return [_port_artifact(port) for port in ports]
+
+
+def _one_output_per_port(node, outputs: list[ExpectedArtifact]) -> list[ExpectedArtifact]:
+    """Give each output port of a node with several ports its own artifact.
+
+    Used for nodes that declare no output artifacts. The planned outputs keep
+    the ports they name; outputs without a known port go, in order, to the
+    ports still free, and a port left without an output gets
+    :func:`_port_artifact`. Planned outputs beyond the free ports are dropped:
+    each port carries exactly one artifact. Names and paths are made distinct.
+    """
+    ports = _output_ports(node)
+    port_ids = [str(port["id"]) for port in ports]
+    if len(port_ids) < 2:
+        return outputs
+    by_port = {output.port: output for output in outputs if output.port in port_ids}
+    if all(port_id in by_port for port_id in port_ids):
+        return outputs
+    loose = [output for output in outputs if output.port not in by_port or by_port[output.port] is not output]
+    result: list[ExpectedArtifact] = []
     for port in ports:
-        port_type = parse_port_type(port.get("type"))
-        name = str(port.get("name") or port["id"])
-        common = {"port": str(port["id"]), "description": str(port.get("description") or "")}
-        if port_type.many:  # a collection: one directory holding the items
-            artifacts.append(ExpectedArtifact(
-                name=sanitize_fragment(str(port["id"])).replace("-", "_").lower(), kind="directory",
-                representation="directory", filename=str(port["id"]), **common))
-            continue
-        kind = port_type.kind if port_type.kind in get_args(ArtifactKind) else "binary"
-        suffix = Path(name).suffix.lstrip(".")
-        fmt = str(port.get("format") or suffix or PORT_TYPE_EXTENSIONS.get(kind, "bin"))
-        filename = name if suffix else f"{port['id']}.{fmt}"
-        artifacts.append(ExpectedArtifact(
-            name=sanitize_fragment(Path(filename).stem).replace("-", "_").lower() or str(port["id"]),
-            kind=kind, format=fmt, filename=filename, schema=port.get("schema") or {}, **common))
-    return artifacts
+        port_id = str(port["id"])
+        if port_id in by_port:
+            result.append(by_port[port_id])
+        elif loose:
+            result.append(loose.pop(0).model_copy(update={"port": port_id}))
+        else:
+            result.append(_port_artifact(port))
+    names: set[str] = set()
+    paths: set[str] = set()
+    for index, output in enumerate(result):
+        update: dict[str, Any] = {}
+        tag = sanitize_fragment(output.port).replace("-", "_").lower()
+        if output.name in names:
+            update["name"] = f"{output.name}_{tag}"
+        if _path_overlaps(output.filename, paths):
+            stem, suffix = Path(output.filename).stem, Path(output.filename).suffix
+            update["filename"] = f"{stem}_{tag}{suffix}"
+        if update:
+            result[index] = output = output.model_copy(update=update)
+        names.add(output.name)
+        paths.add(output.filename)
+    return result
+
+
+def _path_overlaps(filename: str, taken: set[str]) -> bool:
+    path = filename.strip("/")
+    return any(path == other.strip("/") or path.startswith(other.strip("/") + "/")
+               or other.strip("/").startswith(path + "/") for other in taken)
 
 
 def expected_outputs_for_node(
+    node,
+    child_ids: list[str],
+    available_inputs: list[FileDescriptor] | None = None,
+) -> list[ExpectedArtifact]:
+    """The planned output artifacts of a node, before any code is written.
+
+    See :func:`_planned_outputs_for_node` for the rules. A task with several
+    output ports that declares no output artifacts then gets one artifact per
+    port (:func:`_one_output_per_port`), so each edge reads the artifact of its
+    own source port.
+    """
+    outputs = _planned_outputs_for_node(node, child_ids, available_inputs)
+    if (is_output_node_kind(node.type) or is_input_node_kind(node.type) or node.type == "flow"
+            or _declared_output_artifacts(node)):
+        return outputs
+    return _one_output_per_port(node, outputs)
+
+
+def _planned_outputs_for_node(
     node,
     child_ids: list[str],
     available_inputs: list[FileDescriptor] | None = None,

@@ -14,6 +14,14 @@ change to it is always listed here.
   image name and the registry's error, instead of "No such image". A failed
   pull is tried once more. An image that is already present is used without
   a pull, as before (#294).
+- Code generation: a task with several output ports that declares no
+  `implementation.output_artifacts` now gets one planned output artifact per
+  output port, each with its own path, also when the ports have no type.
+  Before, only typed ports were split; untyped ports got one output bound to
+  the first port, so every edge from the task read the same file and the
+  sample run failed with "Bound artifacts collide". An untyped port plans a
+  file when its name has an extension and a directory otherwise. Tasks with
+  declared output artifacts are unchanged.
 
 ## 1.0.0 (29 November 2026)
 
