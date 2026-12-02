@@ -457,6 +457,7 @@ const Index = () => {
       throw new Error(
         `Your latest edits could not be saved into ${previousName || 'the open version'}, so the import was stopped. `
         + `Nothing was changed. (${error instanceof Error ? error.message : String(error)})`,
+        { cause: error },
       );
     }
     if (previousUid === MAIN_PIPELINE_VERSION_UID) return null;
@@ -466,6 +467,7 @@ const Index = () => {
     } catch (error) {
       throw new Error(
         `Main could not be read, so the import was stopped. Nothing was changed. (${error instanceof Error ? error.message : String(error)})`,
+        { cause: error },
       );
     }
     return async () => {

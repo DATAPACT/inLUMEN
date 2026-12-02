@@ -173,7 +173,7 @@ const record = (value: unknown): Record<string, unknown> => {
 
 /** Names of the data files attached to a node (code and manifests excluded). */
 export const dataFilenames = (files: unknown) => (Array.isArray(files) ? files : []).flatMap((item) => {
-  let name = '';
+  let name: string;
   if (typeof File !== 'undefined' && item instanceof File) name = item.name;
   else if (item && typeof item === 'object') {
     const entry = item as Record<string, unknown>;

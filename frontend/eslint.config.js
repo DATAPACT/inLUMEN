@@ -1,3 +1,4 @@
+import { fixupPluginRules } from "@eslint/compat";
 import js from "@eslint/js";
 import globals from "globals";
 import reactHooks from "eslint-plugin-react-hooks";
@@ -17,10 +18,16 @@ export default tseslint.config(
     plugins: {
       "react-hooks": reactHooks,
       "react-refresh": reactRefresh.plugin,
-      "jsx-a11y": jsxA11y,
+      // eslint-plugin-jsx-a11y 6.10.2 is written for ESLint 9 and earlier
+      // (package.json overrides its peer range); fixupPluginRules gives its
+      // rules the context methods that ESLint 10 removed.
+      "jsx-a11y": fixupPluginRules(jsxA11y),
     },
     rules: {
-      ...reactHooks.configs.recommended.rules,
+      // The two rules of eslint-plugin-react-hooks 5's recommended set. The
+      // React Compiler rules that version 7 adds to it are not turned on.
+      "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "warn",
       ...jsxA11y.flatConfigs.recommended.rules,
       // Off: eslint-plugin-jsx-a11y 6.10.2 calls minimatch 3, but the
       // "overrides" in package.json pin minimatch 11, and the rule then stops
