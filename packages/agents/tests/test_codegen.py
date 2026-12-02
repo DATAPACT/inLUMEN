@@ -641,3 +641,44 @@ def test_a_wrong_number_of_returned_outputs_says_what_was_returned(tmp_path):
     assert "['total.csv']" in str(error.value) and "2 descriptor(s): ['total.csv', 'notes.json']" in str(error.value)
     with pytest.raises(ArtifactContractError, match="a dict, not a list"):
         validate_result(tmp_path, declared, {"filename": "total.csv"})
+
+
+def test_each_untyped_output_port_feeds_its_own_edge(tmp_path):
+    """A task with two generic output ports and no declared artifacts plans one
+    artifact per port, and each edge reads the artifact of its own port."""
+    def node(flow_id, kind, label, description, **extra):
+        return {"id": flow_id, "data": {"type": kind, "label": label, "description": description, **extra}}
+
+    two_ports = {"inputs": [{"id": "in"}], "outputs": [{"id": "out_a"}, {"id": "out_b"}]}
+    two_inputs = {"inputs": [{"id": "in_a"}, {"id": "in_b"}], "outputs": [{"id": "out"}]}
+    graph = {
+        "nodes": [
+            node("1", "source", "Orders", "Order table"),
+            node("2", "task", "Split Orders", "Split the orders in two parts", ports=two_ports),
+            node("3", "task", "Compare Parts", "Compare the two parts", ports=two_inputs),
+            node("4", "destination", "Report", "CSV with the comparison"),
+        ],
+        "edges": [
+            {"id": "e1", "source": "1", "target": "2", "targetHandle": "in"},
+            {"id": "e2", "source": "2", "target": "3", "sourceHandle": "out_a", "targetHandle": "in_a"},
+            {"id": "e3", "source": "2", "target": "3", "sourceHandle": "out_b", "targetHandle": "in_b"},
+            {"id": "e4", "source": "3", "target": "4"},
+        ],
+        "pipeline": {"name": "Orders"},
+    }
+    plans = []
+
+    def capture(prompt):
+        plans.append(prompt["pipeline_plan"])
+        return _valid(prompt)
+
+    result = asyncio.run(generate(graph, model=Scripted(capture)))
+    split = next(n for n in plans[0]["nodes"] if n["flow_id"] == "2")
+    ports = [output["port"] for output in split["outputs"]]
+    filenames = [output["filename"] for output in split["outputs"]]
+    assert ports == ["out_a", "out_b"] and len(set(filenames)) == 2
+    compare = next(n for n in plans[0]["nodes"] if n["flow_id"] == "3")
+    bound = {item["target_port"]: (item["source_port"], item["filename"]) for item in compare["inputs"]}
+    assert bound["in_a"][0] == "out_a" and bound["in_b"][0] == "out_b"
+    assert bound["in_a"][1] != bound["in_b"][1]
+    assert result.accepted, result.validation
