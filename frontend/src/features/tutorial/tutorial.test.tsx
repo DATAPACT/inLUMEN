@@ -9,10 +9,12 @@ import {
   findTargetBox,
   hasSeenTour,
   markTourSeen,
+  placeInCorner,
   placePopover,
   shouldAutoOpenTour,
 } from './tourState';
 import { useTutorial } from './useTutorial';
+import { NO_PROGRESS, nextProgress, type PracticeCanvas } from './practice';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -82,9 +84,9 @@ describe('tour state', () => {
 });
 
 describe('tour steps', () => {
-  it('has eight to ten steps with their own ids and data-tour targets', () => {
+  it('has eight to twelve steps with their own ids and data-tour targets', () => {
     expect(TOUR_STEPS.length).toBeGreaterThanOrEqual(8);
-    expect(TOUR_STEPS.length).toBeLessThanOrEqual(10);
+    expect(TOUR_STEPS.length).toBeLessThanOrEqual(12);
     expect(new Set(TOUR_STEPS.map(step => step.id)).size).toBe(TOUR_STEPS.length);
     for (const step of TOUR_STEPS) {
       expect(step.title).not.toBe('');
@@ -111,7 +113,34 @@ describe('steps on adding and deleting', () => {
     const step = byId('delete-step');
     expect(step.text).toMatch(/right-click/i);
     expect(step.text).toMatch(/Delete or Backspace/);
-    expect(step.targets).toEqual(['[data-tour="canvas"]']);
+    expect(step.targets).toContain('[data-tour="canvas"]');
+  });
+});
+
+describe('hands-on steps', () => {
+  const ids = TOUR_STEPS.map(step => step.id);
+  const byId = (id: string) => TOUR_STEPS.find(step => step.id === id)!;
+
+  it('show adding, moving and connecting, and deleting on the canvas, then let the user try', () => {
+    expect(['add-step', 'canvas', 'delete-step', 'try'].map(id => byId(id).practice))
+      .toEqual(['watch-add', 'watch-connect', 'watch-delete', 'try']);
+    // One run of practice steps, so the practice canvas is shown once.
+    const practice = ids.filter(id => byId(id).practice);
+    expect(ids.indexOf(practice[practice.length - 1]) - ids.indexOf(practice[0])).toBe(practice.length - 1);
+    for (const id of practice) {
+      expect(byId(id).union).toBe(true);
+      expect(byId(id).targets).toEqual(['[data-tour="library"]', '[data-tour="canvas"]']);
+    }
+  });
+
+  it('ticks a task when the practice canvas shows it was done', () => {
+    let progress = nextProgress(NO_PROGRESS, { nodes: 2, edges: 0 }, { nodes: 3, edges: 0 });
+    expect(progress).toEqual({ added: true, connected: false, deleted: false });
+    progress = nextProgress(progress, { nodes: 3, edges: 0 }, { nodes: 3, edges: 1 });
+    progress = nextProgress(progress, { nodes: 3, edges: 1 }, { nodes: 2, edges: 0 });
+    expect(progress).toEqual({ added: true, connected: true, deleted: true });
+    // A task stays ticked.
+    expect(nextProgress(progress, { nodes: 2, edges: 0 }, { nodes: 2, edges: 0 })).toEqual(progress);
   });
 });
 
@@ -124,6 +153,13 @@ describe('tour targets and placement', () => {
     expect(findTargetBox(steps[1], viewport)).toEqual({ left: 10, top: 10, width: 80, height: 30 });
     addTarget('panel', { left: 0, top: 60, width: 250, height: 600 });
     expect(findTargetBox(steps[1], viewport)?.width).toBe(250);
+  });
+
+  it('frames all targets on screen together for a union step', () => {
+    addTarget('left', { left: 0, top: 100, width: 200, height: 500 });
+    addTarget('right', { left: 210, top: 80, width: 600, height: 600 });
+    const step: TourStep = { id: 'u', title: 'U', text: 'U', targets: ['[data-tour="left"]', '[data-tour="right"]', '[data-tour="gone"]'], union: true };
+    expect(findTargetBox(step, viewport)).toEqual({ left: 0, top: 80, width: 810, height: 600 });
   });
 
   it('treats hidden and off-screen targets as missing', () => {
@@ -146,6 +182,10 @@ describe('tour targets and placement', () => {
     expect(placePopover({ left: 400, top: 700, width: 200, height: 40 }, popover, viewport).side).toBe('top');
     expect(placePopover({ left: 0, top: 60, width: 250, height: 700 }, popover, viewport).side).toBe('right');
     expect(placePopover({ left: 760, top: 60, width: 260, height: 700 }, popover, viewport).side).toBe('left');
+  });
+
+  it('puts the pop-up of a hands-on step in the bottom right corner', () => {
+    expect(placeInCorner({ width: 320, height: 200 }, viewport)).toEqual({ left: 688, top: 552, side: null, pointerOffset: 0 });
   });
 
   it('centres the pop-up without a pointer when there is no target or no room', () => {
@@ -314,6 +354,99 @@ describe('tour', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('tour with the practice canvas', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let graph: { nodes: number; edges: number };
+  let practice: PracticeCanvas & { begin: ReturnType<typeof vi.fn<PracticeCanvas['begin']>>; end: ReturnType<typeof vi.fn<PracticeCanvas['end']>> };
+  const practiceSteps: TourStep[] = [
+    { id: 'intro', title: 'Intro', text: 'Before.', targets: [] },
+    { id: 'watch', title: 'Watch', text: 'An example.', targets: ['[data-tour="canvas"]'], union: true, corner: true, practice: 'watch-add' },
+    { id: 'try', title: 'Try', text: 'Your turn.', targets: ['[data-tour="canvas"]'], union: true, corner: true, practice: 'try' },
+    { id: 'after', title: 'After', text: 'Done.', targets: [] },
+  ];
+  const mount = (onClose = vi.fn()) =>
+    act(async () => root.render(<Tutorial open onClose={onClose} steps={practiceSteps} practice={practice} demoSpeed={0} />));
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    graph = { nodes: 0, edges: 0 };
+    practice = {
+      begin: vi.fn(async () => {}),
+      end: vi.fn(),
+      clear: vi.fn(),
+      addFromLibrary: vi.fn(() => null),
+      moveStep: vi.fn(),
+      connect: vi.fn(async () => false),
+      count: () => graph,
+    };
+    addTarget('canvas', { left: 200, top: 60, width: 800, height: 700 });
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    document.body.innerHTML = '';
+    vi.useRealTimers();
+  });
+
+  it('shows the practice canvas only during the hands-on steps', async () => {
+    await mount();
+    expect(practice.begin).not.toHaveBeenCalled();
+    await click('Next');
+    expect(practice.begin).toHaveBeenCalledOnce();
+    await click('Next');
+    // Still practising: the canvas is not swapped again.
+    expect(practice.begin).toHaveBeenCalledOnce();
+    expect(practice.end).not.toHaveBeenCalled();
+    await click('Next');
+    expect(practice.end).toHaveBeenCalledOnce();
+  });
+
+  it('puts the pipeline back when the tour is closed during practice', async () => {
+    const onClose = vi.fn();
+    await mount(onClose);
+    await click('Next');
+    await press('Escape');
+    expect(onClose).toHaveBeenCalledWith('skipped');
+    await act(async () => root.render(<Tutorial open={false} onClose={onClose} steps={practiceSteps} practice={practice} />));
+    expect(practice.end).toHaveBeenCalledOnce();
+  });
+
+  it('says so when the example cannot find the library items, and can replay it', async () => {
+    await mount();
+    await click('Next');
+    expect(dialog()?.textContent).toContain('Showing the example on the canvas');
+    await tick(5000);
+    expect(dialog()?.textContent).toContain('could not be shown');
+    await click('Replay');
+    expect(dialog()?.textContent).toContain('Showing the example on the canvas');
+  });
+
+  it('lets the user work on the framed area and ticks each task', async () => {
+    await mount();
+    await click('Next');
+    await click('Next');
+    const overlay = document.querySelector<HTMLElement>('[data-tour-overlay]')!;
+    expect(overlay.style.pointerEvents).toBe('none');
+    expect(document.querySelectorAll('[data-tour-shield]')).toHaveLength(4);
+    const done = () => Array.from(document.querySelectorAll('[data-tour-task]'))
+      .filter(task => task.getAttribute('data-done') === 'true')
+      .map(task => task.getAttribute('data-tour-task'));
+    expect(done()).toEqual([]);
+    graph = { nodes: 1, edges: 0 };
+    await tick(300);
+    graph = { nodes: 2, edges: 1 };
+    await tick(300);
+    expect(done()).toEqual(['added', 'connected']);
+    graph = { nodes: 1, edges: 0 };
+    await tick(300);
+    expect(done()).toEqual(['added', 'connected', 'deleted']);
   });
 });
 

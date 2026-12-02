@@ -7,21 +7,34 @@
 // of the window without a pointer.
 //
 // Elements are marked in the app with a `data-tour` attribute.
+//
+// Steps with `practice` use the practice canvas (see practice.ts): the tour
+// builds a small example pipeline on the real canvas, then the user tries.
+
+import type { PracticeKind } from './practice';
 
 export type TourStep = {
   id: string;
   title: string;
   text: string;
   targets: string[];
+  /** Frame all targets that are on screen together, instead of the first one. */
+  union?: boolean;
+  /** Put the pop-up in the bottom right corner of the window, out of the way of the canvas. */
+  corner?: boolean;
+  practice?: PracticeKind;
 };
 
 const mark = (name: string) => `[data-tour="${name}"]`;
+
+/** Library and canvas, framed together in the hands-on steps. */
+const WORKSPACE = [mark('library'), mark('canvas')];
 
 export const TOUR_STEPS: TourStep[] = [
   {
     id: 'welcome',
     title: 'Welcome to inLUMEN',
-    text: 'In inLUMEN you design a data pipeline as a graph of steps. This short tour shows the main parts of the workspace. You can skip it at any time and open it again from Help.',
+    text: 'In inLUMEN you design a data pipeline as a graph of steps. This short tour shows the main parts of the workspace. On a practice canvas it builds a small pipeline, Source → Task → Destination, and then you try it yourself. You can skip the tour at any time and open it again from Help.',
     targets: [],
   },
   {
@@ -33,20 +46,38 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: 'add-step',
     title: 'Add a step',
-    text: 'Drag an item from the library and drop it on the canvas to add it as a step. Without a mouse, move to an item with Tab and press Enter or Space: the step is placed in a free spot on the canvas.',
-    targets: [mark('library'), mark('library-toggle')],
+    text: 'Watch: Source, Task and Destination are dragged from the library and dropped on the canvas. This is a practice canvas: nothing on it is saved, and your own pipeline comes back when the tour moves on. Without a mouse, move to a library item with Tab and press Enter or Space.',
+    targets: WORKSPACE,
+    union: true,
+    corner: true,
+    practice: 'watch-add',
   },
   {
     id: 'canvas',
-    title: 'Canvas',
-    text: 'The pipeline is drawn here. Drag a step to move it. To connect two steps, drag from a port of one step to a port of the other.',
-    targets: [mark('canvas')],
+    title: 'Move and connect steps',
+    text: 'Drag a step to move it. To connect two steps, drag from the dot on the right side of one step to the dot on the left side of the next.',
+    targets: WORKSPACE,
+    union: true,
+    corner: true,
+    practice: 'watch-connect',
   },
   {
     id: 'delete-step',
     title: 'Delete a step',
-    text: 'Right-click a step or a connection and choose Delete. You can also select one or more steps and press Delete or Backspace. Undo brings a deleted step back.',
-    targets: [mark('canvas')],
+    text: 'Right-click a step and choose Delete step; its connections are deleted with it. You can also select one or more steps and press Delete or Backspace. Undo brings a deleted step back.',
+    targets: WORKSPACE,
+    union: true,
+    corner: true,
+    practice: 'watch-delete',
+  },
+  {
+    id: 'try',
+    title: 'Your turn',
+    text: 'Now try it on the practice canvas. Each task is ticked when you have done it. Click Next when you are ready.',
+    targets: WORKSPACE,
+    union: true,
+    corner: true,
+    practice: 'try',
   },
   {
     id: 'chat',
@@ -79,3 +110,10 @@ export const TOUR_STEPS: TourStep[] = [
     targets: [mark('help')],
   },
 ];
+
+/** The tasks of the "Your turn" step. */
+export const TRY_TASKS = [
+  { key: 'added', text: 'Drag a step from the library onto the canvas.' },
+  { key: 'connected', text: 'Connect two steps: drag from the dot on the right of one step to the dot on the left of another.' },
+  { key: 'deleted', text: 'Delete a step: right-click it and choose Delete step.' },
+] as const;

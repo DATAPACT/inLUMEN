@@ -1,4 +1,5 @@
 import { graphWrite, resetPersistence } from '@/features/flow/persistenceState';
+import { practiceAnswer } from '@/features/flow/practiceCanvas';
 import { AUTH_ENABLED } from '@/config/auth';
 import { appendErrorReference, splitErrorReference } from '@/lib/errorReference';
 
@@ -162,6 +163,11 @@ export const apiFetch = (
   const timeoutMs = options.timeoutMs !== undefined ? options.timeoutMs : requestTimeoutFor(path, method);
   const send = () => fetchWithTimeout(url, (AUTH_ENABLED && _token) || _workspaceId || headers.has("If-Match") ? { ...init, headers } : init, timeoutMs)
     .then(withErrorReference);
+  if (mutation && graph) {
+    // The tour's practice canvas is never saved (see practiceCanvas.ts).
+    const practice = practiceAnswer(path);
+    if (practice) return practice;
+  }
   if (mutation && graph) return graphWrite((revision) => {
     const expectedRevision = options.expectedGraphRevision === undefined
       ? revision

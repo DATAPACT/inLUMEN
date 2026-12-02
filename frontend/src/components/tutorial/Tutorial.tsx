@@ -6,14 +6,33 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
-import { TOUR_STEPS, type TourStep } from '@/features/tutorial/tourSteps';
-import { findTargetBox, placePopover, type Box, type PopoverSide, type Size } from '@/features/tutorial/tourState';
+import { Check, RotateCcw } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { TOUR_STEPS, TRY_TASKS, type TourStep } from '@/features/tutorial/tourSteps';
+import { findTargetBox, placeInCorner, placePopover, type Box, type PopoverSide, type Size } from '@/features/tutorial/tourState';
+import {
+  DEMOS,
+  DemoAborted,
+  NO_PROGRESS,
+  nextProgress,
+  type PointerState,
+  type PracticeCanvas,
+  type TryProgress,
+} from '@/features/tutorial/practice';
+import { TourPointer } from './TourPointer';
 
 type TutorialProps = {
   open: boolean;
   /** Called when the tour is finished or skipped. */
   onClose: (reason: 'finished' | 'skipped') => void;
   steps?: TourStep[];
+  /**
+   * The practice canvas of the page. Without it, steps with `practice` show
+   * their text only.
+   */
+  practice?: PracticeCanvas;
+  /** Multiplies the durations of the examples; 0 in tests. */
+  demoSpeed?: number;
 };
 
 const HIGHLIGHT_PADDING = 4;
@@ -40,7 +59,7 @@ const pointerStyle = (side: PopoverSide, offset: number): React.CSSProperties =>
  * While open it re-measures the target every 300 ms and on resize/scroll, keeps
  * keyboard focus in the pop-up (Escape skips), and returns focus on close.
  */
-export function Tutorial({ open, onClose, steps = TOUR_STEPS }: TutorialProps) {
+export function Tutorial({ open, onClose, steps = TOUR_STEPS, practice, demoSpeed = 1 }: TutorialProps) {
   const [index, setIndex] = useState(0);
   const [target, setTarget] = useState<Box | null>(null);
   const [viewport, setViewport] = useState<Size>(viewportSize);
@@ -50,6 +69,78 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS }: TutorialProps) {
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const step = steps[Math.min(index, steps.length - 1)];
   const isLast = index >= steps.length - 1;
+  const [pointer, setPointerState] = useState<PointerState | null>(null);
+  const pointerRef = useRef<PointerState | null>(null);
+  const setPointer = useCallback((next: PointerState | null) => {
+    pointerRef.current = next;
+    setPointerState(next);
+  }, []);
+  const [replay, setReplay] = useState(0);
+  const [demoState, setDemoState] = useState<'idle' | 'playing' | 'done' | 'failed'>('idle');
+  const [progress, setProgress] = useState<TryProgress>(NO_PROGRESS);
+  const practiceKind = practice ? step?.practice : undefined;
+  const interactive = practiceKind === 'try';
+  const inPractice = open && !!practiceKind;
+  const practiceReady = useRef<Promise<void> | null>(null);
+
+  // The practice canvas is shown while a hands-on step is open, and the
+  // user's pipeline is put back as soon as the tour leaves those steps or closes.
+  useEffect(() => {
+    if (!practice) return;
+    if (inPractice) {
+      practiceReady.current ??= practice.begin();
+    } else if (practiceReady.current) {
+      practiceReady.current = null;
+      practice.end();
+    }
+  }, [inPractice, practice]);
+  useEffect(() => () => {
+    if (practiceReady.current) practice?.end();
+    practiceReady.current = null;
+  }, [practice]);
+
+  // Plays the example of the step; a new step, Replay or closing stops it.
+  useEffect(() => {
+    if (!open || !practice || !practiceKind || practiceKind === 'try') return;
+    const controller = new AbortController();
+    const ctx = {
+      signal: controller.signal,
+      canvas: practice,
+      pointer: () => pointerRef.current,
+      setPointer,
+      speed: demoSpeed,
+    };
+    setDemoState('playing');
+    void (async () => {
+      try {
+        await practiceReady.current;
+        const shown = await DEMOS[practiceKind](ctx);
+        if (!controller.signal.aborted) setDemoState(shown ? 'done' : 'failed');
+      } catch (error) {
+        if (!(error instanceof DemoAborted) && !controller.signal.aborted) setDemoState('failed');
+      }
+    })();
+    return () => controller.abort();
+  }, [demoSpeed, open, practice, practiceKind, replay, setPointer]);
+
+  // The pointer is only shown during an example.
+  useEffect(() => {
+    if (!practiceKind || practiceKind === 'try') setPointer(null);
+  }, [practiceKind, setPointer]);
+
+  // Your turn: ticks a task when the practice canvas shows it was done.
+  useEffect(() => {
+    if (!open || !practice || !interactive) return;
+    setProgress(NO_PROGRESS);
+    let before = practice.count();
+    const timer = window.setInterval(() => {
+      const previous = before;
+      const after = practice.count();
+      before = after;
+      setProgress(current => nextProgress(current, previous, after));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [interactive, open, practice]);
 
   // Start at the first step each time the tour opens, and give the focus
   // back to where it was when the tour closes.
@@ -106,6 +197,7 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS }: TutorialProps) {
     if (open) nextRef.current?.focus();
   }, [open, index]);
 
+
   // Keyboard: Escape skips, Tab stays inside the pop-up.
   useEffect(() => {
     if (!open) return;
@@ -113,12 +205,14 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS }: TutorialProps) {
       const popover = popoverRef.current;
       if (!popover) return;
       if (event.key === 'Escape') {
+        // Escape in an open menu (the right-click menu of the canvas) closes that menu.
+        if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
         event.preventDefault();
         event.stopPropagation();
         skip();
         return;
       }
-      if (event.key !== 'Tab') return;
+      if (event.key !== 'Tab' || interactive) return;
       const buttons = Array.from(popover.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
       if (buttons.length === 0) return;
       const position = buttons.indexOf(document.activeElement as HTMLButtonElement);
@@ -133,6 +227,8 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS }: TutorialProps) {
       const focused = event.target;
       if (!popover || !(focused instanceof Element) || popover.contains(focused)) return;
       if (focused.closest(OTHER_LAYERS)) return;
+      // In "Your turn" the user works on the canvas and the library.
+      if (interactive) return;
       nextRef.current?.focus();
     };
     document.addEventListener('keydown', onKeyDown, true);
@@ -141,15 +237,16 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS }: TutorialProps) {
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('focusin', onFocusIn);
     };
-  }, [open, skip]);
+  }, [interactive, open, skip]);
 
   if (!open || !step) return null;
 
-  const placement = placePopover(target, popoverSize, viewport);
+  const placement = step.corner && practiceKind ? placeInCorner(popoverSize, viewport) : placePopover(target, popoverSize, viewport);
   const dim = 'rgb(0 0 0 / 0.55)';
 
   return createPortal(
-    <div data-tour-overlay="" style={{ position: 'fixed', inset: 0, zIndex: 100, pointerEvents: 'auto' }}>
+    <div data-tour-overlay="" style={{ position: 'fixed', inset: 0, zIndex: 100, pointerEvents: interactive && target ? 'none' : 'auto' }}>
+      {interactive && target ? <ClickShield box={target} /> : null}
       {target ? (
         <div
           data-tour-highlight=""
@@ -163,6 +260,7 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS }: TutorialProps) {
             height: target.height + HIGHLIGHT_PADDING * 2,
             // A very large shadow dims everything outside the frame.
             boxShadow: `0 0 0 9999px ${dim}`,
+            pointerEvents: 'none',
           }}
         />
       ) : (
@@ -175,7 +273,7 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS }: TutorialProps) {
         aria-labelledby="tour-title"
         aria-describedby="tour-text"
         className="w-80 max-w-[calc(100vw-1rem)] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl"
-        style={{ position: 'fixed', left: placement.left, top: placement.top }}
+        style={{ position: 'fixed', left: placement.left, top: placement.top, pointerEvents: 'auto' }}
       >
         {placement.side ? (
           <div
@@ -187,6 +285,42 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS }: TutorialProps) {
         ) : null}
         <h2 id="tour-title" className="text-sm font-semibold">{step.title}</h2>
         <p id="tour-text" className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{step.text}</p>
+        {practiceKind && practiceKind !== 'try' ? (
+          <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+            <span aria-live="polite" className="mr-auto">
+              {demoState === 'playing' ? 'Showing the example on the canvas…'
+                : demoState === 'failed' ? 'The example could not be shown: the library items Source, Task and Destination were not found.'
+                  : 'Example done.'}
+            </span>
+            <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs" onClick={() => setReplay(count => count + 1)}>
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              Replay
+            </Button>
+          </div>
+        ) : null}
+        {practiceKind === 'try' ? (
+          <ul className="mt-3 space-y-2 text-sm" aria-label="Tasks">
+            {TRY_TASKS.map(task => {
+              const done = progress[task.key];
+              return (
+                <li key={task.key} data-tour-task={task.key} data-done={done ? 'true' : 'false'} className="flex gap-2">
+                  <span
+                    className={cn(
+                      'mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
+                      done ? 'border-primary bg-primary text-primary-foreground' : 'border-muted-foreground/50',
+                    )}
+                  >
+                    {done ? <Check className="h-3 w-3" aria-hidden="true" /> : null}
+                  </span>
+                  <span className={cn(done && 'text-muted-foreground line-through')}>
+                    {task.text}
+                    <span className="sr-only">{done ? ' Done.' : ' Not done yet.'}</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
         <div className="mt-4 flex items-center gap-2">
           <span className="mr-auto text-xs text-muted-foreground" aria-live="polite">
             Step {index + 1} of {steps.length}
@@ -202,8 +336,28 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS }: TutorialProps) {
           </Button>
         </div>
       </div>
+      {pointer && practiceKind && practiceKind !== 'try' ? <TourPointer pointer={pointer} /> : null}
     </div>,
     document.body,
+  );
+}
+
+/** Blocks clicks around `box`, so only the framed part of the page can be used. */
+function ClickShield({ box }: { box: Box }) {
+  const right = box.left + box.width;
+  const bottom = box.top + box.height;
+  const parts: React.CSSProperties[] = [
+    { left: 0, top: 0, right: 0, height: Math.max(0, box.top) },
+    { left: 0, top: bottom, right: 0, bottom: 0 },
+    { left: 0, top: box.top, width: Math.max(0, box.left), height: box.height },
+    { left: right, top: box.top, right: 0, height: box.height },
+  ];
+  return (
+    <>
+      {parts.map((style, position) => (
+        <div key={position} data-tour-shield="" aria-hidden="true" style={{ position: 'fixed', pointerEvents: 'auto', ...style }} />
+      ))}
+    </>
   );
 }
 

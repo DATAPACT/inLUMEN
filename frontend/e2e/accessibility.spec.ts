@@ -95,12 +95,15 @@ test('each step of the tour has no serious accessibility violations', async ({ p
   await openEditor(page);
   await page.getByRole('button', { name: 'Help' }).click();
   await page.getByRole('button', { name: 'Start the tour' }).click();
-  for (let index = 1; index <= 10; index++) {
-    const popup = page.getByRole('dialog').filter({ hasText: `Step ${index} of 10` });
+  const steps = 11;
+  for (let index = 1; index <= steps; index++) {
+    const popup = page.getByRole('dialog').filter({ hasText: `Step ${index} of ${steps}` });
     await expect(popup).toBeVisible();
     await expectNoSeriousA11yViolations(page, '[role="dialog"]');
     // A click, so that the pointer rests on Next of the following step when two
     // steps share a target: the hover colour of the button is checked too.
-    if (index < 10) await popup.getByRole('button', { name: 'Next' }).click();
+    if (index < steps) await popup.getByRole('button', { name: 'Next' }).click();
   }
+  // The steps of the pipeline are back after the practice canvas of the tour.
+  await expect(page.locator('#canvas-panel .react-flow__node')).toHaveCount(3);
 });

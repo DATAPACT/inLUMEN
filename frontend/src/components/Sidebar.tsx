@@ -594,6 +594,7 @@ export function Sidebar({
                             type: 'custom',
                             data: createNodeDataFromDefinition(definition),
                           })))}
+                          data-tour-item={definition.id}
                           draggable
                           onDragStart={(event) =>
                             onDragStart(event, {
