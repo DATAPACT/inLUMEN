@@ -65,7 +65,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ResizablePanelGroup, ResizablePanel, ResizableHandle } from '@/components/ui/resizable';
-import type { ImperativePanelHandle } from 'react-resizable-panels';
+import { useDefaultLayout, type PanelImperativeHandle } from 'react-resizable-panels';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -132,6 +132,12 @@ type DragNodeType = {
  * Editor page component (default export, loaded lazily by App). Expects to run inside
  * AuthProvider, which re-mounts it when the user or workspace changes.
  */
+/** Open a collapsed panel at its last size, or at 25% when it has none yet. */
+const expandPanel = (panel: PanelImperativeHandle) => {
+  panel.expand();
+  if (panel.isCollapsed()) panel.resize('25%');
+};
+
 const Index = () => {
   const [workspaceStorage] = useState(() => getWorkspaceStorage());
   const [selectedNode, setSelectedNode] = useState<FlowNode | null>(null);
@@ -157,8 +163,10 @@ const Index = () => {
   const { session, authEnabled } = useAuthSession();
   const canManageSharedLLM = canManageApplicationLLM(authEnabled, session);
   const flowCanvasRef = useRef<FlowCanvasRef>(null);
-  const libraryPanelRef = useRef<ImperativePanelHandle>(null);
-  const rightPanelRef = useRef<ImperativePanelHandle>(null);
+  const libraryPanelRef = useRef<PanelImperativeHandle>(null);
+  const rightPanelRef = useRef<PanelImperativeHandle>(null);
+  // The panel sizes a user sets are kept in localStorage between visits.
+  const workspaceLayout = useDefaultLayout({ id: 'inlumen-workspace-panels-v4' });
   const activeChatTurnRef = useRef<{
     turnId: string;
     controller: AbortController;
@@ -200,15 +208,15 @@ const Index = () => {
   useLayoutEffect(() => {
     const panel = libraryPanelRef.current;
     if (!panel) return;
-    if (isLibraryOpen && panel.isCollapsed()) panel.expand(25);
-    if (!isLibraryOpen && panel.isExpanded()) panel.collapse();
+    if (isLibraryOpen && panel.isCollapsed()) expandPanel(panel);
+    if (!isLibraryOpen && !panel.isCollapsed()) panel.collapse();
   }, [isLibraryOpen]);
 
   useLayoutEffect(() => {
     const panel = rightPanelRef.current;
     if (!panel) return;
-    if (rightPanel && panel.isCollapsed()) panel.expand(25);
-    if (!rightPanel && panel.isExpanded()) panel.collapse();
+    if (rightPanel && panel.isCollapsed()) expandPanel(panel);
+    if (!rightPanel && !panel.isCollapsed()) panel.collapse();
   }, [rightPanel]);
 
   useEffect(() => {
@@ -1372,19 +1380,19 @@ const Index = () => {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {showFlowLayout ? (
           <ResizablePanelGroup
-            direction="horizontal"
+            orientation="horizontal"
             className="min-w-0 flex-1"
-            autoSaveId="inlumen-workspace-panels-v3"
+            defaultLayout={workspaceLayout.defaultLayout}
+            onLayoutChanged={workspaceLayout.onLayoutChanged}
           >
             <ResizablePanel
-              ref={libraryPanelRef}
+              panelRef={libraryPanelRef}
               id="library-panel"
-              order={1}
-              defaultSize={isLibraryOpen ? 25 : 0}
-              minSize={18}
-              maxSize={32}
+              defaultSize={isLibraryOpen ? '25%' : '0%'}
+              minSize="18%"
+              maxSize="32%"
               collapsible
-              collapsedSize={0}
+              collapsedSize="0%"
             >
               {isLibraryOpen ? (
                 <Suspense fallback={<p role="status" className="p-4">Loading panel…</p>}><Sidebar
@@ -1413,9 +1421,8 @@ const Index = () => {
 
             <ResizablePanel
               id="canvas-panel"
-              order={2}
-              defaultSize={isLibraryOpen ? (rightPanel ? 50 : 75) : (rightPanel ? 75 : 100)}
-              minSize={35}
+              defaultSize={`${isLibraryOpen ? (rightPanel ? 50 : 75) : (rightPanel ? 75 : 100)}%`}
+              minSize="35%"
             >
               <div className="h-full bg-background" data-tour="canvas">
                 <WrappedFlowCanvas
@@ -1446,14 +1453,13 @@ const Index = () => {
               withHandle
             />
             <ResizablePanel
-              ref={rightPanelRef}
+              panelRef={rightPanelRef}
               id="right-panel"
-              order={3}
-              defaultSize={rightPanel ? 25 : 0}
-              minSize={20}
-              maxSize={38}
+              defaultSize={rightPanel ? '25%' : '0%'}
+              minSize="20%"
+              maxSize="38%"
               collapsible
-              collapsedSize={0}
+              collapsedSize="0%"
             >
               {rightPanel ? (
                 rightPanel === 'inspector' ? (
