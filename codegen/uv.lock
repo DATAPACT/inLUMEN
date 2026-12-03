@@ -440,7 +440,7 @@ wheels = [
 
 [[package]]
 name = "inlumen-agents"
-version = "1.0.0"
+version = "1.0.1"
 source = { editable = "../packages/agents" }
 dependencies = [
     { name = "jsonschema" },
@@ -462,7 +462,7 @@ provides-extras = ["design", "codegen", "dev"]
 
 [[package]]
 name = "inlumen-codegen-service"
-version = "1.0.0"
+version = "1.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "docker" },

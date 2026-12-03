@@ -1,6 +1,6 @@
 [project]
 name = "inlumen-codegen-service"
-version = "1.0.0"
+version = "1.0.1"
 description = "Standalone FastAPI service for InLumen node code generation."
 requires-python = ">=3.11"
 dependencies = [

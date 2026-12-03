@@ -7,6 +7,20 @@ GitHub.
 
 ## Unreleased
 
+## 1.0.1 — 2026-12-03
+
+A patch release. The library, the code generation service, the runner and
+the frontend carry the version `1.0.1`. No change to the formats or the
+public API listed in the [support policy](docs/support-policy.md).
+
+- **Code generation.** A task with several untyped output ports and no
+  declared output artifacts gets one planned output per port. Before, every
+  edge from the task read the same file and the sample run failed with
+  "Bound artifacts collide" (#313).
+- The tour builds an example pipeline on the real canvas, then lets the user
+  try on a practice canvas that is not saved (#306).
+- Frontend dependency updates: ESLint 10 (#309) and react-resizable-panels 4
+  (#308).
 - The editor no longer shows "Couldn't save" after the first chat proposal
   is applied on a new workspace. The saved graph now always names the Main
   version "Main", also before that version is stored, so writing the

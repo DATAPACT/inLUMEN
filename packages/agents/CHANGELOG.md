@@ -7,6 +7,10 @@ change to it is always listed here.
 
 ## Unreleased
 
+## 1.0.1 (3 December 2026)
+
+With inLUMEN `v1.0.1`. No change to the public API.
+
 ### Fixed
 
 - Docker sandbox: when the base image is missing and its pull fails, the
