@@ -10,5 +10,10 @@ def test_every_codegen_system_prompt_has_the_task_fidelity_rules():
 
 def test_the_classical_plan_marks_its_parameters_as_defaults():
     plan = resolve_implementation_plan({}, label="Train model", trains_model=True)
-    assert plan["inference_parameters"]["test_size"] == CLASSICAL_ML_PLAN["inference_parameters"]["test_size"]
-    assert "takes precedence" in plan["parameter_precedence"]
+    # No default number the code generator could take for the task's own value.
+    assert plan["inference_parameters"] == {} == CLASSICAL_ML_PLAN["inference_parameters"]
+    assert "75/25 means test_size=0.25" in plan["parameter_precedence"]
+    # A proposal's own split is kept.
+    proposed = resolve_implementation_plan({"inference_parameters": {"test_size": 0.25, "x": 1}},
+                                           label="Train model", trains_model=True)
+    assert proposed["inference_parameters"] == {"test_size": 0.25}
