@@ -7,6 +7,22 @@ GitHub.
 
 ## Unreleased
 
+## 1.0.2 — 2026-12-03
+
+A patch release. The library, the code generation service, the runner and
+the frontend carry the version `1.0.2`. No change to the formats or the
+public API listed in the [support policy](docs/support-policy.md).
+
+- **Artifact contracts.** JSON artifacts are checked against their schema also
+  when `jsonschema` is not installed, with a built-in check of the common
+  keywords.
+- **Code generation.** Generated code follows the values a task states (split
+  fractions, seeds, hyperparameters, counts) over the plan's defaults, uses
+  standard library functions for standard operations, and writes tabular
+  outputs in a deterministic row order. The classical ML plan no longer
+  carries a default `test_size`, which generated code used even when the
+  task stated another split.
+
 ## 1.0.1 — 2026-12-03
 
 A patch release. The library, the code generation service, the runner and
