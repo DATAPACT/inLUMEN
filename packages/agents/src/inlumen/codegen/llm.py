@@ -562,6 +562,22 @@ implementation constraints. Do not use subprocess, eval, exec, os.system, or
 undeclared network access."""
 
 
+# Rules on following the task, given to every code-generation request (node and
+# pipeline). A plan's defaults (for example the classical ML plan's test_size) are
+# fallbacks: a value the task states must win over them.
+TASK_FIDELITY_RULES = """Follow every value the task or node description states exactly: split
+fractions, seeds, hyperparameters, thresholds, cluster counts, bin counts and
+names. Defaults in an implementation plan (such as inference_parameters or
+selection_strategy) apply only where the task states nothing. Implement a
+standard operation with the library function that provides it, not a
+hand-written equivalent, so results are reproducible: for example scikit-learn's
+train_test_split(..., test_size=..., random_state=..., stratify=y) for a
+stratified split, StandardScaler, KMeans(n_clusters=..., random_state=...,
+n_init=...). Write tabular outputs in a deterministic row order: the order the
+task states; otherwise sorted by the entity identifier column (such as a *_id
+key), or by the grouping keys for aggregated tables."""
+
+
 PIPELINE_SYSTEM_PROMPT = """You are the inLumen production pipeline code-generation engine.
 Generate one canonical Python module for the supplied pipeline plan. Return
 exactly one JSON object with pipeline_py (string), requirements (array of PEP
@@ -616,6 +632,8 @@ with one ```json block holding an object with requirements (array of PEP 508
 strings) and notes (array of strings), followed by one ```python block holding
 the complete module. Write the code as plain Python, never as a JSON string.
 Never return a Dockerfile."""
+NODE_SYSTEM_PROMPT += "\n" + TASK_FIDELITY_RULES
+PIPELINE_SYSTEM_PROMPT += "\n" + TASK_FIDELITY_RULES
 assert _NODE_JSON_REPLY in NODE_SYSTEM_PROMPT and _PIPELINE_JSON_REPLY in PIPELINE_SYSTEM_PROMPT
 NODE_CODE_SYSTEM_PROMPT = NODE_SYSTEM_PROMPT.replace(_NODE_JSON_REPLY, _NODE_CODE_REPLY)
 PIPELINE_CODE_SYSTEM_PROMPT = PIPELINE_SYSTEM_PROMPT.replace(

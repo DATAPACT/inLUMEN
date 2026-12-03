@@ -7,6 +7,31 @@ change to it is always listed here.
 
 ## Unreleased
 
+## 1.0.2 (3 December 2026)
+
+With inLUMEN `v1.0.2`. No change to the public API.
+
+### Fixed
+
+- Artifact contracts: `validate_artifact` checks a JSON artifact against its
+  schema also when `jsonschema` is not installed (for example in a sandbox
+  image without it). A built-in check covers type, enum, const, required,
+  properties, additionalProperties, items, minItems/maxItems and
+  minimum/maximum; with `jsonschema` installed it is used as before.
+- Code generation follows the values a task states. The node and pipeline
+  system prompts ask for the stated split fractions, seeds, hyperparameters,
+  thresholds and counts, for standard library functions instead of
+  hand-written equivalents (for example scikit-learn's `train_test_split`
+  with `stratify` for a stratified split), and for a deterministic row order
+  in tabular outputs (the stated order, otherwise sorted by the identifier or
+  grouping keys).
+- Classical ML plan: `inference_parameters` no longer carries a default
+  `test_size` and `random_state`. The model took the default 0.2 for the
+  requirement even when the task stated a 75/25 split. The fallback (hold out
+  20%, seed 42) is now a sentence in the plan's `parameter_precedence`, used
+  only when the task states no split. A proposal's own `random_state` and
+  `test_size` are kept.
+
 ## 1.0.1 (3 December 2026)
 
 With inLUMEN `v1.0.1`. No change to the public API.

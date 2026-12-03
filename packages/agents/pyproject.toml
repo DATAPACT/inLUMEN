@@ -1,7 +1,7 @@
 [project]
 name = "inlumen-agents"
 # Versioned with inLUMEN releases (v1.0.0 -> 1.0.0, v1.0.0-rc.1 -> 1.0.0rc1, PEP 440), see docs/adr/0005.
-version = "1.0.1"
+version = "1.0.2"
 description = "inLUMEN's pipeline design and code generation agents, as a library."
 readme = "README.md"
 license = "Apache-2.0"

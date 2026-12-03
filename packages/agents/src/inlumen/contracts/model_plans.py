@@ -730,6 +730,8 @@ ROBERTA_SENTIMENT_PLAN: dict[str, Any] = {
     },
 }
 
+CLASSICAL_ML_PARAMETERS = frozenset({"random_state", "test_size"})
+
 CLASSICAL_ML_PLAN: dict[str, Any] = {
     "schema_version": IMPLEMENTATION_PLAN_SCHEMA,
     "execution_profile": "classical_ml",
@@ -745,10 +747,17 @@ CLASSICAL_ML_PLAN: dict[str, Any] = {
         "numpy>=1.26,<3",
         "joblib>=1.3,<2",
     ],
-    "inference_parameters": {
-        "random_state": 42,
-        "test_size": 0.2,
-    },
+    # Empty unless the proposal sets random_state or test_size: a default number here
+    # was read as the requirement (a stated 75/25 split became test_size 0.2).
+    "inference_parameters": {},
+    # The code generator reads the plan: the fallbacks are words, not parameters.
+    "parameter_precedence": (
+        "Use the split fraction, seed, estimator, hyperparameters and evaluation method "
+        "stated in the task or node description. Only where it states none: hold out "
+        "20% (test_size=0.2) with random_state=42. An A/B train/test split means "
+        "test_size=B/100, for example 75/25 means test_size=0.25. estimator_family and "
+        "selection_strategy are defaults too."
+    ),
     "quality_policy": {
         "schema_version": QUALITY_POLICY_SCHEMA,
         "require_non_empty_training_data": True,
@@ -899,7 +908,7 @@ def _resolve_classical_ml_plan(candidate: dict[str, Any]) -> dict[str, Any]:
         resolved["estimator_family"] = estimator_family
     configured = candidate.get("inference_parameters")
     if isinstance(configured, dict):
-        supported = set(resolved["inference_parameters"])
+        supported = CLASSICAL_ML_PARAMETERS
         for key, value in configured.items():
             if key in supported:
                 resolved["inference_parameters"][key] = _copy_value(value)

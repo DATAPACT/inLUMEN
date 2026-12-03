@@ -5,6 +5,7 @@ descriptors. Receipts and scratch space live outside the publication directory.
 """
 
 import csv
+import importlib.util
 import json
 import os
 import shutil
@@ -29,6 +30,92 @@ CONTRACT_ID = "inlumen.generic-node@2"
 
 class ArtifactContractError(ValueError):
     pass
+
+
+_JSON_TYPES = {
+    "object": dict,
+    "array": list,
+    "string": str,
+    "boolean": bool,
+    "null": type(None),
+}
+
+
+def _is_type(value, name):
+    if name in ("number", "integer"):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return False
+        return name == "number" or float(value).is_integer()
+    expected = _JSON_TYPES.get(name)
+    return expected is None or isinstance(value, expected)
+
+
+def _basic_schema_errors(schema, value, where="$"):
+    """Errors of ``value`` against the common JSON Schema keywords.
+
+    Used where ``jsonschema`` is not installed, for example a runtime image the
+    platform does not build. Covers type, enum, const, required, properties,
+    additionalProperties, items, minItems, maxItems, minimum and maximum; other
+    keywords are not checked.
+    """
+    if not isinstance(schema, dict):
+        return []
+    types = schema.get("type")
+    if types is not None:
+        names = types if isinstance(types, list) else [types]
+        if not any(_is_type(value, name) for name in names):
+            return [f"{where}: {value!r} is not of type {types!r}"]
+    if "enum" in schema and value not in schema["enum"]:
+        return [f"{where}: {value!r} is not one of {schema['enum']!r}"]
+    if "const" in schema and value != schema["const"]:
+        return [f"{where}: {value!r} was expected to be {schema['const']!r}"]
+    errors = []
+    if isinstance(value, dict):
+        for key in schema.get("required") or []:
+            if key not in value:
+                errors.append(f"{where}: {key!r} is a required property")
+        properties = schema.get("properties") or {}
+        extra = schema.get("additionalProperties", True)
+        for key, item in value.items():
+            if key in properties:
+                errors += _basic_schema_errors(properties[key], item, f"{where}.{key}")
+            elif extra is False:
+                errors.append(f"{where}: additional property {key!r} is not allowed")
+            elif isinstance(extra, dict):
+                errors += _basic_schema_errors(extra, item, f"{where}.{key}")
+    if isinstance(value, list):
+        if "minItems" in schema and len(value) < schema["minItems"]:
+            errors.append(f"{where}: has fewer than {schema['minItems']} items")
+        if "maxItems" in schema and len(value) > schema["maxItems"]:
+            errors.append(f"{where}: has more than {schema['maxItems']} items")
+        if isinstance(schema.get("items"), dict):
+            for index, item in enumerate(value):
+                errors += _basic_schema_errors(schema["items"], item, f"{where}[{index}]")
+    if _is_type(value, "number"):
+        if "minimum" in schema and value < schema["minimum"]:
+            errors.append(f"{where}: {value!r} is less than the minimum {schema['minimum']!r}")
+        if "maximum" in schema and value > schema["maximum"]:
+            errors.append(f"{where}: {value!r} is more than the maximum {schema['maximum']!r}")
+    return errors
+
+
+def schema_errors(schema, value):
+    """The messages of ``value``'s violations of ``schema``, first one first.
+
+    Uses ``jsonschema`` (Draft 2020-12) when it is installed; otherwise
+    :func:`_basic_schema_errors`, so that a package whose runtime lacks
+    ``jsonschema`` still checks its JSON outputs instead of failing on the import.
+    """
+    # find_spec, not try/except ImportError: this module is embedded in generated
+    # pipelines, and code generation rejects a speech-recognition node whose code
+    # catches ImportError (it would hide a missing ASR dependency).
+    if importlib.util.find_spec("jsonschema") is None:
+        return _basic_schema_errors(schema, value)
+    from jsonschema import Draft202012Validator
+
+    Draft202012Validator.check_schema(schema)
+    errors = sorted(Draft202012Validator(schema).iter_errors(value), key=lambda e: str(e.path))
+    return [error.message for error in errors]
 
 
 def relative_path(value):
@@ -176,16 +263,10 @@ def validate_artifact(root, declaration, *, exclusive=False):
                 f"Artifact {declaration['name']!r} is not valid JSON: {exc}"
             ) from exc
         if schema:
-            from jsonschema import Draft202012Validator
-
-            Draft202012Validator.check_schema(schema)
-            errors = sorted(
-                Draft202012Validator(schema).iter_errors(value),
-                key=lambda e: str(e.path),
-            )
+            errors = schema_errors(schema, value)
             if errors:
                 raise ArtifactContractError(
-                    f"Artifact {declaration['name']!r} violates its schema: {errors[0].message}"
+                    f"Artifact {declaration['name']!r} violates its schema: {errors[0]}"
                 )
     if not directory and declaration.get("format") == "csv":
         with path.open(encoding="utf-8", newline="") as stream:
