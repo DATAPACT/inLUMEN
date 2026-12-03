@@ -749,6 +749,12 @@ CLASSICAL_ML_PLAN: dict[str, Any] = {
         "random_state": 42,
         "test_size": 0.2,
     },
+    # The code generator reads the plan: these are fallbacks, not requirements.
+    "parameter_precedence": (
+        "inference_parameters, estimator_family and selection_strategy are defaults. "
+        "A split fraction, seed, estimator, hyperparameter or evaluation method stated "
+        "in the task or node description takes precedence."
+    ),
     "quality_policy": {
         "schema_version": QUALITY_POLICY_SCHEMA,
         "require_non_empty_training_data": True,
