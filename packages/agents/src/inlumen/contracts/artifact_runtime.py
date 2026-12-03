@@ -5,6 +5,7 @@ descriptors. Receipts and scratch space live outside the publication directory.
 """
 
 import csv
+import importlib.util
 import json
 import os
 import shutil
@@ -105,10 +106,13 @@ def schema_errors(schema, value):
     :func:`_basic_schema_errors`, so that a package whose runtime lacks
     ``jsonschema`` still checks its JSON outputs instead of failing on the import.
     """
-    try:
-        from jsonschema import Draft202012Validator
-    except ImportError:
+    # find_spec, not try/except ImportError: this module is embedded in generated
+    # pipelines, and code generation rejects a speech-recognition node whose code
+    # catches ImportError (it would hide a missing ASR dependency).
+    if importlib.util.find_spec("jsonschema") is None:
         return _basic_schema_errors(schema, value)
+    from jsonschema import Draft202012Validator
+
     Draft202012Validator.check_schema(schema)
     errors = sorted(Draft202012Validator(schema).iter_errors(value), key=lambda e: str(e.path))
     return [error.message for error in errors]

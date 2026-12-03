@@ -1,4 +1,6 @@
 import builtins
+import contextlib
+import importlib.util
 import json
 import tempfile
 import unittest
@@ -40,7 +42,17 @@ def without_jsonschema():
             raise ImportError("No module named 'jsonschema'")
         return real_import(name, *args, **kwargs)
 
-    return mock.patch.object(builtins, "__import__", refuse)
+    real_find_spec = importlib.util.find_spec
+
+    def no_spec(name, *args, **kwargs):
+        if name == "jsonschema" or name.startswith("jsonschema."):
+            return None
+        return real_find_spec(name, *args, **kwargs)
+
+    stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch.object(builtins, "__import__", refuse))
+    stack.enter_context(mock.patch.object(importlib.util, "find_spec", no_spec))
+    return stack
 
 
 class SchemaCheckWithoutJsonschemaTest(unittest.TestCase):
