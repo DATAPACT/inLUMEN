@@ -410,9 +410,13 @@ pipeline run cannot stall on a model-hub download. Set `HF_TOKEN` in the shell
 that launches `docker compose up`; it is used only by model prefetch.
 
 In-app Dagster runs also prefetch missing reviewed Hugging Face model revisions
-before local inference. Their persistent caches are created on demand as
-`<INLUMEN_MODEL_STORE_VOLUME>-ws-<workspace digest>` and reused by subsequent
-runs in that workspace. The main codegen service does not need a model-volume
+before local inference. The snapshots go into one persistent volume,
+`<INLUMEN_MODEL_STORE_VOLUME>`, shared by all workspaces, so a pinned model is
+downloaded once per deployment. The prefetch runs in a fixed image
+(`inlumen-model-prefetch`, built on first use, or `INLUMEN_MODEL_PREFETCH_IMAGE`)
+rather than in the pipeline image, so no Task dependency can write to the shared
+store; pipeline runs mount it read-only. `INLUMEN_MODEL_STORE_SCOPE=workspace`
+keeps a store per workspace instead (`<INLUMEN_MODEL_STORE_VOLUME>-ws-<workspace digest>`). The main codegen service does not need a model-volume
 mount. The unsuffixed `inlumen_model_store` volume belongs to standalone exported
 bundles; deleting it causes those bundles to download their models again.
 

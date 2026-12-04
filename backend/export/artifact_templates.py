@@ -234,6 +234,22 @@ import os
 from pathlib import Path
 
 MODEL_MANIFEST_SCHEMA = "inlumen.model-artifact@1"
+# Weights for other frameworks that the Python runtime never loads. A
+# repository often ships the same model as PyTorch, TensorFlow and Flax files,
+# which more than doubles the download. Root-level ONNX, GGUF and CTranslate2
+# files are kept: some models are published only in those formats.
+# INLUMEN_MODEL_PREFETCH_ALL_FILES=1 downloads every file of the repository.
+SKIPPED_MODEL_FILES = [
+    "*.h5",
+    "*.msgpack",
+    "*.ot",
+    "*.tflite",
+    "*.mlmodel",
+    "*.mlpackage/*",
+    "coreml/*",
+    "onnx/*",
+    "openvino/*",
+]
 
 
 def _sha256_file(path: Path) -> str:
@@ -289,7 +305,9 @@ def _register_default_revision(model_root: Path, model_id: str, revision: str) -
     )
     refs_dir = repository_cache / "refs"
     refs_dir.mkdir(parents=True, exist_ok=True)
-    temporary_ref = refs_dir / "main.tmp"
+    # Unique temporary names: runs of several workspaces can prefetch the
+    # same model into a shared store at the same time.
+    temporary_ref = refs_dir / f"main.{os.urandom(8).hex()}.tmp"
     # huggingface_hub reads this file verbatim when resolving an alias such as
     # ``main``. Unlike our JSON manifests, the ref must not be newline
     # terminated: the newline becomes part of the revision and prevents the
@@ -401,6 +419,11 @@ def _acquire(model_root: Path, model_id: str, revision: str) -> Path:
             revision=revision,
             cache_dir=str(model_root / "huggingface"),
             token=os.getenv("HF_TOKEN") or None,
+            ignore_patterns=(
+                None
+                if os.getenv("INLUMEN_MODEL_PREFETCH_ALL_FILES") == "1"
+                else SKIPPED_MODEL_FILES
+            ),
         )
     ).resolve()
     _register_default_revision(model_root, model_id, revision)
@@ -421,13 +444,15 @@ def _acquire(model_root: Path, model_id: str, revision: str) -> Path:
     artifact_dir = model_root / "artifacts" / spec_sha256
     artifact_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = artifact_dir / "inlumen-model-manifest.json"
-    temporary_manifest = artifact_dir / "inlumen-model-manifest.json.tmp"
+    temporary_manifest = (
+        artifact_dir / f"inlumen-model-manifest.json.{os.urandom(8).hex()}.tmp"
+    )
     manifest_bytes = (
         json.dumps(manifest, indent=2, sort_keys=True) + "\\n"
     ).encode("utf-8")
     temporary_manifest.write_bytes(manifest_bytes)
     temporary_manifest.replace(manifest_path)
-    temporary_verified = artifact_dir / "VERIFIED.tmp"
+    temporary_verified = artifact_dir / f"VERIFIED.{os.urandom(8).hex()}.tmp"
     temporary_verified.write_text(
         hashlib.sha256(manifest_bytes).hexdigest() + "\\n",
         encoding="utf-8",

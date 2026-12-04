@@ -328,7 +328,7 @@ def _dagster_compose_content(
       HF_TOKEN: "${{HF_TOKEN:-}}"
       HF_HUB_ETAG_TIMEOUT: "${{HF_HUB_ETAG_TIMEOUT:-30}}"
       HF_HUB_DOWNLOAD_TIMEOUT: "${{HF_HUB_DOWNLOAD_TIMEOUT:-600}}"
-      HF_HUB_DISABLE_XET: "${{HF_HUB_DISABLE_XET:-1}}"
+      HF_HUB_DISABLE_XET: "${{HF_HUB_DISABLE_XET:-0}}"
       INLUMEN_ACCELERATOR: "${{INLUMEN_ACCELERATOR:-cpu}}"
       INLUMEN_ASR_DEVICE: "${{INLUMEN_ASR_DEVICE:-auto}}"
       INLUMEN_ASR_PROFILE: "${{INLUMEN_ASR_PROFILE:-auto}}"
@@ -365,7 +365,7 @@ x-dagster-environment: &dagster-environment
   HF_HUB_OFFLINE: "${{HF_HUB_OFFLINE:-0}}"
   HF_HOME: /runtime/huggingface
   HF_HUB_CACHE: /runtime/huggingface/hub
-  HF_HUB_DISABLE_XET: "${{HF_HUB_DISABLE_XET:-1}}"
+  HF_HUB_DISABLE_XET: "${{HF_HUB_DISABLE_XET:-0}}"
   TRANSFORMERS_OFFLINE: "${{TRANSFORMERS_OFFLINE:-0}}"
   INLUMEN_ACCELERATOR: "${{INLUMEN_ACCELERATOR:-cpu}}"
   INLUMEN_MODEL_ROOT: /models
