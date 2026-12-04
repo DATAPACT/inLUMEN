@@ -133,6 +133,115 @@ class IsolatedRuntimeEnvironmentTest(unittest.TestCase):
         self.assertEqual("1", environment["HF_HUB_OFFLINE"])
         self.assertEqual("1", environment["TRANSFORMERS_OFFLINE"])
 
+    def test_operator_hub_token_reaches_runtime(self):
+        with mock.patch.dict(os.environ, {"HF_TOKEN": "hf_operator"}):
+            environment = _isolated_runtime_environment(None, has_models=False)
+        self.assertEqual("hf_operator", environment["HF_TOKEN"])
+
+    def test_runtime_has_no_hub_token_without_one(self):
+        with mock.patch.dict(os.environ, {"HF_TOKEN": ""}):
+            environment = _isolated_runtime_environment(None, has_models=False)
+        self.assertNotIn("HF_TOKEN", environment)
+
+    def test_node_secret_named_hf_token_wins_over_operator_token(self):
+        with mock.patch.dict(os.environ, {"HF_TOKEN": "hf_operator"}):
+            environment = _isolated_runtime_environment(
+                {"HF_TOKEN": "hf_node"}, has_models=False
+            )
+        self.assertEqual("hf_node", environment["HF_TOKEN"])
+
+
+class SharedModelStoreTest(unittest.TestCase):
+    def _run_with_models(self, settings):
+        from app.deployment_validation import _isolated_dagster_execution
+        from inlumen.codegen.resource_policy import GIB, ResourceAdmissionController
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            (root / "bundle-manifest.json").write_text("{}")
+            project = root / "dagster"
+            project.mkdir()
+            (project / "Dockerfile").write_text("FROM python:3.11-slim\n")
+            (project / "requirements.txt").write_text("")
+            (project / "model-requirements.json").write_text("{}")
+            (project / "model_prefetch.py").write_text("pass\n")
+            client = mock.Mock()
+            client.info.return_value = {"NCPU": 8, "MemTotal": 30 * GIB}
+            client.images.build.return_value = (mock.Mock(id="pipeline-image"), [])
+            container = client.containers.run.return_value
+            container.wait.return_value = {"StatusCode": 0}
+            container.logs.return_value = b""
+            controller = ResourceAdmissionController(max_active_runs=2)
+            with mock.patch.dict(os.environ, settings), \
+                 mock.patch("app.deployment_validation.docker.from_env", return_value=client), \
+                 mock.patch("app.deployment_validation.RESOURCE_ADMISSION", controller):
+                report = _isolated_dagster_execution(
+                    project, execution_id="models", timeout_seconds=60, runtime_secrets=None
+                )
+            self.assertTrue(report["ok"], report)
+            prefetch, run = client.containers.run.call_args_list
+            return project, prefetch, run
+
+    def test_prefetch_runs_in_trusted_image_with_shared_store(self):
+        project, prefetch, run = self._run_with_models(
+            {"INLUMEN_MODEL_STORE_VOLUME": "store", "INLUMEN_MODEL_STORE_SCOPE": ""}
+        )
+        image = prefetch.args[0]
+        self.assertTrue(image.startswith("inlumen-model-prefetch:"), image)
+        self.assertNotEqual("pipeline-image", image)
+        volumes = prefetch.kwargs["volumes"]
+        self.assertEqual({"bind": "/models", "mode": "rw"}, volumes["store"])
+        self.assertEqual(
+            {"bind": "/prefetch/model_prefetch.py", "mode": "ro"},
+            volumes[str((project / "model_prefetch.py").resolve())],
+        )
+        self.assertEqual({"bind": "/models", "mode": "ro"}, run.kwargs["volumes"]["store"])
+
+    def test_store_can_be_kept_per_workspace(self):
+        _, prefetch, run = self._run_with_models(
+            {"INLUMEN_MODEL_STORE_VOLUME": "store", "INLUMEN_MODEL_STORE_SCOPE": "workspace"}
+        )
+        names = [name for name in prefetch.kwargs["volumes"] if name.startswith("store")]
+        self.assertEqual(1, len(names))
+        self.assertTrue(names[0].startswith("store-ws-"), names)
+        self.assertIn(names[0], run.kwargs["volumes"])
+
+    def test_configured_prefetch_image_is_used(self):
+        _, prefetch, _ = self._run_with_models(
+            {"INLUMEN_MODEL_PREFETCH_IMAGE": "registry.example/prefetch:1"}
+        )
+        self.assertEqual("registry.example/prefetch:1", prefetch.args[0])
+
+
+class WorkspaceModelCacheTest(unittest.TestCase):
+    def test_cache_is_kept_per_workspace(self):
+        from app.deployment_validation import _workspace_model_cache
+        from inlumen.codegen.workspace import EXECUTION_WORKSPACE
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            parent = Path(temp_dir)
+            token = EXECUTION_WORKSPACE.set("workspace-a")
+            try:
+                first = _workspace_model_cache(parent / "job-1")
+                again = _workspace_model_cache(parent / "job-2")
+                EXECUTION_WORKSPACE.set("workspace-b")
+                other = _workspace_model_cache(parent / "job-3")
+            finally:
+                EXECUTION_WORKSPACE.reset(token)
+            self.assertEqual(first, again)
+            self.assertNotEqual(first, other)
+            self.assertTrue((first / "huggingface").is_dir())
+            self.assertTrue((first / "cache").is_dir())
+            self.assertEqual(0o777, (first / "huggingface").stat().st_mode & 0o777)
+
+    def test_cache_can_be_turned_off(self):
+        from app.deployment_validation import _workspace_model_cache
+
+        with tempfile.TemporaryDirectory() as temp_dir, mock.patch.dict(
+            os.environ, {"INLUMEN_RUN_MODEL_CACHE": "false"}
+        ):
+            self.assertIsNone(_workspace_model_cache(Path(temp_dir) / "job"))
+
 
 class DagsterRuntimeDependencyValidationTest(unittest.TestCase):
     def test_dagster_dev_requires_webserver_dependency(self):

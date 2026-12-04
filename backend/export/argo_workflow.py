@@ -195,7 +195,7 @@ def _build_codegen_argo_workflow_object(
                     {"name": "HF_HUB_CACHE", "value": f"{argo_bundle.MODEL_ROOT}/huggingface"},
                     {"name": "HF_HUB_ETAG_TIMEOUT", "value": "30"},
                     {"name": "HF_HUB_DOWNLOAD_TIMEOUT", "value": "600"},
-                    {"name": "HF_HUB_DISABLE_XET", "value": "1"},
+                    {"name": "HF_HUB_DISABLE_XET", "value": "0"},
                     {"name": "PYTHONUNBUFFERED", "value": "1"},
                     {
                         "name": "HF_TOKEN",

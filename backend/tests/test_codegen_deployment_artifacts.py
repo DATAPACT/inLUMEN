@@ -596,7 +596,7 @@ class CodegenDeploymentArtifactsTest(unittest.TestCase):
         self.assertIn("condition: service_completed_successfully", compose)
         self.assertIn("inlumen_model_store:/models", compose)
         self.assertIn("inlumen_model_store:/models:ro", compose)
-        self.assertIn('HF_HUB_DISABLE_XET: "${HF_HUB_DISABLE_XET:-1}"', compose)
+        self.assertIn('HF_HUB_DISABLE_XET: "${HF_HUB_DISABLE_XET:-0}"', compose)
         self.assertIn("HF_HUB_CACHE: /models/huggingface", compose)
         self.assertIn("HF_HUB_CACHE: /runtime/huggingface/hub", compose)
         self.assertIn("dagster_runtime_cache:/runtime", compose)
@@ -643,6 +643,63 @@ class CodegenDeploymentArtifactsTest(unittest.TestCase):
         self.assertIn("_snapshot_integrity", by_path["dagster/model_prefetch.py"])
         self.assertIn("tree_sha256", by_path["dagster/model_prefetch.py"])
         self.assertEqual(1, bundle["manifest"]["dagster"]["model_artifact_count"])
+
+    def _prefetch_download_arguments(self, environment_extra):
+        namespace = {}
+        exec(compile(_model_prefetch_source(), "model_prefetch.py", "exec"), namespace)
+        calls = []
+
+        def fake_snapshot_download(**kwargs):
+            calls.append(kwargs)
+            snapshot = Path(kwargs["cache_dir"]) / "snapshot"
+            snapshot.mkdir(parents=True, exist_ok=True)
+            (snapshot / "pytorch_model.bin").write_bytes(b"weights")
+            return str(snapshot)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            requirements_path = Path(tmp) / "model-requirements.json"
+            requirements_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "inlumen.model-requirements@1",
+                        "models": [
+                            {
+                                "adapter_id": "test-adapter",
+                                "model_id": "reviewed/model",
+                                "model_revision": "0123456789abcdef",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            environment = {
+                "INLUMEN_MODEL_ROOT": str(Path(tmp) / "models"),
+                "INLUMEN_MODEL_REQUIREMENTS": str(requirements_path),
+                "INLUMEN_MODEL_PREFETCH_ALL_FILES": "",
+                **environment_extra,
+            }
+            fake_hub = types.SimpleNamespace(snapshot_download=fake_snapshot_download)
+            with patch.dict(sys.modules, {"huggingface_hub": fake_hub}), patch.dict(
+                "os.environ", environment, clear=False
+            ):
+                namespace["main"]()
+        self.assertEqual(1, len(calls))
+        return calls[0]
+
+    def test_model_prefetch_skips_weights_of_other_frameworks(self):
+        ignored = self._prefetch_download_arguments({})["ignore_patterns"]
+        for pattern in ("*.h5", "*.msgpack", "*.ot", "onnx/*"):
+            self.assertIn(pattern, ignored)
+        # Formats some models are published in only must still download.
+        for pattern in ("*.bin", "*.safetensors", "*.onnx", "*.gguf"):
+            self.assertNotIn(pattern, ignored)
+
+    def test_model_prefetch_can_download_every_file(self):
+        arguments = self._prefetch_download_arguments(
+            {"INLUMEN_MODEL_PREFETCH_ALL_FILES": "1"}
+        )
+        self.assertIsNone(arguments["ignore_patterns"])
 
     def test_model_prefetch_hashes_once_and_reuses_verified_cache(self):
         calls = []

@@ -292,7 +292,7 @@ RUN --mount=type=secret,id=hf_token \\
       INLUMEN_ACCELERATOR="$INLUMEN_ACCELERATOR" \\
       INLUMEN_ASR_DEVICE=auto \\
       INLUMEN_ASR_PROFILE="$INLUMEN_ASR_PROFILE" \\
-      HF_HUB_DISABLE_XET=1 HF_HUB_ETAG_TIMEOUT=30 HF_HUB_DOWNLOAD_TIMEOUT=600 \\
+      HF_HUB_DISABLE_XET=0 HF_HUB_ETAG_TIMEOUT=30 HF_HUB_DOWNLOAD_TIMEOUT=600 \\
       python {models["script_path"]}; \\
     elif [ "$INLUMEN_MODELS" != "volume" ]; then \\
       echo "INLUMEN_MODELS must be volume or bake" >&2; exit 1; \\

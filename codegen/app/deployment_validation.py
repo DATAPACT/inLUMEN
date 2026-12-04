@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import io
 
 from .run_artifact_store import RunArtifactStore
 from .step_cache import CacheMode, StepCache, StepCachePlan, plan_step_cache
@@ -231,6 +232,88 @@ def _run_tool_network(client) -> str | None:
     return None
 
 
+# The reviewed-model prefetch runs in this fixed image, never in the
+# pipeline's own image: that image installs the Tasks' requirements, and the
+# prefetch has write access to the model store that other runs read.
+MODEL_PREFETCH_DOCKERFILE = """FROM python:3.11-slim
+RUN pip install --no-cache-dir huggingface_hub==1.25.1 hf-xet==1.8.0
+"""
+
+
+def _model_store_volume() -> str:
+    """Docker volume that holds the reviewed model snapshots.
+
+    Reviewed models are pinned to a commit and verified by hash, and only the
+    trusted prefetch writes to the store, so one store serves every
+    workspace: a model is downloaded once per deployment. Set
+    ``INLUMEN_MODEL_STORE_SCOPE=workspace`` to keep a store per workspace.
+    """
+    volume = os.getenv("INLUMEN_MODEL_STORE_VOLUME", "inlumen_model_store").strip()
+    if os.getenv("INLUMEN_MODEL_STORE_SCOPE", "shared").strip().lower() == "workspace":
+        volume += "-ws-" + hashlib.sha256(EXECUTION_WORKSPACE.get().encode()).hexdigest()[:20]
+    return volume
+
+
+def _model_prefetch_image(client) -> str:
+    """Tag of the trusted prefetch image, built once from MODEL_PREFETCH_DOCKERFILE.
+
+    ``INLUMEN_MODEL_PREFETCH_IMAGE`` names a prebuilt image instead, for hosts
+    that cannot build one.
+    """
+    configured = os.getenv("INLUMEN_MODEL_PREFETCH_IMAGE", "").strip()
+    if configured:
+        return configured
+    digest = hashlib.sha256(MODEL_PREFETCH_DOCKERFILE.encode("utf-8")).hexdigest()[:16]
+    tag = f"inlumen-model-prefetch:{digest}"
+    try:
+        client.images.get(tag)
+    except ImageNotFound:
+        client.images.build(
+            fileobj=io.BytesIO(MODEL_PREFETCH_DOCKERFILE.encode("utf-8")),
+            tag=tag,
+            rm=True,
+            forcerm=True,
+        )
+    return tag
+
+
+def _hub_token_environment() -> dict[str, str]:
+    """The operator's Hugging Face token, when the service has one.
+
+    ``HF_TOKEN`` in the codegen service environment (the deployment's .env)
+    is optional. Anonymous Hub downloads are heavily rate limited, so with a
+    token model downloads in pipeline runs are much faster. The token is
+    visible to the Task code of every run; use a read-only token.
+    """
+    token = os.getenv("HF_TOKEN", "").strip()
+    return {"HF_TOKEN": token} if token else {}
+
+
+def _workspace_model_cache(bundle_root: Path) -> Path | None:
+    """Host directory that keeps downloaded models between runs of a workspace.
+
+    Task code downloads Hub models (and other library caches) at run time.
+    A cache per job meant that every run downloaded the same models again.
+    The cache is shared by the runs of one workspace only, next to the job
+    directories so that the Docker host sees the same path. Set
+    ``INLUMEN_RUN_MODEL_CACHE=false`` to go back to a cache per job.
+    """
+    if os.getenv("INLUMEN_RUN_MODEL_CACHE", "true").strip().lower() in {
+        "0", "false", "no", "off",
+    }:
+        return None
+    workspace_key = hashlib.sha256(EXECUTION_WORKSPACE.get().encode()).hexdigest()[:20]
+    cache_root = bundle_root.parent / "inlumen-model-cache"
+    cache = cache_root / workspace_key
+    if cache_root.is_symlink() or cache.is_symlink():
+        raise ValueError("Model cache directory must not be a symbolic link")
+    for directory in (cache, cache / "huggingface", cache / "cache"):
+        directory.mkdir(parents=True, exist_ok=True)
+        # Runs use UID 65532; files they create keep that owner.
+        directory.chmod(0o777)
+    return cache
+
+
 def _isolated_runtime_environment(
     runtime_secrets: dict[str, str] | None,
     *,
@@ -244,6 +327,7 @@ def _isolated_runtime_environment(
     tmpfs, so use a job-owned disk-backed mount for writable state.
     """
     environment = {
+        **_hub_token_environment(),
         **(runtime_secrets or {}),
         "DAGSTER_HOME": "/runtime/dagster-home",
         "HOME": "/runtime/home",
@@ -253,7 +337,7 @@ def _isolated_runtime_environment(
         "HF_HUB_CACHE": "/runtime/huggingface/hub",
         "HF_HUB_OFFLINE": str((runtime_secrets or {}).get("HF_HUB_OFFLINE", "0")),
         "TRANSFORMERS_OFFLINE": str((runtime_secrets or {}).get("TRANSFORMERS_OFFLINE", "0")),
-        "HF_HUB_DISABLE_XET": str((runtime_secrets or {}).get("HF_HUB_DISABLE_XET", "1")),
+        "HF_HUB_DISABLE_XET": str((runtime_secrets or {}).get("HF_HUB_DISABLE_XET", "0")),
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONUNBUFFERED": "1",
     }
@@ -536,7 +620,9 @@ def _isolated_dagster_execution(
     _prepare_worker_directories(workspace_dir)
     _prepare_worker_directories(output_dir)
     # Lives inside this job's workspace: excluded from snapshot hashing and
-    # result artifacts, with no shared writable cache across runs/workspaces.
+    # result artifacts. Model and library caches are mounted over it from the
+    # workspace's own cache (_workspace_model_cache); no cache is shared
+    # across workspaces.
     runtime_dir = workspace_dir / ".runtime"
     for name in ("home", "cache", "tmp", "dagster-home", "huggingface"):
         (runtime_dir / name).mkdir(parents=True, exist_ok=True)
@@ -682,10 +768,7 @@ def _isolated_dagster_execution(
             return report
         model_requirements = project_root / "model-requirements.json"
         model_prefetch = project_root / "model_prefetch.py"
-        model_volume = os.getenv(
-            "INLUMEN_MODEL_STORE_VOLUME", "inlumen_model_store"
-        ).strip()
-        model_volume += "-ws-" + hashlib.sha256(EXECUTION_WORKSPACE.get().encode()).hexdigest()[:20]
+        model_volume = _model_store_volume()
         has_models = model_requirements.is_file() and model_prefetch.is_file()
         if has_models:
             model_started = time.monotonic()
@@ -697,24 +780,25 @@ def _isolated_dagster_execution(
             prefetch_environment = {
                 "HF_HOME": "/models/huggingface",
                 "HF_HUB_CACHE": "/models/huggingface",
-                "HF_HUB_DISABLE_XET": os.getenv("HF_HUB_DISABLE_XET", "1"),
+                "HF_HUB_DISABLE_XET": os.getenv("HF_HUB_DISABLE_XET", "0"),
                 "HF_HUB_ETAG_TIMEOUT": os.getenv("HF_HUB_ETAG_TIMEOUT", "30"),
                 "HF_HUB_DOWNLOAD_TIMEOUT": os.getenv(
                     "HF_HUB_DOWNLOAD_TIMEOUT", "600"
                 ),
                 "HF_HUB_OFFLINE": "0",
                 "TRANSFORMERS_OFFLINE": "0",
+                **_hub_token_environment(),
                 "INLUMEN_MODEL_ROOT": "/models",
-                "INLUMEN_MODEL_REQUIREMENTS": (
-                    "/workspace/dagster/model-requirements.json"
-                ),
+                "INLUMEN_MODEL_REQUIREMENTS": "/prefetch/model-requirements.json",
                 "PYTHONDONTWRITEBYTECODE": "1",
                 "PYTHONUNBUFFERED": "1",
             }
+            # The script and the list of models are generated by inLUMEN, not
+            # by a Task; they are mounted read-only into the trusted image.
             container = client.containers.run(
-                image.id,
-                command=["python", "/workspace/dagster/model_prefetch.py"],
-                working_dir="/workspace/dagster",
+                _model_prefetch_image(client),
+                command=["python", "/prefetch/model_prefetch.py"],
+                working_dir="/prefetch",
                 detach=True,
                 remove=False,
                 read_only=True,
@@ -728,6 +812,14 @@ def _isolated_dagster_execution(
                 environment=prefetch_environment,
                 volumes={
                     model_volume: {"bind": "/models", "mode": "rw"},
+                    str(model_prefetch.resolve()): {
+                        "bind": "/prefetch/model_prefetch.py",
+                        "mode": "ro",
+                    },
+                    str(model_requirements.resolve()): {
+                        "bind": "/prefetch/model-requirements.json",
+                        "mode": "ro",
+                    },
                 },
                 stdout=True,
                 stderr=True,
@@ -751,7 +843,7 @@ def _isolated_dagster_execution(
                     "duration_seconds": round(time.monotonic() - model_started, 3),
                     "command": [
                         "python",
-                        "/workspace/dagster/model_prefetch.py",
+                        "/prefetch/model_prefetch.py",
                     ],
                     "returncode": prefetch_status,
                     "output": prefetch_logs[-12000:],
@@ -782,6 +874,7 @@ def _isolated_dagster_execution(
         step_cache_dir = STEP_CACHE_DIRS.get(execution_id)
         if step_cache_dir is not None:
             environment["INLUMEN_STEP_CACHE_DIR"] = STEP_CACHE_MOUNT
+        model_cache = _workspace_model_cache(bundle_root)
         execution_volumes = {
             **(
                 {str(step_cache_dir.resolve()): {"bind": STEP_CACHE_MOUNT, "mode": "ro"}}
@@ -792,6 +885,22 @@ def _isolated_dagster_execution(
                 "bind": "/runtime",
                 "mode": "rw",
             },
+            # Mounted over /runtime: Hub models and library caches stay
+            # for the next run of the same workspace.
+            **(
+                {
+                    str((model_cache / "huggingface").resolve()): {
+                        "bind": "/runtime/huggingface",
+                        "mode": "rw",
+                    },
+                    str((model_cache / "cache").resolve()): {
+                        "bind": "/runtime/cache",
+                        "mode": "rw",
+                    },
+                }
+                if model_cache is not None
+                else {}
+            ),
             str(input_dir.resolve()): {
                 "bind": "/workspace/inputs",
                 "mode": "ro",

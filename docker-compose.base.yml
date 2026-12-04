@@ -109,8 +109,18 @@ services:
       # not set: the service picks the user (inlumen.codegen.sandbox in
       # packages/agents).
       CODEGEN_SANDBOX_USER: ${CODEGEN_SANDBOX_USER:-}
-      # Dagster workers create persistent per-workspace caches on demand.
+      # Persistent store of reviewed model snapshots, created on demand.
       INLUMEN_MODEL_STORE_VOLUME: ${INLUMEN_MODEL_STORE_VOLUME:-inlumen_model_store}
+      # shared = one reviewed-model store for all workspaces; workspace = one per workspace.
+      INLUMEN_MODEL_STORE_SCOPE: ${INLUMEN_MODEL_STORE_SCOPE:-shared}
+      # Prebuilt image for the model prefetch; empty = built on first use.
+      INLUMEN_MODEL_PREFETCH_IMAGE: ${INLUMEN_MODEL_PREFETCH_IMAGE:-}
+      # Optional read-only Hugging Face token: much faster model downloads in runs.
+      HF_TOKEN: ${HF_TOKEN:-}
+      # Xet chunked downloads; measured 5x faster than plain HTTP on the VM. 1 = off.
+      HF_HUB_DISABLE_XET: ${HF_HUB_DISABLE_XET:-0}
+      # Keep downloaded models between runs of a workspace (false = per job).
+      INLUMEN_RUN_MODEL_CACHE: ${INLUMEN_RUN_MODEL_CACHE:-true}
       # Runs join this Docker network when it exists; see docs/plugins.md.
       INLUMEN_RUN_TOOL_NETWORK: ${INLUMEN_RUN_TOOL_NETWORK:-inlumen_tools}
       CODEGEN_INPUT_FILE_MAX_BYTES: ${CODEGEN_INPUT_FILE_MAX_BYTES:-52428800}
