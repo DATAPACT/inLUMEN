@@ -14,15 +14,15 @@ Do not run these commands over an existing installation's storage. The default
 Compose file has fixed container/network names and ports, so a second simultaneous
 installation needs explicitly isolated names, ports and storage.
 
-Use the tag of the release you install. The current release is 1.0.0, tag
-`v1.0.0` ([release notes](releases/v1.0.0/release-notes.md)). If the tag does
+Use the tag of the release you install. The current release is 1.0.2, tag
+`v1.0.2` ([changelog](../CHANGELOG.md)). If the tag does
 not exist, `git checkout` below fails with the message
 `--detach does not take a path argument`, which does not say that the tag is
 missing. To check a commit that has no tag, use its exact commit SHA. Run:
 
 ```sh
 # The tag of the release, or the exact commit SHA of a commit without a tag.
-INLUMEN_REF=v1.0.0
+INLUMEN_REF=v1.0.2
 git clone https://github.com/DATAPACT/inLUMEN.git inlumen
 cd inlumen
 git checkout --detach "$INLUMEN_REF"

@@ -146,6 +146,10 @@ inLUMEN's core functions are provided by agents that use language models to help
 
 ![inLUMEN Architecture](./images/conceptual_diagram_datapact_lumen.png)
 
+## **Screenshots**
+
+![The inLUMEN pipeline editor](./images/inlumen-editor.jpg)
+
 ## **Commercial Information**
 
 | Organisation (s) | License Nature | License |
@@ -545,7 +549,7 @@ The gateway API does not expose MinIO credentials. When file access is available
 
 ## **Other Information**
 
-The current release is 1.0.0, the first stable version, released on 2026-11-29 ([release notes](./releases/v1.0.0/release-notes.md)). What 1.x keeps stable and which releases get security fixes is in the [support and versioning policy](./support-policy.md); known limits are in the [release notes of the release candidate](./releases/v1.0.0-rc.1/release-notes.md#known-limits), and what was not verified is in the [release notes of 1.0.0](./releases/v1.0.0/release-notes.md#not-verified-in-this-release).
+The current release is 1.0.2, released on 2026-12-03 ([changelog](../CHANGELOG.md)), a patch release of 1.0.0, the first stable version, released on 2026-11-29 ([release notes](./releases/v1.0.0/release-notes.md)). The DataPACT end-of-year 2 release notes are the [2nd Year Technical Release](./2nd%20Year%20Technical%20Release.md) and the [2nd Year Release Summary](./2nd%20Year%20Release%20Summary.md); the user documentation is listed in [User documentation](./User%20documentation.md). What 1.x keeps stable and which releases get security fixes is in the [support and versioning policy](./support-policy.md); known limits are in the [release notes of the release candidate](./releases/v1.0.0-rc.1/release-notes.md#known-limits), and what was not verified is in the [release notes of 1.0.0](./releases/v1.0.0/release-notes.md#not-verified-in-this-release).
 
 ## **OpenAPI Specification**
 
@@ -556,3 +560,4 @@ The live OpenAPI 3 schema is available at `http://localhost:5000/openapi.json` w
 - [Documentation index](./index.md): all pages in `docs/`, by topic
 - [Repository structure](./repository-structure.md): what each folder holds and where a new file goes
 - [Release records](./releases/README.md): release notes and verification records of each release
+- [User documentation](./User%20documentation.md), [2nd Year Technical Release](./2nd%20Year%20Technical%20Release.md) and [2nd Year Release Summary](./2nd%20Year%20Release%20Summary.md): the DataPACT end-of-year 2 release

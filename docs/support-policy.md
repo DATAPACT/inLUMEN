@@ -3,7 +3,8 @@
 What inLUMEN 1.x keeps stable, what it does not promise, and which releases
 get security fixes. This policy was decided for the first stable release
 (Decision 2 of the [plan for the first stable release](stable-release-plan.md#decisions)).
-The current release is 1.0.0, released on 2026-11-29
+The current release is 1.0.2, released on 2026-12-03
+([changelog](../CHANGELOG.md)); 1.0.0 was released on 2026-11-29
 ([release notes](releases/v1.0.0/release-notes.md)).
 
 ## Version numbers
