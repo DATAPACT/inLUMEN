@@ -63,6 +63,23 @@ _DEPLOYMENT_EXECUTION_PROGRESS: dict[str, dict[str, Any]] = {}
 _DEPLOYMENT_PROCESS_LOCK = threading.RLock()
 
 
+# Dagster instance settings for runs started from inLUMEN (not for exported
+# bundles, whose Dagster UI shows captured step logs).
+# By default Dagster writes a step's log lines to a file and copies them to the
+# console with `tail -F`, which it stops as soon as the step ends: lines written
+# in the last second or so are lost (dagster-io/dagster#23336). The runner
+# builds the node.* events from those STEP_START/STEP_SUCCESS lines, so short
+# steps went missing from Pipeline activity. The no-op manager leaves step
+# output on the console as it is written. Telemetry is off, which also removes
+# Dagster's welcome banner from the run log.
+RUN_DAGSTER_INSTANCE_YAML = """compute_logs:
+  module: dagster._core.storage.noop_compute_log_manager
+  class: NoOpComputeLogManager
+telemetry:
+  enabled: false
+"""
+
+
 _NODE_STEP_EVENT_LINE = re.compile(
     r"-\s+node_[A-Za-z0-9_]+\s+-\s+STEP_(?:START|SUCCESS|FAILURE)\b"
 )
@@ -626,6 +643,9 @@ def _isolated_dagster_execution(
     runtime_dir = workspace_dir / ".runtime"
     for name in ("home", "cache", "tmp", "dagster-home", "huggingface"):
         (runtime_dir / name).mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "dagster-home" / "dagster.yaml").write_text(
+        RUN_DAGSTER_INSTANCE_YAML, encoding="utf-8"
+    )
     _prepare_worker_directories(runtime_dir)
     report: dict[str, Any] = {
         "project_root": str(project_root),
