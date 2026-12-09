@@ -101,6 +101,49 @@ class IsolatedRuntimeEnvironmentTest(unittest.TestCase):
             "network", self._run_with_tool_network("inlumen_tools", ["other_inlumen_tools_2"])
         )
 
+    def test_run_dagster_home_keeps_step_events_on_the_console(self):
+        # Dagster's default log capture copies step output with `tail -F` and drops
+        # the last lines of short steps, so their STEP_* lines (the runner's node
+        # events) were lost. Runs get a dagster.yaml with the no-op log manager.
+        from app.deployment_validation import _isolated_dagster_execution
+        from inlumen.codegen.resource_policy import GIB, ResourceAdmissionController
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir).resolve()
+            (root / "bundle-manifest.json").write_text("{}")
+            project = root / "dagster"
+            project.mkdir()
+            (project / "Dockerfile").write_text("FROM python:3.11-slim\n")
+            (project / "requirements.txt").write_text("")
+            client = mock.Mock()
+            client.info.return_value = {"NCPU": 8, "MemTotal": 30 * GIB}
+            client.images.build.return_value = (mock.Mock(id="built-image"), [])
+            client.networks.list.return_value = []
+            container = mock.Mock()
+            container.wait.return_value = {"StatusCode": 0}
+            container.logs.return_value = b""
+            seen = {}
+
+            def run(*args, **kwargs):
+                for source, mount in kwargs.get("volumes", {}).items():
+                    if mount["bind"] == "/runtime":
+                        config = Path(source) / "dagster-home" / "dagster.yaml"
+                        seen["config"] = config.read_text() if config.is_file() else None
+                seen["home"] = kwargs.get("environment", {}).get("DAGSTER_HOME")
+                return container
+
+            client.containers.run.side_effect = run
+            controller = ResourceAdmissionController(max_active_runs=2)
+            with mock.patch("app.deployment_validation.docker.from_env", return_value=client), \
+                 mock.patch("app.deployment_validation.RESOURCE_ADMISSION", controller):
+                report = _isolated_dagster_execution(
+                    project, execution_id="dagster-home", timeout_seconds=60, runtime_secrets=None
+                )
+            self.assertTrue(report["ok"], report)
+            self.assertEqual("/runtime/dagster-home", seen["home"])
+            self.assertIn("class: NoOpComputeLogManager", seen["config"])
+            self.assertIn("module: dagster._core.storage.noop_compute_log_manager", seen["config"])
+
     def test_read_only_runtime_has_writable_cache_locations(self):
         environment = _isolated_runtime_environment(
             {"API_TOKEN": "secret"},
