@@ -178,8 +178,9 @@ layer(base);
     --node-muted: 215 18% 72%;
     --node-subtle: 215 14% 62%;
     --node-divider: 215 20% 20%;
-    --canvas: 222 24% 8%;
-    --canvas-dot: 215 16% 24%;
+    /* The editor's dark green canvas (#0F1C0F), with dots in the same hue. */
+    --canvas: 120 30% 8%;
+    --canvas-dot: 120 18% 22%;
 
     /* Step type colours: the tone marks borders, bars and port dots, the text
        variant is for icons and labels on the node background. */
