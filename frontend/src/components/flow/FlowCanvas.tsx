@@ -254,7 +254,6 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
   onNodeSelect,
   onNodesChange,
   onRemoveEdge,
-  isLightMode,
   activeChatbotConfig,
   pipelinePrompt,
   onVersionSaved,
@@ -2224,10 +2223,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
         // practice canvas that would move the view under the tour's pointer.
         fitView={!practicing}
         fitViewOptions={GRAPH_FIT_VIEW_OPTIONS}
-        className={cn(
-          "flow-canvas transition-colors duration-300",
-          isLightMode ? "bg-stone-50" : "bg-[#0F1C0F]"
-        )}
+        className="flow-canvas transition-colors duration-300"
       >
         <Controls className="bg-card border border-border rounded-md p-1" />
 
