@@ -95,7 +95,7 @@ export function Toolbar({
     cn(
       "h-8 rounded-lg px-2.5 text-xs",
       isActive
-        ? "border border-emerald-400/40 bg-emerald-500/15 text-[hsl(var(--success-foreground))] hover:bg-emerald-500/20"
+        ? "border border-primary-text/35 bg-primary/15 text-primary-text hover:bg-primary/25 hover:text-primary-text"
         : "border border-transparent text-muted-foreground"
     );
   const currentVersionName = activeVersionName?.trim() || "Main";
@@ -182,47 +182,6 @@ export function Toolbar({
       </div>
       
       <div className="ml-auto flex shrink-0 items-center gap-1">
-        <AlertDialog open={isClearWarningOpen} onOpenChange={setIsClearWarningOpen}>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 text-xs text-[hsl(var(--danger-text))] hover:text-[hsl(var(--danger-text))]"
-            onClick={() => setIsClearWarningOpen(true)}
-            disabled={isClearingAll}
-            title="Permanently clear the entire workspace"
-          >
-            <Trash2 className="h-3.5 w-3.5 mr-1" />
-            <span className="hidden sm:inline">{isClearingAll ? "Clearing..." : "Clear all"}</span>
-          </Button>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Clear the entire workspace?</AlertDialogTitle>
-              <AlertDialogDescription asChild>
-                <div className="space-y-3">
-                  <p>This action cannot be undone. It will permanently:</p>
-                  <ul className="list-disc space-y-1 pl-5">
-                    <li>empty the Main pipeline canvas,</li>
-                    <li>delete every saved pipeline version and reusable pipeline,</li>
-                    <li>remove all pipeline files and generated packages,</li>
-                    <li>cancel active runs and delete all run history and outputs,</li>
-                    <li>clear the current chat session, and</li>
-                    <li>delete all Neo4j graph data and provenance.</li>
-                  </ul>
-                </div>
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Keep workspace</AlertDialogCancel>
-              <AlertDialogAction
-                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                onClick={onClearAll}
-              >
-                Clear workspace
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-
         <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={onOpenHelp} data-tour="help">
           <HelpCircle className="h-3.5 w-3.5 mr-1" />
           <span className="hidden sm:inline">Help</span>
@@ -264,6 +223,50 @@ export function Toolbar({
           <Settings className="h-3.5 w-3.5 mr-1" />
           <span className="hidden sm:inline">Settings</span>
         </Button>
+
+        <AlertDialog open={isClearWarningOpen} onOpenChange={setIsClearWarningOpen}>
+          {/* Icon only and quiet until hovered: it is the most destructive action, so it
+              should not be the loudest one. The load runner and e2e tests find it by
+              its name, "Clear all". */}
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-muted-foreground hover:bg-destructive/15 hover:text-[hsl(var(--danger-text))]"
+            onClick={() => setIsClearWarningOpen(true)}
+            disabled={isClearingAll}
+            aria-label="Clear all"
+            title={isClearingAll ? "Clearing the workspace…" : "Clear all: permanently clear the entire workspace"}
+          >
+            <Trash2 className={cn("h-4 w-4", isClearingAll && "animate-pulse")} />
+          </Button>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Clear the entire workspace?</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-3">
+                  <p>This action cannot be undone. It will permanently:</p>
+                  <ul className="list-disc space-y-1 pl-5">
+                    <li>empty the Main pipeline canvas,</li>
+                    <li>delete every saved pipeline version and reusable pipeline,</li>
+                    <li>remove all pipeline files and generated packages,</li>
+                    <li>cancel active runs and delete all run history and outputs,</li>
+                    <li>clear the current chat session, and</li>
+                    <li>delete all Neo4j graph data and provenance.</li>
+                  </ul>
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep workspace</AlertDialogCancel>
+              <AlertDialogAction
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                onClick={onClearAll}
+              >
+                Clear workspace
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         <Separator orientation="vertical" className="h-6" />
 

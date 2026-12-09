@@ -31,7 +31,6 @@ interface NodeProps {
     description?: string;
     type: string;
     content?: string;
-    active?: boolean;
     ports?: Partial<NodePorts>;
     template_label?: string;
     implementation?: Record<string, unknown>;
@@ -54,39 +53,6 @@ const icons = {
   subpipeline: Boxes,
 };
 
-const TYPE_STYLES = {
-  source: {
-    accent: 'bg-blue-400',
-    icon: 'bg-blue-500/15 text-blue-300 ring-blue-400/20',
-    border: 'border-blue-400/20',
-    selected: 'border-blue-400/70 shadow-[0_0_0_1px_rgba(96,165,250,0.35),0_8px_30px_rgba(37,99,235,0.14)]',
-  },
-  task: {
-    accent: 'bg-amber-400',
-    icon: 'bg-amber-500/15 text-amber-300 ring-amber-400/20',
-    border: 'border-amber-400/20',
-    selected: 'border-amber-400/70 shadow-[0_0_0_1px_rgba(251,191,36,0.35),0_8px_30px_rgba(217,119,6,0.14)]',
-  },
-  destination: {
-    accent: 'bg-emerald-400',
-    icon: 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/20',
-    border: 'border-emerald-400/20',
-    selected: 'border-emerald-400/70 shadow-[0_0_0_1px_rgba(52,211,153,0.35),0_8px_30px_rgba(5,150,105,0.14)]',
-  },
-  flow: {
-    accent: 'bg-purple-400',
-    icon: 'bg-purple-500/15 text-purple-300 ring-purple-400/20',
-    border: 'border-purple-400/20',
-    selected: 'border-purple-400/70 shadow-[0_0_0_1px_rgba(192,132,252,0.35),0_8px_30px_rgba(147,51,234,0.14)]',
-  },
-  subpipeline: {
-    accent: 'bg-cyan-400',
-    icon: 'bg-cyan-500/15 text-cyan-300 ring-cyan-400/20',
-    border: 'border-cyan-400/20',
-    selected: 'border-cyan-400/70 shadow-[0_0_0_1px_rgba(34,211,238,0.35),0_8px_30px_rgba(8,145,178,0.14)]',
-  },
-};
-
 const portPosition = (index: number, count: number) =>
   `${((index + 1) / (count + 1)) * 100}%`;
 
@@ -100,7 +66,7 @@ const PortList = ({
   align: 'left' | 'right';
 }) => (
   <div className={cn('min-w-0', align === 'right' && 'text-right')}>
-    <div className="mb-0.5 text-[8px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+    <div className="mb-0.5 text-[11px] font-medium text-node-subtle">
       {title}
     </div>
     <div className="space-y-0.5">
@@ -108,15 +74,15 @@ const PortList = ({
         <div
           key={port.id}
           className={cn(
-            'flex min-w-0 items-baseline gap-1 text-[9px] leading-3',
+            'flex min-w-0 items-baseline gap-1 text-[11px] leading-4',
             align === 'right' && 'justify-end',
           )}
         >
-          <span className="truncate font-medium text-slate-300">{port.name}</span>
+          <span className="truncate font-mono text-node-foreground">{port.name}</span>
           {port.type !== 'any' && (
-            <span className="shrink-0 text-slate-500" title={describePortType(port.type)}>{port.type}</span>
+            <span className="shrink-0 text-node-subtle" title={describePortType(port.type)}>{port.type}</span>
           )}
-          {port.required && <span className="shrink-0 text-amber-400" title="Required">*</span>}
+          {port.required && <span className="shrink-0 text-[hsl(var(--type-task-text))]" title="Required">*</span>}
         </div>
       ))}
     </div>
@@ -150,7 +116,6 @@ export const CustomNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       type: effectivePortType(port.type, inferredOutputs[port.id]),
     })),
   };
-  const style = TYPE_STYLES[visualType];
   const Icon = icons[visualType] || PanelLeft;
   const templateLabel = String(data.template_label || '').trim();
   const structuralDefaults = new Set([
@@ -167,17 +132,15 @@ export const CustomNode: React.FC<NodeProps> = ({ id, data, selected }) => {
 
   return (
     <div
+      data-step-type={visualType}
+      data-selected={selected ? 'true' : undefined}
+      data-validation={validationErrors > 0 ? 'error' : validationWarnings > 0 ? 'warning' : undefined}
       className={cn(
-        'node-custom relative overflow-visible rounded-xl border bg-slate-950/90 text-slate-100',
-        showPortDetails ? 'w-[218px] px-3 py-2.5' : 'w-[184px] px-3 py-2.5',
-        style.border,
-        selected ? style.selected : 'shadow-[0_5px_18px_rgba(0,0,0,0.2)]',
-        validationErrors > 0 && 'border-red-500/80 shadow-[0_0_0_1px_rgba(239,68,68,0.35),0_8px_28px_rgba(239,68,68,0.16)]',
-        validationErrors === 0 && validationWarnings > 0 && 'border-amber-400/80 shadow-[0_0_0_1px_rgba(251,191,36,0.3),0_8px_28px_rgba(245,158,11,0.12)]',
-        data.active && 'animate-pulse',
+        'pipeline-node relative overflow-visible rounded-xl border',
+        showPortDetails ? 'w-[232px] px-3 py-2.5' : 'w-[196px] px-3 py-2.5',
       )}
     >
-      <div className={cn('absolute inset-y-3 left-0 w-0.5 rounded-r-full opacity-80', style.accent)} />
+      <div className="pipeline-node-bar absolute inset-y-3 left-0 w-0.5 rounded-r-full" />
 
       {ports.inputs.map((port, index) => (
         <Handle
@@ -192,30 +155,30 @@ export const CustomNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       ))}
 
       <div className="flex items-start gap-2.5">
-        <div className={cn('mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ring-1', style.icon)}>
-          <Icon className="h-3.5 w-3.5" />
+        <div className="pipeline-node-icon mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg">
+          <Icon className="h-4 w-4" />
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1.5 text-[9px] leading-3 text-slate-400">
-            <span className="shrink-0 font-semibold uppercase tracking-widest">
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-node-muted">
+            <span className="pipeline-node-type shrink-0 font-medium">
               {getStepTypeLabel(visualType)}
             </span>
             {showTemplate && (
               <>
-                <span className="text-slate-600">/</span>
+                <span className="text-node-subtle">/</span>
                 <span className="truncate">{templateLabel}</span>
               </>
             )}
           </div>
 
-          <div className="mt-1 flex items-baseline justify-between gap-2">
-            <div className="truncate text-[13px] font-semibold leading-4 text-slate-100">{data.label}</div>
+          <div className="mt-0.5 flex items-baseline justify-between gap-2">
+            <div className="truncate text-sm font-semibold leading-5 text-node-foreground">{data.label}</div>
           </div>
 
           {data.description && (
             <div className={cn(
-              'mt-1 text-[10px] leading-3.5 text-slate-400',
+              'mt-1 text-xs leading-4 text-node-muted',
               showPortDetails ? 'line-clamp-2' : 'line-clamp-1',
             )}>
               {data.description}
@@ -223,7 +186,7 @@ export const CustomNode: React.FC<NodeProps> = ({ id, data, selected }) => {
           )}
 
           {visualType === 'flow' && (
-            <div className="mt-1 rounded bg-purple-500/10 px-1.5 py-1 text-[9px] leading-3 text-purple-200">
+            <div className="pipeline-node-note mt-1.5 rounded-md px-1.5 py-1 text-[11px] leading-4">
               {templateLabel === 'Condition'
                 ? `If ${String(data.param?.expression || '…set an expression')}`
                 : templateLabel === 'Parallel Map'
@@ -236,8 +199,8 @@ export const CustomNode: React.FC<NodeProps> = ({ id, data, selected }) => {
 
           {showPortDetails && validationIssues.length > 0 && (
             <div className={cn(
-              'mt-1 text-[9px]',
-              validationErrors > 0 ? 'text-red-300' : 'text-amber-300',
+              'mt-1 text-[11px] font-medium',
+              validationErrors > 0 ? 'text-[hsl(var(--danger-text))]' : 'text-[hsl(var(--type-task-text))]',
             )}>
               {validationErrors > 0 ? `${validationErrors} validation error${validationErrors === 1 ? '' : 's'}` : `${validationIssues.length} validation warning${validationIssues.length === 1 ? '' : 's'}`}
             </div>
@@ -246,7 +209,7 @@ export const CustomNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       </div>
 
       {showPortDetails && (ports.inputs.length > 0 || ports.outputs.length > 0) && (
-        <div className="mt-2 grid grid-cols-2 gap-3 border-t border-white/[0.07] pt-1.5">
+        <div className="mt-2 grid grid-cols-2 gap-3 border-t border-node-divider pt-1.5">
           {ports.inputs.length > 0 ? (
             <PortList title="In" ports={ports.inputs} align="left" />
           ) : <div />}
@@ -257,7 +220,7 @@ export const CustomNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       )}
 
       {visualType === 'subpipeline' && data.subpipeline?.reference && (
-        <div className="mt-2 rounded-md border border-cyan-400/15 bg-cyan-950/20 px-2 py-1.5 text-[9px] text-cyan-200">
+        <div className="pipeline-node-note mt-2 rounded-md px-2 py-1.5 text-[11px] leading-4">
           References {data.subpipeline.reference.pipeline_name || 'reusable pipeline'}
         </div>
       )}

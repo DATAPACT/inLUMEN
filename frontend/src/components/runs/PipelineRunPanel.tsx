@@ -464,7 +464,7 @@ export const PipelineRunPanel = () => {
 
       {runs.length > 0 && (
         <div className="mt-4">
-          <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+          <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">
             Recent runs
           </div>
           <div className="max-h-40 space-y-1 overflow-y-auto pr-1">
@@ -661,7 +661,7 @@ export const PipelineRunPanel = () => {
 
               {stepOutputs.length > 0 && (
                 <div className="mt-2">
-                  <div className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                  <div className="text-[11px] font-medium text-muted-foreground">
                     Intermediate step outputs ({stepOutputs.length})
                   </div>
                   <div className="mt-1 space-y-1">

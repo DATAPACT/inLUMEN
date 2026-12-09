@@ -57,13 +57,13 @@ layer(base);
      the text keeps 4.5:1; a transparent bg-primary/90 mixed with the surface. */
   --color-primary-hover: hsl(var(--primary-hover));
 
-  --color-node: #232326;
-  --color-node-highlight: #2a2a2e;
-  --color-node-connector: #4b4b4f;
-
-  --color-canvas: #1a1a1d;
-  --color-canvas-grid: #2a2a2e;
-  --color-canvas-line: #4b4b4f;
+  /* Pipeline nodes and canvas: theme tokens set in :root and .light below. */
+  --color-node: hsl(var(--node-bg));
+  --color-node-foreground: hsl(var(--node-fg));
+  --color-node-muted: hsl(var(--node-muted));
+  --color-node-subtle: hsl(var(--node-subtle));
+  --color-node-divider: hsl(var(--node-divider));
+  --color-canvas: hsl(var(--canvas));
 
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
@@ -71,12 +71,8 @@ layer(base);
 
   --animate-accordion-down: accordion-down 0.2s ease-out;
   --animate-accordion-up: accordion-up 0.2s ease-out;
-  --animate-float: float 3s ease-in-out infinite;
-  --animate-pulse-gentle: pulse-gentle 2s ease-in-out infinite;
   --animate-fade-in: fade-in 0.3s ease-out;
-  --animate-slide-up: slide-up 0.4s ease-out;
   --animate-scale-in: scale-in 0.3s ease-out;
-  --animate-glow: glow 2s ease-in-out infinite;
 
   --font-sans: Inter, sans-serif;
   --font-mono: JetBrains Mono, monospace;
@@ -97,39 +93,11 @@ layer(base);
       height: 0;
     }
   }
-  @keyframes float {
-    0%,
-    100% {
-      transform: translateY(0);
-    }
-    50% {
-      transform: translateY(-5px);
-    }
-  }
-  @keyframes pulse-gentle {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.8;
-    }
-  }
   @keyframes fade-in {
     from {
       opacity: 0;
     }
     to {
-      opacity: 1;
-    }
-  }
-  @keyframes slide-up {
-    from {
-      transform: translateY(10px);
-      opacity: 0;
-    }
-    to {
-      transform: translateY(0);
       opacity: 1;
     }
   }
@@ -141,15 +109,6 @@ layer(base);
     to {
       transform: scale(1);
       opacity: 1;
-    }
-  }
-  @keyframes glow {
-    0%,
-    100% {
-      box-shadow: 0 0 5px rgba(120, 120, 250, 0.3);
-    }
-    50% {
-      box-shadow: 0 0 20px rgba(120, 120, 250, 0.6);
     }
   }
 }
@@ -183,12 +142,13 @@ layer(base);
     --popover: 220 25% 15%;
     --popover-foreground: 210 20% 98%;
 
-    /* 64% lightness: white text on primary buttons reaches 4.77:1 (WCAG AA 4.5:1). */
-    --primary: 250 80% 64%;
+    /* One accent in both themes: the light theme's teal, a little brighter here.
+       White text on primary buttons stays above 4.5:1 (WCAG AA). */
+    --primary: 160 74% 29%;
     --primary-foreground: 0 0% 100%;
     /* Text and icons in the primary colour on background, card, popover, muted and
-       secondary: 5.03:1 or more. --primary is too dark for that on dark surfaces. */
-    --primary-text: 250 80% 76%;
+       secondary. --primary is too dark for that on dark surfaces. */
+    --primary-text: 156 62% 62%;
 
     --secondary: 220 30% 20%;
     --secondary-foreground: 210 20% 98%;
@@ -196,8 +156,8 @@ layer(base);
     --muted: 220 25% 20%;
     --muted-foreground: 220 10% 70%;
 
-    /* Hover and focus background with white text: 4.77:1. */
-    --accent: 250 80% 64%;
+    /* Hover and focus background with white text. */
+    --accent: 160 74% 29%;
     --accent-foreground: 0 0% 100%;
 
     --destructive: 0 80% 60%;
@@ -206,11 +166,33 @@ layer(base);
 
     --border: 220 25% 20%;
     --input: 220 25% 18%;
-    --ring: 250 80% 70%;
-    --brand-foreground: 100 100% 71%;
+    --ring: 156 62% 50%;
+    --brand-foreground: 156 62% 62%;
     --success-foreground: 154 70% 68%;
-    /* Primary button hover, darker than --primary: white text 5.78:1. */
-    --primary-hover: 250 80% 60%;
+    /* Primary button hover, darker than --primary. */
+    --primary-hover: 160 74% 25%;
+
+    /* Pipeline nodes on the canvas. */
+    --node-bg: 222 32% 9%;
+    --node-fg: 210 25% 96%;
+    --node-muted: 215 18% 72%;
+    --node-subtle: 215 14% 62%;
+    --node-divider: 215 20% 20%;
+    --canvas: 222 24% 8%;
+    --canvas-dot: 215 16% 24%;
+
+    /* Step type colours: the tone marks borders, bars and port dots, the text
+       variant is for icons and labels on the node background. */
+    --type-source: 213 94% 68%;
+    --type-source-text: 212 96% 80%;
+    --type-task: 43 96% 56%;
+    --type-task-text: 46 97% 68%;
+    --type-destination: 156 64% 52%;
+    --type-destination-text: 156 72% 70%;
+    --type-flow: 270 95% 75%;
+    --type-flow-text: 269 97% 86%;
+    --type-subpipeline: 188 86% 53%;
+    --type-subpipeline-text: 187 92% 72%;
 
     --radius: 0.5rem;
   }
@@ -252,6 +234,25 @@ layer(base);
     --success-foreground: 158 72% 24%;
     /* Primary button hover, darker than --primary: --primary-foreground 6.11:1. */
     --primary-hover: 158 64% 26%;
+
+    --node-bg: 0 0% 100%;
+    --node-fg: 222 28% 13%;
+    --node-muted: 218 14% 36%;
+    --node-subtle: 218 12% 42%;
+    --node-divider: 214 24% 90%;
+    --canvas: 150 14% 97%;
+    --canvas-dot: 160 12% 78%;
+
+    --type-source: 221 83% 53%;
+    --type-source-text: 224 76% 44%;
+    --type-task: 32 95% 44%;
+    --type-task-text: 26 90% 34%;
+    --type-destination: 160 84% 36%;
+    --type-destination-text: 163 94% 24%;
+    --type-flow: 271 81% 56%;
+    --type-flow-text: 272 72% 45%;
+    --type-subpipeline: 192 91% 36%;
+    --type-subpipeline-text: 193 82% 30%;
   }
 
   * {
@@ -300,84 +301,118 @@ layer(base);
     opacity: 1;
   }
   
-  /* Node customization */
-  .node-custom {
-    transition: all 0.2s ease;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
-    backdrop-filter: blur(8px);
-  }
-  
-  .node-custom:hover {
-    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.3);
-  }
-
-  .node-type-badge-source {
-    border-color: rgb(59 130 246 / 0.3);
-    background: rgb(59 130 246 / 0.2);
-    color: rgb(147 197 253);
+  /* Pipeline nodes: each step type sets its tone, everything else reads it. */
+  .pipeline-node {
+    --node-tone: var(--type-task);
+    --node-tone-text: var(--type-task-text);
+    background: hsl(var(--node-bg));
+    color: hsl(var(--node-fg));
+    border-color: hsl(var(--node-tone) / 0.3);
+    box-shadow: 0 1px 2px hsl(222 40% 4% / 0.12), 0 6px 18px hsl(222 40% 4% / 0.14);
+    transition: border-color 160ms ease, box-shadow 160ms ease;
   }
 
-  .node-type-badge-task {
-    border-color: rgb(245 158 11 / 0.3);
-    background: rgb(245 158 11 / 0.2);
-    color: rgb(252 211 77);
+  .pipeline-node[data-step-type='source'] { --node-tone: var(--type-source); --node-tone-text: var(--type-source-text); }
+  .pipeline-node[data-step-type='destination'] { --node-tone: var(--type-destination); --node-tone-text: var(--type-destination-text); }
+  .pipeline-node[data-step-type='flow'] { --node-tone: var(--type-flow); --node-tone-text: var(--type-flow-text); }
+  .pipeline-node[data-step-type='subpipeline'] { --node-tone: var(--type-subpipeline); --node-tone-text: var(--type-subpipeline-text); }
+
+  .pipeline-node:hover {
+    border-color: hsl(var(--node-tone) / 0.55);
   }
 
-  .node-type-badge-destination {
-    border-color: rgb(16 185 129 / 0.3);
-    background: rgb(16 185 129 / 0.2);
-    color: rgb(110 231 183);
+  .pipeline-node[data-selected='true'] {
+    border-color: hsl(var(--node-tone) / 0.8);
+    box-shadow: 0 0 0 1px hsl(var(--node-tone) / 0.4), 0 10px 30px hsl(var(--node-tone) / 0.18);
   }
 
-  .node-type-badge-flow {
-    border-color: rgb(168 85 247 / 0.3);
-    background: rgb(168 85 247 / 0.2);
-    color: rgb(216 180 254);
+  .pipeline-node[data-validation='warning'] {
+    border-color: hsl(var(--type-task) / 0.85);
+    box-shadow: 0 0 0 1px hsl(var(--type-task) / 0.3), 0 8px 28px hsl(var(--type-task) / 0.14);
   }
 
-  .node-type-badge-subpipeline {
-    border-color: rgb(6 182 212 / 0.3);
-    background: rgb(6 182 212 / 0.2);
-    color: rgb(103 232 249);
+  .pipeline-node[data-validation='error'] {
+    border-color: hsl(var(--destructive) / 0.85);
+    box-shadow: 0 0 0 1px hsl(var(--destructive) / 0.35), 0 8px 28px hsl(var(--destructive) / 0.16);
   }
 
+  .pipeline-node-bar {
+    background: hsl(var(--node-tone));
+  }
+
+  .pipeline-node-icon {
+    background: hsl(var(--node-tone) / 0.14);
+    color: hsl(var(--node-tone-text));
+    box-shadow: inset 0 0 0 1px hsl(var(--node-tone) / 0.25);
+  }
+
+  .pipeline-node-type {
+    color: hsl(var(--node-tone-text));
+  }
+
+  .pipeline-node-note {
+    background: hsl(var(--node-tone) / 0.1);
+    border: 1px solid hsl(var(--node-tone) / 0.2);
+    color: hsl(var(--node-tone-text));
+  }
+
+  /* Inputs take the source colour, outputs the destination colour. */
   .node-port-handle {
     width: 11px !important;
     height: 11px !important;
-    border: 2px solid rgb(15 23 42) !important;
-    background: rgb(148 163 184) !important;
-    box-shadow: 0 0 0 1px rgb(148 163 184 / 0.45);
+    border: 2px solid hsl(var(--node-bg)) !important;
+    background: hsl(var(--node-subtle)) !important;
+    box-shadow: 0 0 0 1px hsl(var(--node-subtle) / 0.45);
     transition: transform 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
   }
 
   .node-port-handle-input {
-    background: rgb(96 165 250) !important;
-    box-shadow: 0 0 0 1px rgb(96 165 250 / 0.4);
+    background: hsl(var(--type-source)) !important;
+    box-shadow: 0 0 0 1px hsl(var(--type-source) / 0.4);
   }
 
   .node-port-handle-output {
-    background: rgb(52 211 153) !important;
-    box-shadow: 0 0 0 1px rgb(52 211 153 / 0.4);
+    background: hsl(var(--type-destination)) !important;
+    box-shadow: 0 0 0 1px hsl(var(--type-destination) / 0.4);
   }
 
   .node-port-handle:hover {
     transform: scale(1.35);
-    box-shadow: 0 0 0 3px hsl(var(--accent) / 0.2);
+    box-shadow: 0 0 0 3px hsl(var(--accent) / 0.25);
   }
-  
+
+  /* A quiet dot grid, so steps and connections stand out. */
   .flow-canvas {
-    background-color: var(--color-canvas);
-    background-image: 
-      linear-gradient(var(--color-canvas-grid) 1px, transparent 1px),
-      linear-gradient(90deg, var(--color-canvas-grid) 1px, transparent 1px);
+    background-color: hsl(var(--canvas));
+    background-image: radial-gradient(circle, hsl(var(--canvas-dot)) 1px, transparent 1.2px);
     background-size: 20px 20px;
   }
 
-  .light .flow-canvas {
-    background-color: #f8faf9;
-    background-image:
-      linear-gradient(rgba(15, 118, 110, 0.1) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(15, 118, 110, 0.1) 1px, transparent 1px);
+  /* Minimap: step type colours on the card surface. */
+  .flow-canvas .react-flow__minimap {
+    background: hsl(var(--card));
+  }
+
+  .flow-canvas .react-flow__minimap-mask {
+    fill: hsl(var(--background) / 0.55);
+  }
+
+  .react-flow__minimap-node { fill: hsl(var(--node-subtle)); }
+  .react-flow__minimap-node.minimap-node-source { fill: hsl(var(--type-source)); }
+  .react-flow__minimap-node.minimap-node-task { fill: hsl(var(--type-task)); }
+  .react-flow__minimap-node.minimap-node-destination { fill: hsl(var(--type-destination)); }
+  .react-flow__minimap-node.minimap-node-flow { fill: hsl(var(--type-flow)); }
+  .react-flow__minimap-node.minimap-node-subpipeline { fill: hsl(var(--type-subpipeline)); }
+
+  /* Keep the React Flow credit, but quiet and in the theme. */
+  .flow-canvas .react-flow__attribution {
+    background: transparent;
+    padding: 0 6px;
+  }
+
+  .flow-canvas .react-flow__attribution a {
+    color: hsl(var(--muted-foreground) / 0.7);
+    font-size: 10px;
   }
 
   .flow-canvas .react-flow__controls-button {
@@ -392,35 +427,5 @@ layer(base);
 
   .flow-canvas .react-flow__controls-button svg {
     fill: currentColor;
-  }
-
-  .light .node-type-badge-source {
-    border-color: rgb(29 78 216 / 0.3);
-    background: rgb(59 130 246 / 0.1);
-    color: rgb(29 78 216);
-  }
-
-  .light .node-type-badge-task {
-    border-color: rgb(180 83 9 / 0.3);
-    background: rgb(245 158 11 / 0.12);
-    color: rgb(146 64 14);
-  }
-
-  .light .node-type-badge-destination {
-    border-color: rgb(4 120 87 / 0.3);
-    background: rgb(16 185 129 / 0.1);
-    color: rgb(4 120 87);
-  }
-
-  .light .node-type-badge-flow {
-    border-color: rgb(126 34 206 / 0.3);
-    background: rgb(168 85 247 / 0.1);
-    color: rgb(107 33 168);
-  }
-
-  .light .node-type-badge-subpipeline {
-    border-color: rgb(14 116 144 / 0.3);
-    background: rgb(6 182 212 / 0.1);
-    color: rgb(14 116 144);
   }
 }

@@ -1354,7 +1354,7 @@ const Index = () => {
   const showFlowLayout = activeTab === 'lab' || activeTab === 'overview' || activeTab === 'simulate';
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden animate-fade-in bg-background text-foreground transition-colors">
+    <div className="h-screen w-screen flex flex-col overflow-hidden motion-safe:animate-fade-in bg-background text-foreground transition-colors">
       <Toolbar
         isLightMode={isLightMode}
         onToggleLightMode={() => setIsLightMode(!isLightMode)}
@@ -1676,8 +1676,8 @@ const Index = () => {
                   align="start"
                   className="w-(--radix-dropdown-menu-trigger-width) min-w-[320px] rounded-xl border-border bg-popover p-2 text-popover-foreground"
                 >
-                  <DropdownMenuLabel className="px-3 pt-2 text-xs uppercase tracking-[0.22em] text-muted-foreground">
-                    Saved LLM Configurations
+                  <DropdownMenuLabel className="px-3 pt-2 text-xs text-muted-foreground">
+                    Saved LLM configurations
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
 

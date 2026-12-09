@@ -50,6 +50,9 @@ const TEXT_PAIRINGS: Array<[string, string]> = [
   ["secondary-foreground", "secondary"],
   ["muted-foreground", "background"],
   ["muted-foreground", "card"],
+  // Text on pipeline nodes, including the 11px port labels.
+  ...["node-fg", "node-muted", "node-subtle"].map((text): [string, string] => [text, "node-bg"]),
+  ...["source", "task", "destination", "flow", "subpipeline"].map((type): [string, string] => [`type-${type}-text`, "node-bg"]),
 ];
 
 const themes = { dark: tokensOf(":root"), light: tokensOf(".light") };

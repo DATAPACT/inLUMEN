@@ -57,7 +57,7 @@ const ModelPrice = ({
       <Icon className="h-3.5 w-3.5" />
     </span>
     <div className="min-w-0">
-      <div className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+      <div className="text-[11px] font-mediumr text-muted-foreground">
         {label}
       </div>
       <div className="truncate text-sm font-semibold tabular-nums">

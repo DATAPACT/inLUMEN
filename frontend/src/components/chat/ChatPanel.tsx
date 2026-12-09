@@ -10,6 +10,7 @@ import {
   Save,
   Send,
   Square,
+  CornerDownRight,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -87,9 +88,9 @@ export const ChatPanel = ({
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_14px_rgba(52,211,153,0.65)]" />
-              <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-emerald-500">
-                Pipeline Chat
+              <span className="h-2 w-2 rounded-full bg-primary-text" />
+              <p className="text-xs font-medium text-primary-text">
+                Pipeline chat
               </p>
             </div>
             <p className="mt-1 text-sm font-medium text-foreground">
@@ -116,7 +117,8 @@ export const ChatPanel = ({
 
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        {/* Save, Export and Clear only appear once there is something to act on. */}
+        {hasConversation && <div className="mt-3 flex flex-wrap items-center gap-2">
           <div className="mr-auto" />
           <Button
             variant="outline"
@@ -147,10 +149,7 @@ export const ChatPanel = ({
           >
             Clear
           </Button>
-          <p className="min-w-[160px] flex-1 truncate text-[11px] text-muted-foreground">
-            Enter sends. Shift+Enter adds a new line.
-          </p>
-        </div>
+        </div>}
       </div>
 
       {historyError && <p role="alert" className="px-3 py-2 text-xs text-amber-600">{historyError}</p>}
@@ -169,14 +168,14 @@ export const ChatPanel = ({
                   <div className="max-w-[92%] space-y-1.5">
                     <div
                       className={cn(
-                        "flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em]",
-                        msg.role === 'user' ? "justify-end text-emerald-500" : "text-muted-foreground",
+                        "flex items-center gap-2 text-[11px] font-medium",
+                        msg.role === 'user' ? "justify-end text-primary-text" : "text-muted-foreground",
                       )}
                     >
                       <span
                         className={cn(
                           "h-2 w-2 rounded-full",
-                          msg.role === 'user' ? "bg-emerald-400" : "bg-sky-400",
+                          msg.role === 'user' ? "bg-primary-text" : "bg-[hsl(var(--type-source))]",
                         )}
                       />
                       {msg.role === 'user' ? "You" : "Pipeline Copilot"}
@@ -185,14 +184,14 @@ export const ChatPanel = ({
                       className={cn(
                         "rounded-[18px] border px-3 py-2.5 text-sm leading-6 shadow-xs",
                         msg.role === 'user'
-                          ? "border-emerald-400/25 bg-[linear-gradient(135deg,rgba(16,185,129,0.88),rgba(14,116,144,0.86))] text-white"
+                          ? "border-transparent bg-primary text-primary-foreground"
                         : "border-border bg-muted/55 text-foreground",
                       )}
                     >
                       {msg.graphProposalStatus && (
                         <div
                           className={cn(
-                            "mb-2 rounded-lg border px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em]",
+                            "mb-2 rounded-lg border px-2 py-1 text-[11px] font-medium",
                             msg.graphProposalStatus === 'pending' && "border-amber-400/30 bg-amber-400/10 text-amber-600",
                             msg.graphProposalStatus === 'applied' && "border-emerald-400/30 bg-emerald-400/10 text-emerald-600",
                             msg.graphProposalStatus === 'discarded' && "border-rose-400/30 bg-rose-400/10 text-rose-600",
@@ -223,13 +222,13 @@ export const ChatPanel = ({
               {isProcessing && (
                 <div className="flex justify-start">
                   <div className="max-w-[90%] space-y-1.5">
-                    <div className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                      <span className="h-2 w-2 rounded-full bg-sky-400" />
+                    <div className="flex items-center gap-2 text-[11px] font-medium text-muted-foreground">
+                      <span className="h-2 w-2 rounded-full bg-[hsl(var(--type-source))]" />
                       Pipeline Copilot
                     </div>
                     <div className="rounded-[18px] border border-border bg-muted/55 px-3 py-2.5 text-sm text-muted-foreground shadow-xs">
                       <div className="flex items-center gap-3">
-                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-emerald-400" />
+                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-primary-text" />
                         Working through the next pipeline revision...
                       </div>
                     </div>
@@ -248,15 +247,18 @@ export const ChatPanel = ({
                 Use the chat to add steps, refine the graph, or ask for deployment artifacts.
               </p>
 
-              <div className="mt-4 space-y-2">
+              <p className="mt-5 text-[11px] font-medium text-muted-foreground">Try one of these</p>
+              <div className="mt-1.5 space-y-1.5">
                 {promptSuggestions.slice(0, 3).map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => onSuggestionClick(prompt)}
-                    className="w-full rounded-xl border border-border bg-background/70 px-3 py-2.5 text-left text-xs leading-5 text-foreground transition-colors hover:border-emerald-400/35 hover:bg-muted"
+                    title={prompt}
+                    className="group flex w-full items-start gap-2 rounded-lg border border-border px-2.5 py-2 text-left text-xs leading-5 text-foreground transition-colors hover:border-primary-text/40 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {prompt}
+                    <CornerDownRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-primary-text" />
+                    <span className="line-clamp-2">{prompt}</span>
                   </button>
                 ))}
               </div>
@@ -280,15 +282,16 @@ export const ChatPanel = ({
               }}
             />
 
-            <div className="mt-2 flex items-center justify-end border-t border-border pt-2">
+            <div className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-2">
+              <p className="min-w-0 truncate text-[11px] text-muted-foreground" title="Enter sends. Shift+Enter adds a new line.">
+                Shift+Enter for a new line
+              </p>
               <Button
                 onClick={isProcessing ? onStopProcessing : onSendMessage}
                 disabled={!isProcessing && (!canSend || !userInput.trim())}
                 className={cn(
-                  "h-9 rounded-xl px-3.5 font-semibold hover:opacity-95",
-                  isProcessing
-                    ? "bg-rose-500 text-white shadow-[0_18px_40px_rgba(244,63,94,0.2)] hover:bg-rose-500"
-                    : "bg-[linear-gradient(135deg,#34d399,#0f766e)] text-slate-950 shadow-[0_18px_40px_rgba(16,185,129,0.22)]",
+                  "h-9 shrink-0 rounded-xl px-3.5 font-semibold",
+                  isProcessing && "bg-destructive text-destructive-foreground hover:bg-destructive/90",
                 )}
               >
                 {isProcessing ? (

@@ -29,8 +29,6 @@ import {
 import {
   Plus,
   LayoutGrid,
-  Beaker,
-  PlayCircle,
   BarChart3,
   Calendar,
   FileText,
@@ -555,16 +553,14 @@ export function Sidebar({
       </div>
       <Tabs value={activeTab} onValueChange={onTabChange} className="w-full">
         <TabsList className="grid h-12 w-full grid-cols-3 rounded-none border-b border-border p-1">
-          <TabsTrigger value="lab" aria-controls="library-tab-panel" className="min-w-0 gap-1 px-1.5 text-xs">
-            <Beaker className="h-3.5 w-3.5 shrink-0" />
+          {/* Text only: with icons, "Overview" was cut off at the default width. */}
+          <TabsTrigger value="lab" aria-controls="library-tab-panel" className="min-w-0 px-1.5 text-xs">
             Lab
           </TabsTrigger>
-          <TabsTrigger value="overview" aria-controls="library-tab-panel" className="min-w-0 gap-1 px-1.5 text-xs">
-            <BarChart3 className="h-3.5 w-3.5 shrink-0" />
+          <TabsTrigger value="overview" aria-controls="library-tab-panel" className="min-w-0 px-1.5 text-xs">
             <span className="truncate">Overview</span>
           </TabsTrigger>
-          <TabsTrigger value="simulate" data-tour="run-tab" aria-controls="library-tab-panel" className="min-w-0 gap-1 px-1.5 text-xs">
-            <PlayCircle className="h-3.5 w-3.5 shrink-0" />
+          <TabsTrigger value="simulate" data-tour="run-tab" aria-controls="library-tab-panel" className="min-w-0 px-1.5 text-xs">
             Run
           </TabsTrigger>
         </TabsList>
@@ -577,14 +573,17 @@ export function Sidebar({
             <div>
               <h3 className="text-sm font-medium mb-3 flex items-center gap-2">
                 <Plus className="w-4 h-4" />
-                Pipeline Components
+                Pipeline components
               </h3>
-              <div className="space-y-5">
+              <div className="space-y-3">
                 {groupNodeDefinitions(nodeDefinitions.filter((definition) => definition.base_type !== "subpipeline")).map(([family, definitions]) => (
-                  <div key={family} className="space-y-2">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      {FAMILY_LABELS[family] ?? family}
-                    </p>
+                  <div key={family} className="space-y-1">
+                    {/* A heading only helps when the group has more than one entry. */}
+                    {definitions.length > 1 && (
+                      <p className="px-1 text-[11px] font-medium text-muted-foreground">
+                        {FAMILY_LABELS[family] ?? family}
+                      </p>
+                    )}
                     {definitions.map((definition) => {
                       const colorClasses = getNodeDefinitionColorClasses(definition.palette.color);
                       return (
@@ -602,14 +601,15 @@ export function Sidebar({
                               data: createNodeDataFromDefinition(definition),
                             })
                           }
-                          className="flex items-start gap-3 p-2.5 rounded-md border border-border cursor-move hover:bg-muted/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          title={definition.palette.description}
+                          className="flex items-center gap-2.5 rounded-md px-2 py-1.5 cursor-move hover:bg-muted/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
-                          <div className={cn("p-1.5 rounded-md", colorClasses.split(' ')[0])}>
+                          <div className={cn("shrink-0 p-1.5 rounded-md", colorClasses.split(' ')[0])}>
                             {getNodeDefinitionIcon(definition.palette.icon)}
                           </div>
-                          <div>
-                            <h4 className="text-sm font-medium">{definition.palette.label}</h4>
-                            <p className="text-xs text-muted-foreground mt-0.5">
+                          <div className="min-w-0">
+                            <h4 className="text-sm font-medium leading-5">{definition.palette.label}</h4>
+                            <p className="truncate text-xs leading-4 text-muted-foreground">
                               {definition.palette.description}
                             </p>
                           </div>
@@ -1014,7 +1014,7 @@ export function Sidebar({
                   <div className="min-w-0 space-y-1 border-t border-border p-2">
                     {runtimeArtifactGroups.map((group) => (
                       <div key={group.key} className="min-w-0 rounded-md bg-muted/30 p-1.5">
-                        <div className="truncate text-[10px] font-semibold uppercase tracking-wide text-muted-foreground" title={group.label}>
+                        <div className="truncate text-[11px] font-semibold text-muted-foreground" title={group.label}>
                           {group.label}
                         </div>
                         <div className="mt-1 min-w-0 space-y-1">
