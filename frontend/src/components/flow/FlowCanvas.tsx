@@ -2227,19 +2227,11 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
       >
         <Controls className="bg-card border border-border rounded-md p-1" />
 
+        {/* Colours come from the step type tokens in index.css. */}
         <MiniMap
-          nodeColor={n => {
-            switch (n.data.type) {
-              case 'source': return '#3B82F6';
-              case 'task': return '#F59E0B';
-              case 'destination': return '#10B981';
-              case 'flow': return '#A855F7';
-              case 'subpipeline': return '#06B6D4';
-              default: return '#6B7280';
-            }
-          }}
-          maskColor="rgba(0, 0, 0, 0.1)"
-          className="bg-card/70 border border-border rounded-md"
+          nodeClassName={n => `minimap-node-${normalizeType(n.data?.type)}`}
+          nodeBorderRadius={3}
+          className="overflow-hidden rounded-md border border-border"
         />
 
         <CodeImportConsentDialog

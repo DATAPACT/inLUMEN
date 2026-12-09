@@ -31,7 +31,6 @@ interface NodeProps {
     description?: string;
     type: string;
     content?: string;
-    active?: boolean;
     ports?: Partial<NodePorts>;
     template_label?: string;
     implementation?: Record<string, unknown>;
@@ -139,7 +138,6 @@ export const CustomNode: React.FC<NodeProps> = ({ id, data, selected }) => {
       className={cn(
         'pipeline-node relative overflow-visible rounded-xl border',
         showPortDetails ? 'w-[232px] px-3 py-2.5' : 'w-[196px] px-3 py-2.5',
-        data.active && 'animate-pulse',
       )}
     >
       <div className="pipeline-node-bar absolute inset-y-3 left-0 w-0.5 rounded-r-full" />

@@ -71,12 +71,8 @@ layer(base);
 
   --animate-accordion-down: accordion-down 0.2s ease-out;
   --animate-accordion-up: accordion-up 0.2s ease-out;
-  --animate-float: float 3s ease-in-out infinite;
-  --animate-pulse-gentle: pulse-gentle 2s ease-in-out infinite;
   --animate-fade-in: fade-in 0.3s ease-out;
-  --animate-slide-up: slide-up 0.4s ease-out;
   --animate-scale-in: scale-in 0.3s ease-out;
-  --animate-glow: glow 2s ease-in-out infinite;
 
   --font-sans: Inter, sans-serif;
   --font-mono: JetBrains Mono, monospace;
@@ -97,39 +93,11 @@ layer(base);
       height: 0;
     }
   }
-  @keyframes float {
-    0%,
-    100% {
-      transform: translateY(0);
-    }
-    50% {
-      transform: translateY(-5px);
-    }
-  }
-  @keyframes pulse-gentle {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.8;
-    }
-  }
   @keyframes fade-in {
     from {
       opacity: 0;
     }
     to {
-      opacity: 1;
-    }
-  }
-  @keyframes slide-up {
-    from {
-      transform: translateY(10px);
-      opacity: 0;
-    }
-    to {
-      transform: translateY(0);
       opacity: 1;
     }
   }
@@ -141,15 +109,6 @@ layer(base);
     to {
       transform: scale(1);
       opacity: 1;
-    }
-  }
-  @keyframes glow {
-    0%,
-    100% {
-      box-shadow: 0 0 5px rgba(120, 120, 250, 0.3);
-    }
-    50% {
-      box-shadow: 0 0 20px rgba(120, 120, 250, 0.6);
     }
   }
 }
@@ -427,6 +386,33 @@ layer(base);
     background-color: hsl(var(--canvas));
     background-image: radial-gradient(circle, hsl(var(--canvas-dot)) 1px, transparent 1.2px);
     background-size: 20px 20px;
+  }
+
+  /* Minimap: step type colours on the card surface. */
+  .flow-canvas .react-flow__minimap {
+    background: hsl(var(--card));
+  }
+
+  .flow-canvas .react-flow__minimap-mask {
+    fill: hsl(var(--background) / 0.55);
+  }
+
+  .react-flow__minimap-node { fill: hsl(var(--node-subtle)); }
+  .react-flow__minimap-node.minimap-node-source { fill: hsl(var(--type-source)); }
+  .react-flow__minimap-node.minimap-node-task { fill: hsl(var(--type-task)); }
+  .react-flow__minimap-node.minimap-node-destination { fill: hsl(var(--type-destination)); }
+  .react-flow__minimap-node.minimap-node-flow { fill: hsl(var(--type-flow)); }
+  .react-flow__minimap-node.minimap-node-subpipeline { fill: hsl(var(--type-subpipeline)); }
+
+  /* Keep the React Flow credit, but quiet and in the theme. */
+  .flow-canvas .react-flow__attribution {
+    background: transparent;
+    padding: 0 6px;
+  }
+
+  .flow-canvas .react-flow__attribution a {
+    color: hsl(var(--muted-foreground) / 0.7);
+    font-size: 10px;
   }
 
   .flow-canvas .react-flow__controls-button {

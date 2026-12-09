@@ -38,7 +38,7 @@ export function PaletteGroup({
       <div className="flex items-center justify-between gap-2">
         <button
           type="button"
-          className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
+          className="flex items-center gap-1 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
           aria-expanded={open}
           onClick={() => onOpenChange(!open)}
         >
