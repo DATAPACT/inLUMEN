@@ -19,6 +19,7 @@ import {
   type PracticeCanvas,
   type TryProgress,
 } from '@/features/tutorial/practice';
+import { reveal, showStepTypes, watchInspector, type StepTypeShown } from '@/features/tutorial/reveal';
 import { TourPointer } from './TourPointer';
 
 type TutorialProps = {
@@ -99,6 +100,12 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS, practice, demoSpee
     practiceReady.current = null;
   }, [practice]);
 
+  // The panel a step opens, and the step types the Inspector step shows.
+  const opens = step?.opens;
+  const stepTypes = step?.stepTypes;
+  const [typeShown, setTypeShown] = useState<StepTypeShown | null>(null);
+  const [typesState, setTypesState] = useState<'playing' | 'done' | 'none'>('playing');
+
   // Plays the example of the step; a new step, Replay or closing stops it.
   useEffect(() => {
     if (!open || !practice || !practiceKind || practiceKind === 'try') return;
@@ -111,22 +118,53 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS, practice, demoSpee
       speed: demoSpeed,
     };
     setDemoState('playing');
+    setTypeShown(null);
     void (async () => {
       try {
         await practiceReady.current;
-        const shown = await DEMOS[practiceKind](ctx);
+        const shown = practiceKind === 'watch-inspector'
+          ? await watchInspector({ ...ctx, opens: opens ?? [], stepTypes: stepTypes ?? [], onStepType: setTypeShown })
+          : await DEMOS[practiceKind](ctx);
         if (!controller.signal.aborted) setDemoState(shown ? 'done' : 'failed');
       } catch (error) {
         if (!(error instanceof DemoAborted) && !controller.signal.aborted) setDemoState('failed');
       }
     })();
     return () => controller.abort();
-  }, [demoSpeed, open, practice, practiceKind, replay, setPointer]);
+  }, [demoSpeed, open, opens, practice, practiceKind, replay, setPointer, stepTypes]);
 
   // The pointer is only shown during an example.
   useEffect(() => {
     if (!practiceKind || practiceKind === 'try') setPointer(null);
   }, [practiceKind, setPointer]);
+
+  // A step about a panel opens it first, clicking its button with the pointer.
+  // The Inspector step then selects one step of each type in turn (on the
+  // practice canvas, when there is one: the example above does it).
+  useEffect(() => {
+    if (!open || practiceKind || (!opens?.length && !stepTypes?.length)) return;
+    const controller = new AbortController();
+    const ctx = { signal: controller.signal, pointer: () => pointerRef.current, setPointer, speed: demoSpeed };
+    setTypeShown(null);
+    setTypesState('playing');
+    void (async () => {
+      try {
+        if (opens?.length) await reveal(ctx, opens);
+        if (stepTypes?.length) {
+          const shown = await showStepTypes(ctx, stepTypes, setTypeShown);
+          if (!controller.signal.aborted) setTypesState(shown > 0 ? 'done' : 'none');
+        }
+      } catch (error) {
+        if (!(error instanceof DemoAborted)) console.warn('The tour could not open the panel:', error);
+      } finally {
+        if (!controller.signal.aborted) setPointer(null);
+      }
+    })();
+    return () => {
+      controller.abort();
+      setPointer(null);
+    };
+  }, [demoSpeed, open, opens, practiceKind, replay, setPointer, stepTypes]);
 
   // Your turn: ticks a task when the practice canvas shows it was done.
   useEffect(() => {
@@ -184,7 +222,7 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS, practice, demoSpee
     if (!open || !element) return;
     const size = { width: element.offsetWidth, height: element.offsetHeight };
     setPopoverSize(current => (current.width === size.width && current.height === size.height ? current : size));
-  }, [open, index, viewport]);
+  }, [open, index, viewport, typeShown]);
 
   const skip = useCallback(() => onClose('skipped'), [onClose]);
   const next = useCallback(() => {
@@ -241,7 +279,9 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS, practice, demoSpee
 
   if (!open || !step) return null;
 
-  const placement = step.corner && practiceKind ? placeInCorner(popoverSize, viewport) : placePopover(target, popoverSize, viewport);
+  const placement = step.corner && (practiceKind || step.stepTypes?.length)
+    ? placeInCorner(popoverSize, viewport, 16, step.corner === 'left' ? 'left' : 'right')
+    : placePopover(target, popoverSize, viewport);
   const dim = 'rgb(0 0 0 / 0.55)';
 
   return createPortal(
@@ -298,6 +338,25 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS, practice, demoSpee
             </Button>
           </div>
         ) : null}
+        {stepTypes?.length ? (
+          <div className="mt-3 text-xs text-muted-foreground">
+            <p aria-live="polite" data-tour-type-caption={typeShown?.type ?? ''} className="min-h-[3rem] rounded-md bg-muted/50 p-2 leading-relaxed text-foreground">
+              {typeShown ? typeShown.caption
+                : typesState === 'none' ? 'Add a step to the canvas to see its settings here.'
+                  : 'Selecting a step on the canvas…'}
+            </p>
+            {/* With the practice canvas, the status and Replay of the example are shown above. */}
+            {practiceKind ? null : (
+              <div className="mt-2 flex items-center gap-2">
+                <span className="mr-auto">{typesState === 'playing' ? 'Showing each type of step…' : typesState === 'done' ? 'Example done.' : ''}</span>
+                <Button type="button" variant="outline" size="sm" className="h-7 gap-1 px-2 text-xs" onClick={() => setReplay(count => count + 1)}>
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  Replay
+                </Button>
+              </div>
+            )}
+          </div>
+        ) : null}
         {practiceKind === 'try' ? (
           <ul className="mt-3 space-y-2 text-sm" aria-label="Tasks">
             {TRY_TASKS.map(task => {
@@ -336,7 +395,7 @@ export function Tutorial({ open, onClose, steps = TOUR_STEPS, practice, demoSpee
           </Button>
         </div>
       </div>
-      {pointer && practiceKind && practiceKind !== 'try' ? <TourPointer pointer={pointer} /> : null}
+      {pointer && practiceKind !== 'try' ? <TourPointer pointer={pointer} /> : null}
     </div>,
     document.body,
   );

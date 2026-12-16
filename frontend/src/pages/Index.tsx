@@ -535,6 +535,27 @@ const Index = () => {
     event.dataTransfer.effectAllowed = 'move';
   };
 
+  // The tour opens panels to show them; when it closes, the panels and the
+  // tab of the left panel are put back as they were before it.
+  const layoutBeforeTourRef = useRef<{ panels: PanelPreferences; tab: string } | null>(null);
+  const panelPreferencesRef = useRef(panelPreferences);
+  panelPreferencesRef.current = panelPreferences;
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  useLayoutEffect(() => {
+    if (tutorial.open) layoutBeforeTourRef.current ??= { panels: panelPreferencesRef.current, tab: activeTabRef.current };
+  }, [tutorial.open]);
+  const closeTour = tutorial.close;
+  const closeTutorial = useCallback(() => {
+    const before = layoutBeforeTourRef.current;
+    layoutBeforeTourRef.current = null;
+    if (before) {
+      setPanelPreferences(before.panels);
+      setActiveTab(before.tab);
+    }
+    closeTour();
+  }, [closeTour]);
+
   const handleTabChange = (value: string) => {
     setActiveTab(value);
   };
@@ -1515,7 +1536,7 @@ const Index = () => {
         )}
       </div>
 
-      <Tutorial open={tutorial.open} onClose={tutorial.close} practice={practiceCanvas} />
+      <Tutorial open={tutorial.open} onClose={closeTutorial} practice={practiceCanvas} />
 
       <Dialog open={isHelpOpen} onOpenChange={setIsHelpOpen}>
         <DialogContent className="sm:max-w-2xl">

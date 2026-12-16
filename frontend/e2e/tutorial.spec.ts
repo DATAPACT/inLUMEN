@@ -8,8 +8,8 @@ const titles = [
   'Move and connect steps',
   'Delete a step',
   'Your turn',
-  'Chat',
   'Inspector',
+  'Chat',
   'Save, import and export',
   'Code and Run',
   'Help',
@@ -43,6 +43,16 @@ test('the tour stays closed in browser tests and can be walked through from Help
     await expect(popup).toBeVisible();
     await expect(popup).toContainText(`Step ${index + 1} of ${titles.length}`);
     await expect(popup).toBeInViewport({ ratio: 1 });
+    // A step about a panel opens it, so the panel is there to be seen.
+    if (title === 'Component library') await expect(page.locator('[data-tour="library"]')).toBeVisible();
+    if (title === 'Inspector') {
+      await expect(page.locator('[data-tour="inspector"]')).toBeVisible();
+      // One step of each type is put on the practice canvas and selected in turn.
+      await expect(popup.locator('[data-tour-type-caption="source"]')).toBeVisible();
+      await expect(page.locator('[data-tour="inspector"]')).toHaveAttribute('data-node-selected', 'true');
+    }
+    if (title === 'Chat') await expect(page.locator('[data-tour="chat"]')).toBeVisible();
+    if (title === 'Code and Run') await expect(page.locator('[data-tour="run-tab"]')).toHaveAttribute('data-state', 'active');
     if (title === 'Help') {
       // The Help button is always on screen, so this step has a frame and a pointer.
       await expect(page.locator('[data-tour-highlight]')).toBeVisible();
