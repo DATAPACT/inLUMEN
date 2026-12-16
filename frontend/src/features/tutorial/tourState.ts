@@ -129,9 +129,9 @@ export function placePopover(target: Box | null, popover: Size, viewport: Size, 
 }
 
 /** The pop-up in the bottom right corner of the window, without a pointer. */
-export function placeInCorner(popover: Size, viewport: Size, margin = 16): PopoverPlacement {
+export function placeInCorner(popover: Size, viewport: Size, margin = 16, corner: 'left' | 'right' = 'right'): PopoverPlacement {
   return {
-    left: Math.max(margin, viewport.width - popover.width - margin),
+    left: corner === 'left' ? margin : Math.max(margin, viewport.width - popover.width - margin),
     top: Math.max(margin, viewport.height - popover.height - margin),
     side: null,
     pointerOffset: 0,

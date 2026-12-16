@@ -127,10 +127,16 @@ describe('hands-on steps', () => {
     // One run of practice steps, so the practice canvas is shown once.
     const practice = ids.filter(id => byId(id).practice);
     expect(ids.indexOf(practice[practice.length - 1]) - ids.indexOf(practice[0])).toBe(practice.length - 1);
-    for (const id of practice) {
+    for (const id of practice.filter(id => id !== 'inspector')) {
       expect(byId(id).union).toBe(true);
       expect(byId(id).targets).toEqual(['[data-tour="library"]', '[data-tour="canvas"]']);
     }
+  });
+
+  it('shows the Inspector on the practice canvas right after the user tries, so there are always steps to select', () => {
+    expect(ids.indexOf('inspector')).toBe(ids.indexOf('try') + 1);
+    expect(byId('inspector').practice).toBe('watch-inspector');
+    expect(byId('inspector').targets).toEqual(['[data-tour="canvas"]', '[data-tour="inspector"]']);
   });
 
   it('ticks a task when the practice canvas shows it was done', () => {
@@ -464,5 +470,104 @@ describe('help entry', () => {
       await act(async () => root.unmount());
       container.remove();
     }
+  });
+});
+
+describe('steps about a panel', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const panelSteps: TourStep[] = [
+    { id: 'intro', title: 'Intro', text: 'Before.', targets: [] },
+    {
+      id: 'chat',
+      title: 'Chat',
+      text: 'The chat panel.',
+      targets: ['[data-tour="chat"]', '[data-tour="chat-toggle"]'],
+      opens: [{ click: '[data-tour="chat-toggle"]', unless: '[data-tour="chat"]' }],
+    },
+  ];
+  const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    document.body.innerHTML = '';
+    vi.useRealTimers();
+  });
+
+  it('every step about a closable panel opens it', () => {
+    for (const id of ['library', 'chat', 'inspector', 'run']) {
+      expect(TOUR_STEPS.find(step => step.id === id)?.opens?.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('clicks the button of a closed panel, and frames the panel once it is open', async () => {
+    const toggle = addTarget('chat-toggle', { left: 700, top: 10, width: 60, height: 30 });
+    const onToggle = vi.fn(() => addTarget('chat', { left: 760, top: 50, width: 260, height: 700 }));
+    toggle.addEventListener('click', onToggle);
+    await act(async () => root.render(<Tutorial open onClose={vi.fn()} steps={panelSteps} demoSpeed={0} />));
+    await click('Next');
+    await tick(1000);
+    expect(onToggle).toHaveBeenCalledOnce();
+    await tick(400);
+    const frame = document.querySelector<HTMLElement>('[data-tour-highlight]')!;
+    expect(frame.style.width).toBe(`${260 + 8}px`);
+    // The pointer is gone once the panel is open.
+    expect(document.querySelector('[data-tour-pointer-layer]')).toBeNull();
+  });
+
+  it('opens the Inspector, then selects one step of each type on the canvas', async () => {
+    const inspectorStep = TOUR_STEPS.find(step => step.id === 'inspector')!;
+    const toggle = addTarget('inspector-toggle', { left: 600, top: 10, width: 60, height: 30 });
+    let inspector: HTMLElement | null = null;
+    toggle.addEventListener('click', () => {
+      inspector = addTarget('inspector', { left: 760, top: 50, width: 260, height: 700 });
+    });
+    const clicked: string[] = [];
+    // A Destination is first on the page, but a Source is shown first. There is no Flow step.
+    ['destination', 'task', 'source'].forEach((type, position) => {
+      const node = addTarget(`node-${type}`, { left: 100 + position * 200, top: 300, width: 150, height: 60 });
+      node.classList.add('react-flow__node');
+      node.dataset.id = type;
+      const body = document.createElement('div');
+      body.dataset.stepType = type;
+      node.append(body);
+      node.addEventListener('click', () => clicked.push(type));
+    });
+    await act(async () => root.render(<Tutorial open onClose={vi.fn()} steps={[panelSteps[0], inspectorStep]} demoSpeed={0} />));
+    await click('Next');
+    await tick(1000);
+    expect(inspector).not.toBeNull();
+    expect(clicked).toEqual(['source', 'task', 'destination']);
+    expect(document.querySelector('[data-tour-type-caption]')?.getAttribute('data-tour-type-caption')).toBe('destination');
+    expect(dialog()?.textContent).toContain('A Destination describes');
+    await click('Replay');
+    await tick(1000);
+    expect(clicked).toHaveLength(6);
+  });
+
+  it('says so when there is no step to show in the Inspector', async () => {
+    const inspectorStep = TOUR_STEPS.find(step => step.id === 'inspector')!;
+    addTarget('inspector', { left: 760, top: 50, width: 260, height: 700 });
+    await act(async () => root.render(<Tutorial open onClose={vi.fn()} steps={[panelSteps[0], inspectorStep]} demoSpeed={0} />));
+    await click('Next');
+    await tick(1000);
+    expect(dialog()?.textContent).toContain('Add a step to the canvas');
+  });
+
+  it('does not click when the panel is already open', async () => {
+    const toggle = addTarget('chat-toggle', { left: 700, top: 10, width: 60, height: 30 });
+    addTarget('chat', { left: 760, top: 50, width: 260, height: 700 });
+    const onToggle = vi.fn();
+    toggle.addEventListener('click', onToggle);
+    await act(async () => root.render(<Tutorial open onClose={vi.fn()} steps={panelSteps} demoSpeed={0} />));
+    await click('Next');
+    await tick(1000);
+    expect(onToggle).not.toHaveBeenCalled();
   });
 });

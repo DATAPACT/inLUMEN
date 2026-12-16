@@ -27,7 +27,7 @@ export type PracticeCanvas = {
   count: () => { nodes: number; edges: number };
 };
 
-export type PracticeKind = 'watch-add' | 'watch-connect' | 'watch-delete' | 'try';
+export type PracticeKind = 'watch-add' | 'watch-connect' | 'watch-delete' | 'try' | 'watch-inspector';
 
 /** Library items of the example, in pipeline order. */
 export const EXAMPLE_ITEMS = ['core.source', 'core.task', 'core.destination'] as const;
@@ -43,6 +43,16 @@ export type PointerState = {
   hint: string | null;
   /** Start of the connection being drawn; it ends at the pointer. */
   lineFrom: Point | null;
+};
+
+/** What moving the tour's pointer needs. */
+export type PointerContext = {
+  signal: AbortSignal;
+  /** Current pointer, or null when it is not shown yet. */
+  pointer: () => PointerState | null;
+  setPointer: (next: PointerState | null) => void;
+  /** Durations are multiplied by this; 0 in tests. */
+  speed: number;
 };
 
 export type DemoContext = {
@@ -91,7 +101,7 @@ export async function waitFor<T>(ctx: Pick<DemoContext, 'signal'>, find: () => T
 const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
 /** Moves the pointer to `to` in `ms`, calling `onFrame` with each position. */
-export async function movePointer(ctx: DemoContext, to: Point, ms: number, onFrame?: (point: Point) => void): Promise<void> {
+export async function movePointer(ctx: PointerContext, to: Point, ms: number, onFrame?: (point: Point) => void): Promise<void> {
   check(ctx.signal);
   const start = ctx.pointer() ?? { x: to.x, y: to.y, pressed: false, carrying: null, hint: null, lineFrom: null };
   const duration = ms * ctx.speed;
@@ -115,14 +125,14 @@ export async function movePointer(ctx: DemoContext, to: Point, ms: number, onFra
   });
 }
 
-const patchPointer = (ctx: DemoContext, patch: Partial<PointerState>) => {
+export const patchPointer = (ctx: PointerContext, patch: Partial<PointerState>) => {
   const current = ctx.pointer();
   if (current) ctx.setPointer({ ...current, ...patch });
 };
 
 // --- Elements of the page ---------------------------------------------------
 
-const center = (element: Element): Point => {
+export const center = (element: Element): Point => {
   const rect = element.getBoundingClientRect();
   return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
 };
@@ -151,18 +161,19 @@ export function libraryItemData(item: HTMLElement): LibraryNodeInput | null {
 
 const itemLabel = (item: HTMLElement) => item.querySelector('h4')?.textContent?.trim() || item.textContent?.trim() || 'Step';
 
-/** Where the example puts its three steps: top left corners, in window coordinates. */
-function slots(): Point[] | null {
+/** Where the example puts its steps, in a row: top left corners, in window coordinates. */
+function slots(count = 3): Point[] | null {
   const canvas = canvasElement();
   if (!canvas) return null;
   const rect = canvas.getBoundingClientRect();
   const top = rect.top + rect.height * 0.3;
-  return [0.06, 0.38, 0.7].map((share) => ({ x: rect.left + rect.width * share, y: top }));
+  const shares = count === 3 ? [0.06, 0.38, 0.7] : Array.from({ length: count }, (_, index) => 0.03 + (0.66 * index) / Math.max(1, count - 1));
+  return shares.map((share) => ({ x: rect.left + rect.width * share, y: top }));
 }
 
-async function exampleItems(ctx: DemoContext) {
+async function exampleItems(ctx: Pick<DemoContext, 'signal'>, ids: readonly string[] = EXAMPLE_ITEMS) {
   const items: { element: HTMLElement; data: LibraryNodeInput }[] = [];
-  for (const id of EXAMPLE_ITEMS) {
+  for (const id of ids) {
     const element = await waitFor(ctx, () => libraryItem(id));
     const data = element ? libraryItemData(element) : null;
     if (!element || !data) return null;
@@ -171,22 +182,23 @@ async function exampleItems(ctx: DemoContext) {
   return items;
 }
 
-/** Puts the three steps on the canvas at once, optionally connected. */
-async function placeExample(ctx: DemoContext, connected: boolean): Promise<string[] | null> {
-  const items = await exampleItems(ctx);
-  const points = slots();
+/** Puts the steps of `ids` (library items) on the canvas at once, optionally connected in a row. */
+export async function placeExample(ctx: DemoContext, connected: boolean, ids: readonly string[] = EXAMPLE_ITEMS): Promise<string[] | null> {
+  const items = await exampleItems(ctx, ids);
+  const points = slots(ids.length);
   if (!items || !points) return null;
   ctx.canvas.clear();
   await wait(ctx, 50);
-  const ids = items.map((item, index) => ctx.canvas.addFromLibrary(item.data, points[index]));
-  if (ids.some((id) => !id)) return null;
-  const steps = ids as string[];
+  const added = items.map((item, index) => ctx.canvas.addFromLibrary(item.data, points[index]));
+  if (added.some((id) => !id)) return null;
+  const steps = added as string[];
   // The new steps must be drawn before they can be connected or pointed at.
   await waitFor(ctx, () => steps.every(stepElement));
   if (connected) {
-    await ctx.canvas.connect(steps[0], steps[1]);
-    await wait(ctx, 30);
-    await ctx.canvas.connect(steps[1], steps[2]);
+    for (let index = 1; index < steps.length; index += 1) {
+      if (index > 1) await wait(ctx, 30);
+      await ctx.canvas.connect(steps[index - 1], steps[index]);
+    }
   }
   await wait(ctx, 300);
   return steps;
@@ -303,7 +315,7 @@ async function deleteWithMenu(ctx: DemoContext): Promise<boolean> {
   return true;
 }
 
-export const DEMOS: Record<Exclude<PracticeKind, 'try'>, (ctx: DemoContext) => Promise<boolean>> = {
+export const DEMOS: Record<Exclude<PracticeKind, 'try' | 'watch-inspector'>, (ctx: DemoContext) => Promise<boolean>> = {
   'watch-add': watchAdd,
   'watch-connect': watchConnect,
   'watch-delete': watchDelete,
