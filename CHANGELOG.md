@@ -8,6 +8,7 @@ GitHub.
 ## Unreleased
 
 - The frontend runs on React 19 (#332).
+- The backend uses the neo4j driver 6 (#334).
 
 ## 1.0.2 — 2026-12-03
 
