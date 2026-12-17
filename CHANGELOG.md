@@ -7,6 +7,8 @@ GitHub.
 
 ## Unreleased
 
+- The frontend runs on React 19 (#332).
+
 ## 1.0.2 — 2026-12-03
 
 A patch release. The library, the code generation service, the runner and
