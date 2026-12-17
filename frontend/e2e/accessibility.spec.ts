@@ -72,7 +72,7 @@ test('the import dialogs have no serious accessibility violations', async ({ pag
   await expect(page.getByTestId('code-import-consent')).toBeVisible();
   await expectNoSeriousA11yViolations(page, OPEN_DIALOG);
   await page.getByRole('button', { name: 'Send and build design' }).click();
-  await page.getByRole('button', { name: 'Details', exact: true }).click();
+  await page.getByRole('region', { name: /Notifications/ }).getByRole('button', { name: 'Details', exact: true }).click();
   await expect(page.locator(OPEN_DIALOG)).toBeVisible();
   await expectNoSeriousA11yViolations(page, OPEN_DIALOG);
 });
