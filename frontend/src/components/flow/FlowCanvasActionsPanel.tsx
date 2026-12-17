@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 
 type FlowCanvasActionsPanelProps = {
-  fileInputRef: React.RefObject<HTMLInputElement>;
+  fileInputRef: React.RefObject<HTMLInputElement | null>;
   onSave: () => void;
   saveStatus?: React.ReactNode;
   onUndo: () => void;

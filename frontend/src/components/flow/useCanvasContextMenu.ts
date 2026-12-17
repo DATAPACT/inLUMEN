@@ -20,7 +20,7 @@ import {
  * The context-menu key and Shift+F10 open the menu of the focused step;
  * Delete and Backspace delete the selection (see `isCanvasDeleteKey`).
  */
-export function useCanvasContextMenu(wrapperRef: React.RefObject<HTMLElement>) {
+export function useCanvasContextMenu(wrapperRef: React.RefObject<HTMLElement | null>) {
   const store = useStoreApi();
   const { deleteElements } = useReactFlow();
   const [menu, setMenu] = useState<OpenMenu | null>(null);

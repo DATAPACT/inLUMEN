@@ -2971,7 +2971,7 @@ export const FlowCanvas = forwardRef<FlowCanvasRef, FlowCanvasProps>(({
 });
 
 interface WrappedFlowCanvasProps extends FlowCanvasProps {
-  flowCanvasRef?: React.RefObject<FlowCanvasRef>;
+  flowCanvasRef?: React.RefObject<FlowCanvasRef | null>;
 }
 
 /** FlowCanvas inside its own ReactFlowProvider; the ref is passed as the flowCanvasRef prop. */

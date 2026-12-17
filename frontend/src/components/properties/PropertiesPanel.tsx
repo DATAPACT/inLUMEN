@@ -1096,7 +1096,7 @@ export function PropertiesPanel({
   const renderFileArea = (
     role: NodeFileRole,
     indexedFiles: Array<{ file: NodeFileReference; index: number }>,
-    inputRef: React.RefObject<HTMLInputElement>,
+    inputRef: React.RefObject<HTMLInputElement | null>,
   ) => {
     const attachmentLabel = role === "code"
       ? "Python Code"

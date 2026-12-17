@@ -29,7 +29,7 @@ type ChatPanelProps = {
   onLoadOlder?: () => void;
   activeConfig: ChatbotConfig;
   conversation: ChatMessage[];
-  conversationEndRef: React.RefObject<HTMLDivElement>;
+  conversationEndRef: React.RefObject<HTMLDivElement | null>;
   canvasSyncStatus: CanvasSyncStatus;
   isProcessing: boolean;
   userInput: string;
