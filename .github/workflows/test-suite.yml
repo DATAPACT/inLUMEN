@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - develop
 
 permissions:
   contents: read
@@ -14,8 +15,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Decides which groups of jobs a pull request needs. A push to main runs
-  # everything, because a passing run there is what gets deployed.
+  # Decides which groups of jobs a pull request needs. A push to main or
+  # develop runs everything: a passing run on main is what gets deployed, and
+  # develop is what the next release is made from.
   #
   # - frontend: the frontend, plus the files outside it that its tests read.
   # - python: everything except documentation. Frontend changes count too,

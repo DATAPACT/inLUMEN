@@ -4,6 +4,13 @@ How to set up a development copy, run the tests, and get a change merged.
 Where files belong is described in the
 [repository structure](docs/repository-structure.md).
 
+## Branches: work goes to `develop`, releases go to `main`
+
+Pull requests go into `develop`, the default branch. `main` holds the
+released code and only receives release merges from `develop` and hotfixes.
+Issues, milestones, branch names and the release steps are described in
+[CLAUDE.md](CLAUDE.md).
+
 ## Important: every merge to `main` is deployed
 
 A merge to `main` builds the container images and deploys them to the
@@ -122,7 +129,11 @@ from its source. The list of sources and copies is in the
 
 ## Pull requests
 
-- Branch from `main`; never push to `main` directly.
+- Open an issue first, with labels and a milestone (see [CLAUDE.md](CLAUDE.md)).
+- Branch from `develop` and open the pull request into `develop`; never push
+  to `develop` or `main` directly. Only release and hotfix pull requests go
+  into `main`.
+- Write `Closes #<issue>` in the description.
 - Keep a pull request to one subject. A pull request that moves files changes
   no behaviour.
 - Say in the description what changed, how it was checked, and what was not
@@ -139,7 +150,7 @@ from its source. The list of sources and copies is in the
   [format reference](docs/reference/formats.md).
 - The project owner reviews pull requests and decides which ones are merged.
   Every merge to `main` is deployed to the reference instance (see the top of
-  this page).
+  this page), so `main` only changes with a release.
 
 ## Writing
 
