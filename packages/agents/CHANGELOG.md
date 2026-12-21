@@ -7,6 +7,10 @@ change to it is always listed here.
 
 ## Unreleased
 
+## 1.1.0 (21 December 2026)
+
+With inLUMEN `v1.1.0`. No change to the library; only the version number.
+
 ## 1.0.2 (3 December 2026)
 
 With inLUMEN `v1.0.2`. No change to the public API.
