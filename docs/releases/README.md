@@ -33,7 +33,8 @@ here later.
 
 | Release | Records |
 |---|---|
-| 1.1.0 (`v1.1.0`, 2026-12-21), the current release | [Release notes](v1.1.0/release-notes.md); 1.0.1 and 1.0.2 have no folder here, their notes are in the [changelog](../../CHANGELOG.md) |
+| 1.1.1 (`v1.1.1`, 2026-12-21), the current release | [Release notes](v1.1.1/release-notes.md) |
+| 1.1.0 (`v1.1.0`, 2026-12-21) | [Release notes](v1.1.0/release-notes.md); 1.0.1 and 1.0.2 have no folder here, their notes are in the [changelog](../../CHANGELOG.md) |
 | 1.0.0 (`v1.0.0`, 2026-11-29) | [Release notes](v1.0.0/release-notes.md), [compatibility statement](v1.0.0/compatibility.md); the checks were made on the release candidate, see its verification record |
 | 1.0.0 release candidate 1 (`v1.0.0-rc.1`, tagged on 2026-11-29) | [Release notes](v1.0.0-rc.1/release-notes.md), [compatibility statement](v1.0.0-rc.1/compatibility.md), [verification](v1.0.0-rc.1/verification.md) |
 | 1.0.0 Beta 6 | [Plan](beta6/plan.md), [release notes](beta6/release-notes.md), [verification](beta6/verification.md), [compatibility statement](beta6/compatibility.md) |
