@@ -2,8 +2,8 @@ name: Deploy
 
 # Deploys published images to the production VM with scripts/deploy_vm.sh.
 #
-# - Container images starts this workflow (job "Start deploy") after it has
-#   published the images of a commit from main, with that commit as input.
+# - For a push to main, the Release workflow (release.yml) calls this
+#   workflow after the images of the pushed commit were published.
 #   The `production` environment only allows main; it has no approval step.
 # - A manual run deploys any commit on main whose images were published,
 #   which is also how to roll back to an earlier commit.
@@ -12,6 +12,12 @@ name: Deploy
 # `inlumen-vm`). It needs the repository variables INLUMEN_VM_CHECKOUT (the
 # VM checkout path) and INLUMEN_PUBLIC_URL.
 on:
+  workflow_call:
+    inputs:
+      commit:
+        description: Full 40-character commit SHA on main to deploy
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       commit:

@@ -1,0 +1,52 @@
+name: Release
+
+# What a push to main starts: test, publish the images, deploy. main only
+# receives release and hotfix merges (see CLAUDE.md), so every run of this
+# workflow is a release reaching the reference instance.
+#
+# The three jobs call the workflows that also run on their own:
+#
+# - test: the Test suite, with every job (as for a push to develop).
+# - images: Container images, which publishes the four images of this commit
+#   to GHCR, tagged with the full commit SHA and with `main`.
+# - deploy: Deploy, which runs scripts/deploy_vm.sh on the VM for this commit.
+#
+# Each job starts only when the one before it passed, and all of them use the
+# pushed commit (github.sha). No workflow_run is involved, so it does not
+# matter which branch is the default branch.
+#
+# To deploy an earlier commit again, run the Deploy workflow by hand.
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test suite
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/test-suite.yml
+
+  images:
+    name: Container images
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/container-images.yml
+    with:
+      publish: true
+
+  deploy:
+    name: Deploy
+    needs: images
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy.yml
+    with:
+      commit: ${{ github.sha }}
