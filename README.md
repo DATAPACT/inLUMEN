@@ -36,9 +36,10 @@ Details: [requirements](docs/requirements.md).
 - [Security policy](SECURITY.md)
 - [License: Apache License 2.0](LICENSE)
 
-Status: the current release is 1.1.0, a minor release, released on
+Status: the current release is 1.1.1, a patch release of 1.1.0, released on
 2026-12-21 ([changelog](CHANGELOG.md),
-[release notes](docs/releases/v1.1.0/release-notes.md),
+[release notes](docs/releases/v1.1.1/release-notes.md)). 1.1.0 was released
+on the same day ([release notes](docs/releases/v1.1.0/release-notes.md),
 [what was not verified](docs/releases/v1.1.0/release-notes.md#not-verified-in-this-release)).
 1.0.0, the first stable version, was released on 2026-11-29
 ([release notes](docs/releases/v1.0.0/release-notes.md),
