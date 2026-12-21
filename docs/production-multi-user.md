@@ -309,8 +309,9 @@ for other hosts and workloads. See [the VM load-test guide](vm-load-test.md).
 ### Automated deploys
 
 The `Deploy` workflow (`.github/workflows/deploy.yml`) starts automatically
-after `Container images` publishes a commit from `main`; there is no approval
-step. The `production` GitHub environment only accepts `main`. The job runs
+after `Container images` publishes a commit from `main`: its job
+`Start deploy` starts `Deploy` on `main` with the published commit. There is
+no approval step. The `production` GitHub environment only accepts `main`. The job runs
 `scripts/deploy_vm.sh` on a self-hosted runner on the VM (label `inlumen-vm`).
 The script:
 
