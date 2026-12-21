@@ -1,3 +1,13 @@
+<!--
+This page follows the DATAPACT tool description template. Keep these
+second-level sections, with these names and in this order:
+General Description, Related Compliance aspects, Main Goal/Functionalities,
+Architecture, Component Definition, Screenshots, Commercial Information,
+Expected KPIs, Related Project Links, How To Install, How To Use,
+Other Information, OpenAPI Specification, Additional Links.
+Do not add, remove or rename a second-level section. Put new content in a
+third-level section (###) under the section it belongs to (issue #59).
+-->
 <div class="tool-header">
   <h1>inLUMEN: AI-assisted Pipeline Design Editor Tool</h1>
   <a href="https://www.sintef.no/">
@@ -29,7 +39,23 @@ Additionally, it generates deployment artifacts such as containers and workflow 
 - Durable background pipeline testing through Dagster
 - Agents in the backend that suggest design changes that help compliance
 
-## **Pipeline component model**
+## **Architecture**
+The picture below shows the component in the DATAPACT architecture.
+
+![Component Diagram](./images/component-image.png)
+
+
+The current deployment uses a gateway architecture. Frontend and CLI/API clients call only the backend gateway API. The backend owns access to Neo4j and MinIO, brokers code generation and deployment validation through one private codegen service, and submits durable background lifecycle jobs to a private runner service. Configured OpenRouter, Ollama Cloud, or custom OpenAI-compatible LLM providers remain external services reached through the backend/codegen boundary.
+
+
+![Current inLUMEN Architecture](./images/current-architecture.png)
+
+## **Component Definition**
+inLUMEN's core functions are provided by agents that use language models to help with pipeline design, translating high-level business-level intents to pure AI/data pipeline design choices. inLUMEN agents reason on user intents and context, draw pipeline steps, and give recommendations according to compliance information provided by the user or via tool integrations. They can also help generate deployment artifacts, making pipelines deployable. The chat dialog window enables human-machine interactions to co-design pipelines. inLUMEN integrates with external DATAPACT tools through public workflow and artifact APIs.
+
+![inLUMEN Architecture](./images/conceptual_diagram_datapact_lumen.png)
+
+### Pipeline component model
 
 The graph has exactly five structural node kinds. This small set is intended to
 remain stable:
@@ -46,7 +72,7 @@ The initial Flow template catalog contains Condition and Parallel Map. Wait,
 Retry, and Human Approval remain planned templates and do not require new graph
 kinds when introduced.
 
-### Using Flow components
+#### Using Flow components
 
 A Flow component changes routing or scheduling; it does not transform the value.
 New Flow components start as a Condition rather than as an ambiguous generic
@@ -117,7 +143,7 @@ remain available in [`contracts/v3`](../contracts/v3/README.md) and
 compatibility rules, and current-surface inventory are recorded in [ADR
 0001](./adr/0001-export-output-contracts.md).
 
-### Plugins (third-party tools)
+#### Plugins (third-party tools)
 
 A Source, Task or Destination can be backed by a **plugin**: a JSON definition
 of a third-party tool that is already deployed behind a REST API (for example the
@@ -129,22 +155,6 @@ inspector. At run time a platform-owned adapter calls the tool's endpoint. The
 Pipeline Designer can use installed plugins when they match a request. See
 [plugins.md](./plugins.md) for the manifest format, catalog API contract and a
 local demo.
-
-## **Architecture**
-The picture below shows the component in the DATAPACT architecture.
-
-![Component Diagram](./images/component-image.png)
-
-
-The current deployment uses a gateway architecture. Frontend and CLI/API clients call only the backend gateway API. The backend owns access to Neo4j and MinIO, brokers code generation and deployment validation through one private codegen service, and submits durable background lifecycle jobs to a private runner service. Configured OpenRouter, Ollama Cloud, or custom OpenAI-compatible LLM providers remain external services reached through the backend/codegen boundary.
-
-
-![Current inLUMEN Architecture](./images/current-architecture.png)
-
-## **Component Definition**
-inLUMEN's core functions are provided by agents that use language models to help with pipeline design, translating high-level business-level intents to pure AI/data pipeline design choices. inLUMEN agents reason on user intents and context, draw pipeline steps, and give recommendations according to compliance information provided by the user or via tool integrations. They can also help generate deployment artifacts, making pipelines deployable. The chat dialog window enables human-machine interactions to co-design pipelines. inLUMEN integrates with external DATAPACT tools through public workflow and artifact APIs.
-
-![inLUMEN Architecture](./images/conceptual_diagram_datapact_lumen.png)
 
 ## **Screenshots**
 
@@ -172,44 +182,6 @@ inLUMEN's core functions are provided by agents that use language models to help
 | ------------- | 	
 | Software GitHub Repository --> MADT4BC/LUMEN software <https://github.com/SINTEF-9012/madt-neodash> |
 | Software GitHub Repository --> inSwitch software <https://github.com/INTEND-Project/inSwitch> |
-
-## **Development and test suite**
-
-The frontend uses Tailwind CSS 4 through `@tailwindcss/postcss`, with theme
-configuration in `frontend/src/index.css`. It requires Safari 16.4+, Chrome
-111+, or Firefox 128+; use an up-to-date browser.
-
-The consolidated regression suite covers backend units and gateway APIs,
-deployment bundle validation, frontend graph and configuration behavior,
-runner lifecycle and artifact handling, frontend lint/type/build checks, and both
-Docker Compose configurations.
-
-Install the test dependencies from the repository root:
-
-```bash
-# Python 3.11 or newer
-python -m pip install -r requirements-test.txt
-npm ci --prefix frontend
-```
-
-Run every check with one command:
-
-```bash
-python scripts/run_tests.py
-```
-
-During development, run a smaller part of the suite by selecting a component:
-
-```bash
-python scripts/run_tests.py --component backend
-python scripts/run_tests.py --component codegen
-python scripts/run_tests.py --component runner
-python scripts/run_tests.py --component frontend
-python scripts/run_tests.py --component compose
-```
-
-The same component checks run automatically for pushes to `main` and for pull
-requests through GitHub Actions.
 
 ## **How To Install**
 Tool is provided as a service.
@@ -343,6 +315,44 @@ Note: Once the installation is complete in dev mode, the local endpoints are loc
 
 Note: To log into MinIO, use the configured root credentials from `.env`. For security reasons, change these values before using the stack outside local development.
 
+### Development and test suite
+
+The frontend uses Tailwind CSS 4 through `@tailwindcss/postcss`, with theme
+configuration in `frontend/src/index.css`. It requires Safari 16.4+, Chrome
+111+, or Firefox 128+; use an up-to-date browser.
+
+The consolidated regression suite covers backend units and gateway APIs,
+deployment bundle validation, frontend graph and configuration behavior,
+runner lifecycle and artifact handling, frontend lint/type/build checks, and both
+Docker Compose configurations.
+
+Install the test dependencies from the repository root:
+
+```bash
+# Python 3.11 or newer
+python -m pip install -r requirements-test.txt
+npm ci --prefix frontend
+```
+
+Run every check with one command:
+
+```bash
+python scripts/run_tests.py
+```
+
+During development, run a smaller part of the suite by selecting a component:
+
+```bash
+python scripts/run_tests.py --component backend
+python scripts/run_tests.py --component codegen
+python scripts/run_tests.py --component runner
+python scripts/run_tests.py --component frontend
+python scripts/run_tests.py --component compose
+```
+
+The same component checks run automatically for pull requests and for pushes
+to `develop` and `main` through GitHub Actions.
+
 ## **How To Use**
 
 For a supplied-code example that needs no LLM key, follow the
@@ -465,7 +475,7 @@ API key handling:
 - Use TLS outside local development. Keep the encryption key in a platform secret store or Docker/Kubernetes secret, not in version control; rotate it with a planned decrypt-and-re-encrypt migration.
 - Backend logs intentionally report provider, model, and base URL but not the provider API key.
 
-## **Gateway API and Swagger**
+### Gateway API and Swagger
 
 The gateway API is served by the inLUMEN backend API on `INLUMEN_API_PORT`, which is `5000` by default.
 
