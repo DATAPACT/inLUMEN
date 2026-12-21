@@ -2,8 +2,8 @@ name: CodeQL
 
 # Static analysis of the Python and JavaScript/TypeScript code with GitHub
 # CodeQL. Results go to the repository's code scanning alerts (Security tab).
-# The weekly run analyses main, which is the baseline that pull request
-# results are compared with. Nothing here builds images or deploys.
+# The weekly run analyses the default branch (develop), which is the
+# baseline that pull request results are compared with. Nothing here builds images or deploys.
 on:
   pull_request:
   schedule:

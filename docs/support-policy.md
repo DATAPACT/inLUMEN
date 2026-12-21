@@ -3,8 +3,9 @@
 What inLUMEN 1.x keeps stable, what it does not promise, and which releases
 get security fixes. This policy was decided for the first stable release
 (Decision 2 of the [plan for the first stable release](stable-release-plan.md#decisions)).
-The current release is 1.0.2, released on 2026-12-03
-([changelog](../CHANGELOG.md)); 1.0.0 was released on 2026-11-29
+The current release is 1.1.0, released on 2026-12-21
+([changelog](../CHANGELOG.md),
+[release notes](releases/v1.1.0/release-notes.md)); 1.0.0 was released on 2026-11-29
 ([release notes](releases/v1.0.0/release-notes.md)).
 
 ## Version numbers
@@ -13,9 +14,12 @@ inLUMEN follows semantic versioning from 1.0.0: `MAJOR.MINOR.PATCH`. The tag of
 the repository is the product version. The `inlumen-agents` library has the
 same version as the release it is built from.
 
-- A **patch** release (1.0.1) fixes defects and changes no format.
+- A **patch** release (1.0.1) fixes defects and changes no format. Updates of
+  dependencies that change nothing a user can see also fit in a patch release.
 - A **minor** release (1.1.0) adds features. Files and API calls that worked
-  with an earlier 1.x keep working.
+  with an earlier 1.x keep working. A feature that a user can see in the
+  application, such as a new look of the editor or a new setting, makes a
+  release a minor one, also when no format and no API changes.
 - A **major** release (2.0.0) may change what is listed as stable below. Its
   release notes say what changes and how to move.
 

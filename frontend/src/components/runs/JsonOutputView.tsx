@@ -310,7 +310,7 @@ const JsonSearch = ({
   onQueryChange,
   refreshKey,
 }: {
-  rootRef: React.RefObject<HTMLDivElement>;
+  rootRef: React.RefObject<HTMLDivElement | null>;
   query: string;
   onQueryChange: (query: string) => void;
   refreshKey: string;

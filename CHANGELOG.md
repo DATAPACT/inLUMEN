@@ -7,6 +7,50 @@ GitHub.
 
 ## Unreleased
 
+## 1.1.0 — 2026-12-21
+
+A minor release. The library, the code generation service, the runner and
+the frontend carry the version `1.1.0`. No change to the formats or the
+public API listed in the [support policy](docs/support-policy.md). The
+changes marked "on `main` before this release" were merged to `main` and
+deployed to the reference instance between 2026-12-04 and 2026-12-16, without
+a version of their own; 1.1.0 is the first tag that contains them. The full
+notes, with what was not verified, are in the
+[release notes](docs/releases/v1.1.0/release-notes.md).
+
+- **Editor look** (on `main` before this release, #323, #325). Both themes
+  use one accent colour (teal). Pipeline nodes, port handles, the canvas and
+  the minimap follow the theme. Node text is 11px or larger. The canvas has a
+  dot grid; the dark canvas keeps its dark green. Labels are in sentence
+  case, the sidebar tabs are text only, and the component list is compact.
+  In the chat, Save, Export and Clear appear once there is a conversation.
+- **Tour** (on `main` before this release, #329). The tour opens the Library,
+  the Chat, the Inspector and the Run tab before it explains them, and puts
+  the panels back when it closes.
+- **Faster model downloads** (on `main` before this release, #317). The
+  reviewed-model prefetch uses Xet, skips weights of frameworks the runtime
+  does not load, and can use an optional `HF_TOKEN`. All workspaces share one
+  reviewed-model store by default (`INLUMEN_MODEL_STORE_SCOPE=workspace`
+  keeps one per workspace). The caches that Task code writes to are kept per
+  workspace between runs (`INLUMEN_RUN_MODEL_CACHE=false` keeps them per
+  job).
+- **Pipeline activity** (on `main` before this release, #324). Short steps no
+  longer go missing from Pipeline activity: runs started from inLUMEN turn
+  off Dagster's log capture and its telemetry. Exported bundles are
+  unchanged.
+- **Frontend** (on `main` before this release, #323). `index.html` no longer
+  loads the third-party script `gptengineer.js`, which nothing used.
+- The frontend runs on React 19 (#332).
+- The backend uses the neo4j driver 6 (#334).
+- Dependency updates: 21 frontend production packages, among them the Radix
+  packages (#328), 8 frontend development packages (#326), 3 Python packages
+  of the code generation service and the runner (#327), and the nginx base
+  image of the frontend (#331).
+- The support policy says that a feature a user can see makes a release a
+  minor one (#339).
+- Not updated: TypeScript stays on 5.9, because `typescript-eslint` does not
+  accept TypeScript 7 yet (#333).
+
 ## 1.0.2 — 2026-12-03
 
 A patch release. The library, the code generation service, the runner and

@@ -14,8 +14,10 @@
 # package under exclude-patterns of that group: it then gets its own pull
 # request.
 #
-# Every merge to main deploys, so each of these pull requests needs the same
-# review as any other change to a lock file, Dockerfile or workflow.
+# Every entry sets target-branch: develop, like any other change. The
+# update reaches main, and is deployed, with the next release. Each of these
+# pull requests needs the same review as any other change to a lock file,
+# Dockerfile or workflow.
 #
 # Not covered: backend/requirements.lock. It is compiled with
 # `uv pip compile --generate-hashes`, and Dependabot's pip support would only
@@ -29,6 +31,7 @@ version: 2
 
 updates:
   - package-ecosystem: uv
+    target-branch: develop
     directories:
       - /codegen
       - /runner
@@ -43,6 +46,7 @@ updates:
         update-types: ["minor", "patch"]
 
   - package-ecosystem: npm
+    target-branch: develop
     directory: /frontend
     schedule:
       interval: weekly
@@ -67,6 +71,7 @@ updates:
   # rule already keeps minor and major updates out, so the group needs no
   # update-types.
   - package-ecosystem: docker
+    target-branch: develop
     directories:
       - /backend
       - /codegen
@@ -84,6 +89,7 @@ updates:
 
   # Edits every workflow, including container-images.yml and deploy.yml.
   - package-ecosystem: github-actions
+    target-branch: develop
     directory: /
     schedule:
       interval: weekly
