@@ -7,6 +7,11 @@ GitHub.
 
 ## Unreleased
 
+- **Deployment.** `Deploy` starts by itself again after a merge to `main`.
+  `Container images` now starts it with the published commit; since
+  `develop` became the default branch, the old trigger no longer matched
+  (#342).
+
 ## 1.1.0 — 2026-12-21
 
 A minor release. The library, the code generation service, the runner and

@@ -13,8 +13,9 @@ name: Container images
 #   published for the tagged commit. It copies the manifests by digest and
 #   builds nothing. It fails if an image of that commit was never published.
 #
-# Nothing here deploys. The VM keeps running what it runs until someone (or a
-# later deploy job) points its INLUMEN_*_IMAGE settings at a published tag.
+# - After the four images of a commit are published, the job "Start deploy"
+#   starts the Deploy workflow on main with that commit. It builds and deploys
+#   nothing itself.
 on:
   workflow_run:
     workflows: ["Test suite"]
@@ -158,6 +159,31 @@ jobs:
       - name: Summary
         if: env.PUBLISH == 'true'
         run: echo "Published \`${IMAGE}:${COMMIT_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # Starts Deploy for the commit whose images were just published. Deploy
+  # cannot listen to this workflow with workflow_run: a run that is itself
+  # started by workflow_run is reported on the default branch (develop), not on
+  # main, and with the head commit of develop. So the commit is passed here.
+  # A workflow_dispatch sent with GITHUB_TOKEN does start a workflow run.
+  start-deploy:
+    name: Start deploy
+    needs: build
+    # The same condition as PUBLISH in the build job. The job is skipped when
+    # one of the four images failed or the build was skipped.
+    if: >-
+      github.event_name == 'workflow_run' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMMIT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - name: Start the Deploy workflow on main
+        run: |
+          gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f commit="$COMMIT_SHA"
+          echo "Started Deploy for \`${COMMIT_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
 
   # Runs only for a pushed tag v*, never for a pull request. Deploys nothing:
   # the VM keeps deploying commits of main by their full SHA.
