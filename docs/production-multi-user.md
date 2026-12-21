@@ -250,8 +250,9 @@ For deployment from prebuilt registry images, configure the `INLUMEN_*_IMAGE`
 overrides and set `INLUMEN_APP_PULL_POLICY=always`.
 
 The `Container images` workflow (`.github/workflows/container-images.yml`)
-publishes these images to GHCR after the Test suite passes for a push to
-`main`. Each image is tagged with the full commit SHA and with `main`. When a
+publishes these images to GHCR for a push to `main`. It is called by the
+`Release` workflow (`.github/workflows/release.yml`) after the Test suite
+passed. Each image is tagged with the full commit SHA and with `main`. When a
 release tag `v<version>` is pushed (for example `v1.0.0`), the job
 **Release tags** adds the tag `<version>` (`1.0.0`) to the four images that
 were already published for the tagged commit, with the same digest. It
@@ -308,9 +309,12 @@ for other hosts and workloads. See [the VM load-test guide](vm-load-test.md).
 
 ### Automated deploys
 
-The `Deploy` workflow (`.github/workflows/deploy.yml`) starts automatically
-after `Container images` publishes a commit from `main`; there is no approval
-step. The `production` GitHub environment only accepts `main`. The job runs
+A push to `main` starts the `Release` workflow
+(`.github/workflows/release.yml`). It has three jobs, each of which starts
+only when the one before it passed: the Test suite, `Container images`
+(publishes the images of the pushed commit) and `Deploy`
+(`.github/workflows/deploy.yml`). All three use the pushed commit. There is
+no approval step. The `production` GitHub environment only accepts `main`. The job runs
 `scripts/deploy_vm.sh` on a self-hosted runner on the VM (label `inlumen-vm`).
 The script:
 

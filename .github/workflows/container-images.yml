@@ -2,24 +2,27 @@ name: Container images
 
 # Builds the four application images used by docker-compose-prod.yml.
 #
-# - After the Test suite passes for a push to main, the images are published
-#   to GHCR, tagged with the full commit SHA and with `main`.
+# - For a push to main, the Release workflow (release.yml) calls this
+#   workflow after the Test suite passed. The images are published to GHCR,
+#   tagged with the full commit SHA and with `main`. Release then deploys.
 # - On pull requests that change image inputs, the images are only built, to
 #   check that they still build. Nothing is published.
-# - A manual run on main publishes like a passing push; on any other branch it
-#   only builds.
+# - A manual run on main publishes like a call from Release; on any other
+#   branch it only builds. A manual run does not deploy: run Deploy by hand
+#   with the commit afterwards.
 # - When a tag v<version> is pushed (for example v1.0.0), the job
 #   "Release tags" adds the tag <version> (1.0.0) to the images already
 #   published for the tagged commit. It copies the manifests by digest and
 #   builds nothing. It fails if an image of that commit was never published.
 #
-# Nothing here deploys. The VM keeps running what it runs until someone (or a
-# later deploy job) points its INLUMEN_*_IMAGE settings at a published tag.
+# Nothing here deploys.
 on:
-  workflow_run:
-    workflows: ["Test suite"]
-    types: [completed]
-    branches: [main]
+  workflow_call:
+    inputs:
+      publish:
+        description: Publish the images to GHCR (only the Release workflow sets this)
+        type: boolean
+        default: false
   pull_request:
     paths:
       - "**/Dockerfile*"
@@ -33,6 +36,7 @@ on:
       - frontend/nginx.prod.conf
       - packages/agents/pyproject.toml
       - .github/workflows/container-images.yml
+      - .github/workflows/release.yml
   workflow_dispatch:
   push:
     tags:
@@ -42,20 +46,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: container-images-${{ github.event.workflow_run.head_sha || github.ref }}
+  group: container-images-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     name: ${{ matrix.image }}
-    # A workflow_run fires for every finished Test suite run, including failed
-    # ones and pull requests. Publish only for a passing push to main.
+    # Not for a pushed tag: that only runs "Release tags". In a call from the
+    # Release workflow the event is its push to main, so the input decides.
     if: >-
       github.event_name == 'pull_request' ||
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push')
+      inputs.publish == true
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -82,9 +84,9 @@ jobs:
             file: frontend/Dockerfile.prod
             build-contexts: ""
     env:
-      COMMIT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      COMMIT_SHA: ${{ github.sha }}
       PUBLISH: >-
-        ${{ github.event_name == 'workflow_run' ||
+        ${{ inputs.publish == true ||
             (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
     steps:
       - uses: actions/checkout@v7
@@ -214,7 +216,7 @@ jobs:
             fi
           done
           if [ ${#missing[@]} -gt 0 ]; then
-            echo "::error::No published image for commit $COMMIT_SHA: ${missing[*]}. Container images publishes only commits of main whose Test suite passed. Tag such a commit, or wait until its images are published and run this job again."
+            echo "::error::No published image for commit $COMMIT_SHA: ${missing[*]}. The Release workflow publishes only commits of main whose Test suite passed. Tag such a commit, or wait until its images are published and run this job again."
             exit 1
           fi
           if [ ${#moved[@]} -gt 0 ]; then

@@ -2,7 +2,8 @@ name: Deploy
 
 # Deploys published images to the production VM with scripts/deploy_vm.sh.
 #
-# - Starts automatically after Container images publishes a commit from main.
+# - For a push to main, the Release workflow (release.yml) calls this
+#   workflow after the images of the pushed commit were published.
 #   The `production` environment only allows main; it has no approval step.
 # - A manual run deploys any commit on main whose images were published,
 #   which is also how to roll back to an earlier commit.
@@ -11,10 +12,12 @@ name: Deploy
 # `inlumen-vm`). It needs the repository variables INLUMEN_VM_CHECKOUT (the
 # VM checkout path) and INLUMEN_PUBLIC_URL.
 on:
-  workflow_run:
-    workflows: ["Container images"]
-    types: [completed]
-    branches: [main]
+  workflow_call:
+    inputs:
+      commit:
+        description: Full 40-character commit SHA on main to deploy
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       commit:
@@ -32,12 +35,6 @@ concurrency:
 jobs:
   deploy:
     name: Deploy to VM
-    # Container images publishes only for passing pushes to main (event
-    # workflow_run) and manual runs on main (workflow_dispatch).
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       contains(fromJSON('["workflow_run", "workflow_dispatch"]'), github.event.workflow_run.event))
     runs-on: [self-hosted, linux, inlumen-vm]
     environment:
       name: production
@@ -47,7 +44,7 @@ jobs:
     # Change both together. The deploy takes no backup.
     timeout-minutes: 60
     env:
-      COMMIT: ${{ github.event.inputs.commit || github.event.workflow_run.head_sha }}
+      COMMIT: ${{ inputs.commit }}
       INLUMEN_DEPLOY_DIR: ${{ vars.INLUMEN_VM_CHECKOUT }}
       INLUMEN_HEALTH_URL: ${{ vars.INLUMEN_PUBLIC_URL }}/healthz
     steps:

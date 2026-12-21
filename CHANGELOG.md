@@ -7,6 +7,26 @@ GitHub.
 
 ## Unreleased
 
+## 1.1.1 — 2026-12-21
+
+A patch release. The library, the code generation service, the runner and
+the frontend carry the version `1.1.1`. Nothing changes in the application,
+the formats or the public API listed in the
+[support policy](docs/support-policy.md); the changes are in how a release
+is deployed and in the documentation. The notes, with what was not
+verified, are in the [release notes](docs/releases/v1.1.1/release-notes.md).
+
+- **Deployment.** A push to `main` starts one workflow, `Release`, which
+  runs the tests, publishes the images and deploys the pushed commit, each
+  step only after the one before it passed. Before, three workflows started
+  each other; since `develop` became the default branch that chain no longer
+  reached the deploy (#342, #344). A manual run of `Container images` on
+  `main` publishes the images but no longer deploys; run `Deploy` with the
+  commit afterwards.
+- **Documentation.** The project description (`docs/README.md`) has the
+  sections of the DATAPACT template again. Three sections that had been
+  added at the top level are now sub-sections; no text was removed (#59).
+
 ## 1.1.0 — 2026-12-21
 
 A minor release. The library, the code generation service, the runner and
