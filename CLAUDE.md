@@ -160,9 +160,9 @@ before that release is made.
 
 ## Releases
 
-A release moves `develop` to `main`. The merge to `main` starts the image
-build and the deploy (`Test suite` → `Container images` → `Deploy`), so only
-merge when the milestone is done.
+A release moves `develop` to `main`. The merge to `main` starts the `Release`
+workflow, which runs the tests, publishes the images and deploys, one job
+after the other, so only merge when the milestone is done.
 
 1. On a `release/<version>` branch from `develop` (or directly in the release
    PR):

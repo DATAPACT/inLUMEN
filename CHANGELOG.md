@@ -7,10 +7,13 @@ GitHub.
 
 ## Unreleased
 
-- **Deployment.** `Deploy` starts by itself again after a merge to `main`.
-  `Container images` now starts it with the published commit; since
-  `develop` became the default branch, the old trigger no longer matched
-  (#342).
+- **Deployment.** A push to `main` starts one workflow, `Release`, which
+  runs the tests, publishes the images and deploys the pushed commit, each
+  step only after the one before it passed. Before, three workflows started
+  each other; since `develop` became the default branch that chain no longer
+  reached the deploy (#342, #344). A manual run of `Container images` on
+  `main` publishes the images but no longer deploys; run `Deploy` with the
+  commit afterwards.
 
 ## 1.1.0 — 2026-12-21
 

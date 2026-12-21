@@ -1,11 +1,14 @@
 name: Test suite
 
+# Runs for every pull request and for a push to develop. For a push to main it
+# is called by the Release workflow (release.yml), which goes on to publish
+# the images and deploy when every job here passed.
 on:
   pull_request:
   push:
     branches:
-      - main
       - develop
+  workflow_call:
 
 permissions:
   contents: read
@@ -15,9 +18,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Decides which groups of jobs a pull request needs. A push to main or
-  # develop runs everything: a passing run on main is what gets deployed, and
-  # develop is what the next release is made from.
+  # Decides which groups of jobs a pull request needs. A push to develop and
+  # a call from the Release workflow (a push to main) run everything: a
+  # passing run on main is what gets deployed, and develop is what the next
+  # release is made from.
   #
   # - frontend: the frontend, plus the files outside it that its tests read.
   # - python: everything except documentation. Frontend changes count too,
