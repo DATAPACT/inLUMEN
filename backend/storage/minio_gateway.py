@@ -9,24 +9,30 @@ from typing import Optional
 
 from minio import Minio
 
-from runtime_config import get_minio_settings
+from runtime_config import ServerSettingError, get_minio_settings
 
 
 MINIO_CLIENT: Optional[Minio] = None
 
 
 def get_minio_client() -> Minio:
-    """Return the process-wide MinIO client, creating it on first call."""
+    """Return the process-wide MinIO client, creating it on first call.
+
+    Raises ServerSettingError when the client refuses the MinIO settings.
+    """
     global MINIO_CLIENT
     if MINIO_CLIENT is not None:
         return MINIO_CLIENT
     endpoint, access_key, secret_key, secure = get_minio_settings()
-    MINIO_CLIENT = Minio(
-        endpoint,
-        access_key=access_key,
-        secret_key=secret_key,
-        secure=secure,
-    )
+    try:
+        MINIO_CLIENT = Minio(
+            endpoint,
+            access_key=access_key,
+            secret_key=secret_key,
+            secure=secure,
+        )
+    except ValueError as exc:
+        raise ServerSettingError(f"The MinIO endpoint setting is not valid: {exc}") from exc
     return MINIO_CLIENT
 
 

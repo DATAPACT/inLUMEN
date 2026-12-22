@@ -15,6 +15,15 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 
 
+class ServerSettingError(RuntimeError):
+    """A setting of the server is missing or wrong.
+
+    Not a ValueError on purpose: routes answer a ValueError with a 4xx and
+    its text, as a mistake in the request. This one becomes a 500 with a fixed
+    message. The text goes to the log: name the setting, never its value.
+    """
+
+
 def load_config(filename: str) -> configparser.ConfigParser:
     """Read ``filename`` next to this module; a missing file gives an empty parser."""
     config = configparser.ConfigParser(allow_no_value=True)
