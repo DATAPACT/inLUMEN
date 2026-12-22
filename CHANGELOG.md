@@ -7,6 +7,11 @@ GitHub.
 
 ## Unreleased
 
+- **Server settings.** An invalid `INLUMEN_SECRET_ENCRYPTION_KEY` or MinIO
+  endpoint is answered with a 500 and a fixed message. Before, some routes
+  answered 422 with the text of the library error. The log names the setting
+  (#356).
+
 ## 1.1.1 — 2026-12-21
 
 A patch release. The library, the code generation service, the runner and

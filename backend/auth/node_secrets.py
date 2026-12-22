@@ -23,6 +23,7 @@ from sqlalchemy import create_engine, text
 from auth.auth_middleware import current_workspace_id
 from inlumen.contracts.node_parameters import normalize_secret_param_keys
 from inlumen.contracts.plugin_manifest import is_plugin_template
+from runtime_config import ServerSettingError
 
 
 _PARAMETER_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]*$")
@@ -57,10 +58,21 @@ def _key_path() -> Path:
     )
 
 
+def _cipher(key: str | bytes, setting: str) -> Fernet:
+    try:
+        return Fernet(key)
+    except ValueError:
+        # "from None": the original text can show a character of the key.
+        raise ServerSettingError(
+            f"{setting} does not hold a valid Fernet key (32 bytes, url-safe base64)."
+        ) from None
+
+
 def _fernet() -> Fernet:
+    """Return the cipher; raises ServerSettingError when the key is not valid."""
     configured_key = os.getenv("INLUMEN_SECRET_ENCRYPTION_KEY", "").strip()
     if configured_key:
-        return Fernet(configured_key.encode("ascii"))
+        return _cipher(configured_key, "INLUMEN_SECRET_ENCRYPTION_KEY")
     path = _key_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -74,7 +86,7 @@ def _fernet() -> Fernet:
         else:
             with os.fdopen(descriptor, "wb") as handle:
                 handle.write(key + b"\n")
-    return Fernet(key)
+    return _cipher(key, "The secret key file")
 
 
 def _engine():
