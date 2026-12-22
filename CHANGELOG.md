@@ -7,10 +7,24 @@ GitHub.
 
 ## Unreleased
 
+## 1.1.2 — 2026-12-22
+
+A patch release. The library, the code generation service, the runner and
+the frontend carry the version `1.1.2`. No change to the formats or the
+public API listed in the [support policy](docs/support-policy.md). The
+notes, with what was not verified, are in the
+[release notes](docs/releases/v1.1.2/release-notes.md).
+
 - **Server settings.** An invalid `INLUMEN_SECRET_ENCRYPTION_KEY` or MinIO
   endpoint is answered with a 500 and a fixed message. Before, some routes
   answered 422 with the text of the library error. The log names the setting
   (#356).
+- **Dependencies.** Minor and patch updates of 20 frontend packages, most of
+  them Radix (#351), of the frontend tools (#352), and of FastAPI, PyYAML and
+  Ruff in the Python services (#350).
+- **Known advisory.** Pillow 13.0.0 in the backend has the advisory
+  CVE-2026-137940 (medium), without a fixed release. The dependency audit
+  accepts it until 2027-01-31 (#354).
 
 ## 1.1.1 — 2026-12-21
 
