@@ -17,4 +17,7 @@
 # that adds the advisory here with a reason and an end date. Merging that
 # pull request makes main green and deploys again.
 #
-# No advisory is accepted on 28 Nov 2026.
+# pillow 13.0.0: no fixed release on 22 Dec 2026. A crafted image can crash
+# ImageMath integer division or modulo. Pillow is installed for autogen-core,
+# matplotlib and reportlab; neither they nor this repository use ImageMath.
+CVE-2026-137940 2027-01-31
